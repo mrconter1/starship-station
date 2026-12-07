@@ -140,11 +140,6 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint, body.menu-
   <div id="buildbar" role="group" aria-label="Construction playback" hidden>
     <button id="bb-play">Pause</button>
     <input id="bb-slider" type="range" min="0" max="100" step="1" value="0" aria-label="Construction timeline">
-    <div class="group" role="group" aria-label="Playback speed">
-      <button data-bspeed="60">60x</button>
-      <button data-bspeed="600">600x</button>
-      <button data-bspeed="3000">3000x</button>
-    </div>
     <div class="group" role="group" aria-label="Launch cadence">
       <span class="label">Launch every</span>
       <button data-cadence="1">day</button>
@@ -159,12 +154,12 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint, body.menu-
     <span id="bb-label"></span>
   </div>
   <button id="btn-pause" aria-pressed="false" title="Pause or play everything (Space)">Pause</button>
-  <div class="group" role="group" aria-label="Time warp">
-    <span class="label">Time</span>
+  <div class="group" role="group" aria-label="Speed">
+    <span class="label">Speed</span>
     <button data-warp="1">1x</button>
-    <button data-warp="30">30x</button>
-    <button data-warp="120">120x</button>
+    <button data-warp="60">60x</button>
     <button data-warp="600">600x</button>
+    <button data-warp="3000">3000x</button>
   </div>
   <div class="group" role="group" aria-label="Spin rate" id="spin-group" hidden>
     <span class="label">Spin</span>

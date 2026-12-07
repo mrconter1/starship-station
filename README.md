@@ -35,7 +35,8 @@ to the address to skip it; `#ring2` for design 3):
 
 **Construction** (either design, or add `/build` to the address, e.g.
 `#ring/build`) plays the assembly, planned in real seconds with simple physics
-and played back at 60x, 600x or 3000x:
+and played back with the same Speed control as the orbit (1x, 60x, 600x,
+3000x; construction starts at 600x). Pause or Space freezes everything:
 
 - each Starship makes a slow proximity approach (45 min) and docks at the
   hub's lower port; the first one parks and the hub flies itself out
@@ -50,9 +51,9 @@ and played back at 60x, 600x or 3000x:
 - the tug's transfers follow Clohessy-Wiltshire relative motion: two burns
   with a coast along a curved orbital arc (drawn dashed); slow thruster
   moves pay a station-keeping cost against orbital drift
-- launches fly on a calendar (every day, 3 days or week; default weekly):
-  design 3 takes about 27 weeks, design 2 about 29; each wait plays as a
-  short hold and the mission calendar jumps ahead
+- launches fly on a calendar (every day, 3 days or week; default daily):
+  design 3 completes on about day 28 (27 weeks at weekly), design 2 a few
+  days later; each wait plays as a short hold and the calendar jumps ahead
 
 About 105 hours of active work (design 2). The slider scrubs
 both ways; the label shows launch, phase, mission time and tug propellant.

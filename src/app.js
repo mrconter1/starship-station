@@ -870,7 +870,7 @@
   });
 
   // ---------- UI ----------
-  let warp = 30, cutaway = false, paused = false, driftT = 0;
+  let warp = 60, cutaway = false, paused = false, driftT = 0;   // one speed for everything: orbit and construction playback
   const btnPause = document.getElementById('btn-pause');
   function setPaused(p) {
     paused = p;
@@ -887,7 +887,7 @@
   const warpBtns = [...document.querySelectorAll('[data-warp]')];
   function setWarp(w) { warp = w; warpBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.warp === w))); }
   warpBtns.forEach(b => b.addEventListener('click', () => setWarp(+b.dataset.warp)));
-  setWarp(30);
+  setWarp(60);
   const btnCut = document.getElementById('btn-cutaway');
   const btnEnv = document.getElementById('btn-envelope');
   const spinGroup = document.getElementById('spin-group');
@@ -1540,7 +1540,7 @@
     }
   }
 
-  const build = { on: false, t: 0, playing: false, speed: 600, cadence: 7, tl: null, key: null, parts: null, lastLabel: '' };
+  const build = { on: false, t: 0, playing: false, cadence: 1, tl: null, key: null, parts: null, lastLabel: '' };
   function segAt(A, t) {                    // the actor's segment at time t (binary search)
     const s = A.segs;
     if (!s.length || t < s[0].t0) return null;
@@ -1779,12 +1779,9 @@
   const bbFuel = document.getElementById('bb-fuel');
   const fuelFill = bbFuel.querySelector('.fuel-fill'), fuelVal = bbFuel.querySelector('.fuel-val');
   let fuelShown = null;
-  const speedBtns = [...document.querySelectorAll('[data-bspeed]')];
   let designKey = null, dragging = false, lastLaunchSaid = '';
   const BUILD_VIEW = { ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
-  function setSpeed(v) { build.speed = v; speedBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.bspeed === v))); }
-  speedBtns.forEach(b => b.addEventListener('click', () => setSpeed(+b.dataset.bspeed)));
   const cadBtns = [...document.querySelectorAll('[data-cadence]')];
   function setCadence(days) {
     build.cadence = days;
@@ -1797,8 +1794,7 @@
     }
   }
   cadBtns.forEach(b => b.addEventListener('click', () => setCadence(+b.dataset.cadence)));
-  setCadence(7);
-  setSpeed(600);
+  setCadence(1);
   bbPlay.addEventListener('click', () => {
     if (!build.playing && build.t >= build.tl.total) build.t = 0;   // play again from the start
     build.playing = !build.playing;
@@ -1816,6 +1812,7 @@
       if (!build.on) {
         setRide(false);
         setupBuild(designKey);
+        if (warp < 600) setWarp(600);           // construction is hours long; start it at a watchable speed
         build.on = true; build.t = 0; build.playing = true;
         Object.assign(view, BUILD_VIEW[designKey]);
       }
@@ -1846,7 +1843,7 @@
   btnBuild.addEventListener('click', () => setBuild(!build.on));
   function buildFrame(dt) {
     if (build.playing) {
-      build.t = Math.min(build.tl.total, build.t + dt * build.speed);
+      build.t = Math.min(build.tl.total, build.t + dt * warp);
       if (build.t >= build.tl.total) { build.playing = false; playLabel(); }
     }
     const label = stateAt(build.t);
@@ -1923,7 +1920,7 @@
       }
       perf.pixelRatio = pixelRatio;
     }
-    simT += dt * warp;
+    simT = build.on ? simT0 + build.tl.cal(build.t) : simT + dt * warp;
 
     // slow microgravity drift of the astronaut (real time, not warped)
     driftT += dt;

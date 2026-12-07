@@ -1097,6 +1097,34 @@
     g.add(tag);
     return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null, tag, tagCanvas, tagTex, tagKg: -1, panels };
   }
+  // Capture-and-bolt mechanism shown at each joint while it is berthed:
+  // six hooked latches swing over the mating flange and pull it in, then
+  // twelve structural bolts drive home; the ring lights green when sealed.
+  const latchMat = new THREE.MeshStandardMaterial({ color: 0xd9a43a, metalness: 0.7, roughness: 0.35 });
+  const boltMat = new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.9, roughness: 0.3 });
+  function buildLatchRig() {                // built at radius 1, axis +x; scaled per joint
+    const g = new THREE.Group();
+    const ringMat = new THREE.MeshStandardMaterial({ color: 0x8a9098, metalness: 0.8, roughness: 0.35, emissive: 0x000000 });
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.05, 8, 48).rotateY(P / 2), ringMat));
+    const latches = [], bolts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = i * P / 3, pivot = new THREE.Group();
+      pivot.position.set(-0.08, 1.12 * Math.cos(a), 1.12 * Math.sin(a));
+      pivot.rotation.x = a - P / 2;            // local +y points radially outward
+      const hook = new THREE.Group();
+      hook.add(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.14).translate(0.21, 0, 0), latchMat));
+      hook.add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.14).translate(0.4, -0.08, 0), latchMat));   // the hook tip
+      pivot.add(hook); g.add(pivot); latches.push(hook);
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = (i + 0.5) * P / 6;
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 8).rotateZ(P / 2), boltMat);
+      b.position.set(0, 0.96 * Math.cos(a), 0.96 * Math.sin(a));
+      g.add(b); bolts.push(b);
+    }
+    g.visible = false;
+    return { g, latches, bolts, ringMat };
+  }
   const _Y = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
   function setLink(mesh, from, to, len) {
     _a.subVectors(to, from);
@@ -1313,6 +1341,7 @@
       rcsTo(tug, ap.p, TUG.vRcs, 'descending on thrusters');
       rcsTo(tug, tp.p, TUG.vFinal, 'final approach');
       wait(tug, BERTH, finalKind === 'placed' ? 'berthing and bolting' : 'stowing on the rack');
+      if (finalKind === 'placed') tug.segs[tug.segs.length - 1].berth = { it, target: target.clone() };
       it.track.push({ t: tug.t, mode: 'fixed', m: target.clone() });
       if (finalKind === 'placed') it.placedAt = tug.t;
       tug.held = 0;
@@ -1411,6 +1440,7 @@
     let rackTake = 0;
     built.fill.forEach((f, idx) => {
       const it = newItem('mod', built.template, new THREE.Matrix4(), null);
+      it.fillRef = f;
       L = shipVisit(`Ring module ${idx + 1}`, docked, [it]);
       tug.t = Math.max(tug.t, L.tOpen);
       fetch(it, itemWorldInShip(it), true, 'the Starship bay');
@@ -1461,6 +1491,8 @@
       const S1 = buildShip(), T = buildTug();
       S1.ship.matrixAutoUpdate = false;
       root.add(S1.ship, T.g, T.arcLine);
+      T.rigs = [buildLatchRig(), buildLatchRig(), buildLatchRig()];
+      T.rigs.forEach(r => root.add(r.g));
       if (built.rg) {
         built.segMeshes = [];
         for (let i = 0; i < built.segPlace.length; i++) {
@@ -1488,6 +1520,15 @@
   }
   const fmtT = s => { s = Math.max(0, Math.floor(s)); const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
     return `day ${d + 1}, ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
+  const PORT_X = halfBarrel + H.dome_depth_m + H.docking_port_length_m;
+  function jointsOf(it, built) {
+    const J = (x, y, z, ax, ay, az, r) => ({ p: new THREE.Vector3(x, y, z), a: new THREE.Vector3(ax, ay, az), r });
+    if (it.kind === 'seg') return [J(0, -built.segTube.parameters.height / 2, 0, 0, -1, 0, 1.12)];
+    if (it.kind === 'node') return [J(RING.node_radius_m, 0, 0, 1, 0, 0, 1.0), J(-RING.node_radius_m, 0, 0, -1, 0, 0, 1.0)];
+    const out = [J(PORT_X - 0.3, 0, 0, 1, 0, 0, 1.0), J(-PORT_X + 0.3, 0, 0, -1, 0, 0, 1.0)];
+    if (built.rg && built.rg.tilted && built.fill && it.fillRef && it.fillRef.tipModule) out.push(J(0, -ro, 0, 0, -1, 0, 1.3));  // the spoke's roof port
+    return out;
+  }
   function stateAt(t) {
     const tl = build.tl, B = build.parts, built = builtCache[build.key];
     const count = arr => { let n = 0; while (n < arr.length && arr[n] <= t) n++; return n; };
@@ -1539,6 +1580,7 @@
     }
     // tug
     const T = B.tug, tugS = t >= tl.tugAppears ? actorAt(tl.tug, t) : null;
+    T.rigs.forEach(r => { r.g.visible = false; });
     T.g.visible = !!tugS;
     if (!tugS) T.arcLine.visible = false;
     let tugM = null, tugLabel = '', fuel = null;
@@ -1573,7 +1615,7 @@
       built.segMeshes.forEach(m => { m.visible = false; });
       built.nodeMeshes.forEach(m => { m.visible = false; });
     }
-    let grabPoint = null, hubW = null;
+    let grabPoint = null, hubW = null, berthPhase = '';
     for (const it of tl.items) {
       if (t < it.track[0].t || t >= it.placedAt && !!builtCache[build.key].rg) continue;
       let mode = it.track[0];
@@ -1607,6 +1649,21 @@
         grab = folded.lerp(ahead, ease(clamp01(tugS.u * 1.6)));
       }
       poseArm(T, tugM, grab, ease(deployF));
+      const bth = tugS.active ? tugS.seg.berth : null;
+      if (bth) {
+        const u = tugS.u, close = ease(clamp01(u / 0.35)), drive = clamp01((u - 0.35) / 0.5), sealed = u > 0.85;
+        jointsOf(bth.it, built).forEach((j, i) => {
+          const r = T.rigs[i]; if (!r) return;
+          r.g.visible = true;
+          r.g.matrixAutoUpdate = false;
+          r.g.matrix.copy(bth.target).multiply(new THREE.Matrix4().compose(j.p,
+            new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), j.a), new THREE.Vector3(j.r, j.r, j.r)));
+          r.latches.forEach(h => { h.rotation.z = 1.25 * (1 - close); });          // swing from open to over the flange
+          r.bolts.forEach((b, k) => { b.position.x = 0.3 * (1 - ease(drive)); b.rotation.x = drive * 40 + k; });
+          r.ringMat.emissive.setHex(sealed ? 0x1f8a3a : 0x000000);
+        });
+        berthPhase = u < 0.35 ? 'capture latches closing' : u < 0.85 ? 'driving the structural bolts' : 'joint sealed, leak check';
+      }
       const arc = tugS.active ? tugS.seg.arc : null;   // dashed line: the orbital arc of the current transfer
       T.arcLine.visible = !!arc;
       if (arc && T.arcOf !== arc) {
@@ -1621,6 +1678,7 @@
     // label
     let phase = '';
     if (selfS && selfS.active) phase = selfS.seg.label;
+    else if (berthPhase) phase = tugLabel.replace('berthing and bolting', 'berthing') + ': ' + berthPhase;
     else if (tugLabel) phase = tugLabel;
     else if (shipLabel) phase = shipLabel;
     const hold = tl.holds.find(h => t >= h.t0 && t < h.t1);

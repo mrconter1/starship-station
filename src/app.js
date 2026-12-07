@@ -791,12 +791,18 @@
   let design = null, ringSpin = null, spinAngle = 0, ringRpm = RING.spin_rpm[0];
   const builtCache = {};
   const DESIGNS = {
+    none: { title: '', status: '', view: { r: 60, az: 0.4, el: 0.12 }, shadowHalf: 12, shadowDist: 60,
+      build: () => ({ group: new THREE.Group(), spin: null }) },
     module: { title: 'Single module', status: 'Empty pressurised container in low Earth orbit',
       view: { r: 34, az: 0.55, el: 0.28 }, shadowHalf: 12, shadowDist: 60,
       build: () => ({ group: moduleDesign, spin: null }) },
     ring: { title: 'Gravity ring', status: RING.status,
       view: { r: 340, az: 0.5, el: 0.55 }, shadowHalf: 86, shadowDist: 220, build: buildRing },
   };
+  function prebuildRing() {
+    if (!builtCache.ring) builtCache.ring = buildRing();
+    renderer.compileAsync(builtCache.ring.group, camera, scene).catch(() => {});
+  }
   function cabinLight() { interiorLight.intensity = design === DESIGNS.module ? (cutaway ? 30 : 12) : 0; }
   function selectDesign(key) {
     design = DESIGNS[key];
@@ -859,6 +865,7 @@
   const okCls = b => (b ? 'ok' : 'warn');
   let metEl, lightEl;
   function renderSpecs() {
+    if (design === DESIGNS.none) return;
     let rows;
     if (design === DESIGNS.module) {
       rows = `
@@ -901,6 +908,30 @@
     lastState = '';
   }
   const srEl = document.getElementById('sr-status');
+
+  // ---------- start menu: one tile per design ----------
+  const menu = document.getElementById('menu');
+  const tiles = [...menu.querySelectorAll('[data-design]')];
+  document.getElementById('facts-module').textContent =
+    `${fmt(totalLength, 0)} m × ${fmt(2 * ro)} m · 1 launch · microgravity`;
+  {
+    const w = RING.spin_rpm[0] * 2 * P / 60;
+    document.getElementById('facts-ring').textContent =
+      `${fmt(RG.outerD, 0)} m ring · ${RG.launchTotal} launches · ${fmt(w * w * RG.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
+  }
+  function openMenu() {
+    selectDesign('none');
+    menu.hidden = false;
+    document.body.classList.add('menu-open');
+    tiles[0].focus();
+  }
+  function closeMenuWith(key) {
+    menu.hidden = true;
+    document.body.classList.remove('menu-open');
+    selectDesign(key);
+  }
+  tiles.forEach(t => t.addEventListener('click', () => closeMenuWith(t.dataset.design)));
+  document.getElementById('btn-designs').addEventListener('click', openMenu);
 
   // ---------- simulation ----------
   let simT = PERIOD * 0.08;  // start shortly after orbital sunrise
@@ -957,6 +988,7 @@
 
     // slow microgravity drift of the astronaut (real time, not warped)
     const ts = now / 1000;
+    if (design === DESIGNS.none) view.az += dt * 0.03;   // slow drift behind the menu
     if (ringSpin) {                    // spin is shown in real time, independent of the orbit time warp
       spinAngle += dt * ringRpm * 2 * P / 60;
       ringSpin.rotation.z = spinAngle;
@@ -967,7 +999,7 @@
 
     if (bakeSteps.length) {
       bakeSteps.shift()();
-      if (!bakeSteps.length) { bakeMs = perf.bakeMs = Math.round(performance.now() - tBake); fadeStart = now; statusLine.textContent = statusText; }
+      if (!bakeSteps.length) { setTimeout(prebuildRing, 50); bakeMs = perf.bakeMs = Math.round(performance.now() - tBake); fadeStart = now; statusLine.textContent = statusText; }
     } else if (earthUniforms.ready.value < 1) {
       earthUniforms.ready.value = Math.min(1, (now - fadeStart) / 800);
     }
@@ -1017,7 +1049,7 @@
       shadowDirty = false;
     }
 
-    if (now - lastHud > 250) {
+    if (now - lastHud > 250 && metEl) {
       lastHud = now;
       const s = Math.floor(simT);
       metEl.textContent = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -1034,7 +1066,8 @@
   }
   // compile every shader off the main thread where the browser allows it, then start
   let fadeStart = 0;
-  selectDesign(location.hash === '#ring' ? 'ring' : 'module');
+  const deepLink = location.hash.slice(1);
+  if (DESIGNS[deepLink] && deepLink !== 'none') closeMenuWith(deepLink); else openMenu();
   statusLine.textContent = 'Preparing Earth...';
   Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(bg, bgCamera),
     surfaceBake.compile(), cloudBake.compile()])

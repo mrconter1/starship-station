@@ -60,6 +60,7 @@ canvas#scene:active { cursor: grabbing; }
 #controls button { font: inherit; color: var(--text); background: var(--btn-bg); border: 1px solid var(--panel-border);
   border-radius: 7px; padding: 6px 11px; cursor: pointer; }
 #controls button[aria-pressed="true"] { background: var(--btn-on); border-color: var(--accent); }
+#controls [hidden] { display: none !important; }
 #controls .group { display: flex; gap: 4px; align-items: center; }
 #controls .label { color: var(--muted); font-size: 12px; margin: 0 4px 0 6px; }
 #hint { bottom: 16px; right: 16px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
@@ -69,6 +70,22 @@ canvas#scene:active { cursor: grabbing; }
   #hint { display: none; }
   #controls { bottom: 12px; }
 }
+#menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  background: radial-gradient(ellipse at 50% 40%, rgba(0,0,0,0.15), rgba(0,0,0,0.7)); overflow: auto; }
+#menu[hidden] { display: none; }
+#menu .menu-inner { width: 100%; max-width: 780px; }
+#menu h1 { margin: 0; font-size: 30px; font-weight: 600; color: #f2f5fa; letter-spacing: 0.01em; }
+#menu .lead { margin: 6px 0 22px; color: #b9c4d4; font-size: 15px; }
+#menu .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; cursor: pointer;
+  font: inherit; color: var(--text); background: var(--panel-bg); border: 1px solid var(--panel-border);
+  border-radius: 12px; padding: 14px 16px 16px; transition: transform 0.12s ease, border-color 0.12s ease; }
+.tile:hover, .tile:focus-visible { transform: translateY(-2px); border-color: var(--accent); outline: none; }
+.tile svg { width: 100%; height: 120px; color: var(--accent); margin-bottom: 6px; }
+.tile .num { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.tile .name { font-size: 18px; font-weight: 600; }
+.tile .facts { font-size: 13px; color: var(--muted); }
+body.menu-open #info, body.menu-open #controls, body.menu-open #hint { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
@@ -98,8 +115,38 @@ canvas#scene:active { cursor: grabbing; }
   <button id="btn-cutaway" aria-pressed="false">Cutaway</button>
   <button id="btn-envelope" aria-pressed="false">Starship bay fit</button>
   <button id="btn-reset">Reset view</button>
+  <button id="btn-designs">Designs</button>
 </div>
 <div id="hint" class="panel">Drag to orbit, scroll or pinch to zoom</div>
+<div id="menu" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+  <div class="menu-inner">
+    <h1 id="menu-title">Starship Station</h1>
+    <p class="lead">Choose a design. Every part launches inside a Starship V3 payload bay.</p>
+    <div class="tiles">
+      <button class="tile" data-design="module">
+        <svg viewBox="0 0 240 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="50" y="38" width="140" height="44" rx="22"/>
+          <rect x="36" y="52" width="14" height="16" rx="2"/><rect x="190" y="52" width="14" height="16" rx="2"/>
+          <path d="M72 38v44M168 38v44" opacity="0.5"/>
+          <circle cx="95" cy="60" r="4"/><circle cx="120" cy="60" r="4"/><circle cx="145" cy="60" r="4"/>
+        </svg>
+        <span class="num">Design 1</span>
+        <span class="name">Single module</span>
+        <span class="facts" id="facts-module"></span>
+      </button>
+      <button class="tile" data-design="ring">
+        <svg viewBox="0 0 240 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="120" cy="60" r="50" stroke-dasharray="11 3" stroke-width="6" opacity="0.85"/>
+          <path d="M120 10v100M70 60h100" stroke-width="1.5"/>
+          <rect x="112" y="52" width="16" height="16" rx="4"/>
+        </svg>
+        <span class="num">Design 2</span>
+        <span class="name">Gravity ring</span>
+        <span class="facts" id="facts-ring"></span>
+      </button>
+    </div>
+  </div>
+</div>
 <p class="sr-only" role="status" aria-live="polite" id="sr-status"></p>
 
 <script>

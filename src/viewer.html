@@ -72,6 +72,12 @@ canvas#scene:active { cursor: grabbing; }
   border-bottom: 1px solid var(--panel-border); margin-bottom: 2px; }
 #bb-play { min-width: 64px; }
 #bb-slider { flex: 1 1 220px; accent-color: var(--accent); min-width: 0; }
+#bb-fuel { flex-basis: 100%; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+#bb-fuel .fuel-name { color: var(--muted); white-space: nowrap; }
+#bb-fuel .fuel-bar { flex: 1; height: 10px; border-radius: 5px; background: var(--btn-bg); border: 1px solid var(--panel-border); overflow: hidden; }
+#bb-fuel .fuel-fill { display: block; height: 100%; width: 100%; background: var(--ok); transition: width 0.2s linear; }
+#bb-fuel.low .fuel-fill { background: var(--warn); }
+#bb-fuel .fuel-val { min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
 #bb-label { flex-basis: 100%; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #controls .group { display: flex; gap: 4px; align-items: center; }
 #controls .label { color: var(--muted); font-size: 12px; margin: 0 4px 0 6px; }
@@ -132,6 +138,11 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint { display: 
       <button data-cadence="1">day</button>
       <button data-cadence="3">3 days</button>
       <button data-cadence="7">week</button>
+    </div>
+    <div id="bb-fuel" role="meter" aria-label="Assembly tug propellant" aria-valuemin="0" aria-valuemax="600" aria-valuenow="600" hidden>
+      <span class="fuel-name">Tug propellant</span>
+      <span class="fuel-bar"><span class="fuel-fill"></span></span>
+      <span class="fuel-val">600 kg</span>
     </div>
     <span id="bb-label"></span>
   </div>

@@ -1086,7 +1086,16 @@
       new THREE.LineDashedMaterial({ color: 0x9fd0ff, dashSize: 2, gapSize: 1.5, transparent: true, opacity: 0.8 }));
     arcLine.frustumCulled = false;
     arcLine.visible = false;
-    return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null };
+    const tagCanvas = document.createElement('canvas');
+    tagCanvas.width = 256; tagCanvas.height = 72;
+    const tagTex = new THREE.CanvasTexture(tagCanvas);
+    tagTex.colorSpace = THREE.SRGBColorSpace;
+    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tagTex, depthTest: false, depthWrite: false, toneMapped: false, sizeAttenuation: false }));
+    tag.scale.set(0.11, 0.031, 1);
+    tag.center.set(0.5, -0.4);
+    tag.renderOrder = 10;
+    g.add(tag);
+    return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null, tag, tagCanvas, tagTex, tagKg: -1 };
   }
   const _Y = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
   function setLink(mesh, from, to, len) {
@@ -1527,6 +1536,19 @@
       T.plume.material.opacity = 0.8;
       fuel = tugS.fuel;
       if (tugS.active) tugLabel = tugS.seg.label;
+      T.tag.position.copy(tugS.p);
+      const kg = Math.round(fuel);
+      if (kg !== T.tagKg) {                        // redraw the tag only when the number changes
+        T.tagKg = kg;
+        const g2 = T.tagCanvas.getContext('2d'), f = kg / TUG.tank;
+        g2.clearRect(0, 0, 256, 72);
+        g2.fillStyle = 'rgba(8,12,20,0.78)'; g2.beginPath(); g2.roundRect(2, 2, 252, 68, 12); g2.fill();
+        g2.fillStyle = '#9fb0c6'; g2.font = '600 20px Segoe UI, system-ui, sans-serif'; g2.fillText('TUG FUEL', 14, 28);
+        g2.fillStyle = '#e8eef6'; g2.textAlign = 'right'; g2.fillText(`${kg} kg`, 242, 28); g2.textAlign = 'left';
+        g2.fillStyle = 'rgba(255,255,255,0.15)'; g2.fillRect(14, 40, 228, 18);
+        g2.fillStyle = f > 0.5 ? '#5fd38b' : f > 0.25 ? '#f0b35a' : '#ff6b6b'; g2.fillRect(14, 40, 228 * f, 18);
+        T.tagTex.needsUpdate = true;
+      }
     }
     // self-flying module
     const selfS = tl.self && t >= tl.self.t0 ? actorAt(tl.self, t) : null;
@@ -1585,7 +1607,8 @@
     const Lnow = tl.launches.filter(x => t >= x.t0).pop();
     const idx = Lnow ? tl.launches.indexOf(Lnow) + 1 : 0;
     const head = Lnow && t < tl.total && !(tl.spin && t >= tl.spin.t0) ? `Launch ${idx} of ${tl.launches.length} · ${Lnow.label}` : (t >= tl.total ? 'Station complete' : 'Spin-up');
-    const fuelTxt = fuel != null ? ` · tug propellant ${Math.round(fuel)} / ${TUG.tank} kg` : '';
+    build.fuel = fuel;
+    const fuelTxt = '';
     return `${head} · ${phase} · ${fmtT(tl.cal(t))}${fuelTxt}`;
   }
 
@@ -1596,6 +1619,9 @@
   const slider = document.getElementById('bb-slider');
   const bbPlay = document.getElementById('bb-play');
   const bbLabel = document.getElementById('bb-label');
+  const bbFuel = document.getElementById('bb-fuel');
+  const fuelFill = bbFuel.querySelector('.fuel-fill'), fuelVal = bbFuel.querySelector('.fuel-val');
+  let fuelShown = null;
   const speedBtns = [...document.querySelectorAll('[data-bspeed]')];
   let designKey = null, dragging = false, lastLaunchSaid = '';
   const BUILD_VIEW = { ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
@@ -1665,6 +1691,17 @@
       if (build.t >= build.tl.total) { build.playing = false; playLabel(); }
     }
     const label = stateAt(build.t);
+    const kg = build.fuel == null ? null : Math.round(build.fuel);
+    if (kg !== fuelShown) {
+      fuelShown = kg;
+      bbFuel.hidden = kg == null;
+      if (kg != null) {
+        fuelFill.style.width = `${(100 * kg / TUG.tank).toFixed(1)}%`;
+        fuelVal.textContent = `${kg} / ${TUG.tank} kg`;
+        bbFuel.setAttribute('aria-valuenow', String(kg));
+        bbFuel.classList.toggle('low', kg < TUG.tank * 0.5);
+      }
+    }
     if (!dragging) slider.value = String(Math.round(build.t / 10));
     if (label !== build.lastLabel) {
       build.lastLabel = label;

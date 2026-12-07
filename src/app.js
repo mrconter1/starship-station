@@ -1095,7 +1095,7 @@
   const ease = u => u * u * (3 - 2 * u);
   const clamp01 = u => Math.min(1, Math.max(0, u));
   const G0 = 9.80665;
-  const TUG = { dry: 6000, tank: 600, isp: 310, thrust: 1780, vEmpty: 0.8, vLoaded: 0.3, vRcs: 0.1, vFinal: 0.04,
+  const TUG = { dry: 6000, tank: 280, isp: 310, thrust: 1780, vEmpty: 0.8, vLoaded: 0.3, vRcs: 0.1, vFinal: 0.04,
     slewEmpty: 3.0, slewLoaded: 0.5, reach: 5.0 };
   const VE = TUG.isp * G0;
   const steelMat = new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.9, roughness: 0.3, side: THREE.DoubleSide });
@@ -1400,7 +1400,8 @@
       tug.segs[tug.segs.length - 1].grabbing = it;
       it.track.push({ t: tug.t, mode: 'tug' });
       tug.held = KG[it.kind];
-      if (refuel) wait(tug, REFUEL, 'tug refuelling from the Starship', TUG.tank);
+      // top up from the Starship only when below 60 %: a trip uses 5-20 kg, so the tank never runs low
+      if (refuel && tug.fuel < 0.6 * TUG.tank) wait(tug, REFUEL, 'tug refuelling from the Starship', TUG.tank);
       rcsTo(tug, poseOf(tugFrom(fromM, it.kind, d + 22)).p, TUG.vRcs, 'pulling it clear');
     }
     function install(it, target, label, finalKind = 'placed') {
@@ -1479,7 +1480,7 @@
       L = shipVisit(`Spoke segments ${i + 1}-${i + n}`, docked, its);
       tug.t = Math.max(tug.t, L.tOpen);
       its.forEach((it, k) => {
-        fetch(it, itemWorldInShip(it), k === 0, 'the Starship bay');
+        fetch(it, itemWorldInShip(it), true, 'the Starship bay');
         if (k === its.length - 1) shipLeave(L, tug.t);
         install(it, it.target, `spoke segment ${i + k + 1}`);
       });
@@ -1500,7 +1501,7 @@
       L = shipVisit(`Corner nodes ${i + 1}-${i + n}`, docked, its);
       tug.t = Math.max(tug.t, L.tOpen);
       its.forEach((it, k) => {
-        fetch(it, itemWorldInShip(it), k === 0, 'the Starship bay');
+        fetch(it, itemWorldInShip(it), true, 'the Starship bay');
         if (k === its.length - 1) shipLeave(L, tug.t);
         if (nodeIdx < RING.spokes) { it.target = built.nodePlace[nodeIdx]; install(it, it.target, `tip node ${nodeIdx + 1}`); nodeIdx++; }
         else { it.rack = rackSlots[rackIdx++]; install(it, it.rack, 'a node to the rack', 'rack'); }
@@ -1591,6 +1592,9 @@
     build.key = key;
     build.tl = makeTimeline(key, built);
     slider.max = String(Math.ceil(build.tl.total / 10));
+    const fuels = build.tl.tug.segs.flatMap(sg => [sg.f0, sg.f1]);   // for checks: the plan's propellant range
+    perf.tugFuel = fuels.length ? { min: Math.min(...fuels), max: Math.max(...fuels),
+      refuels: build.tl.tug.segs.filter(sg => sg.f1 > sg.f0 + 1).length } : null;
   }
   const fmtT = s => { s = Math.max(0, Math.floor(s)); const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
     return `day ${d + 1}, ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };

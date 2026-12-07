@@ -67,6 +67,12 @@ canvas#scene:active { cursor: grabbing; }
   border-radius: 7px; padding: 6px 11px; cursor: pointer; }
 #controls button[aria-pressed="true"] { background: var(--btn-on); border-color: var(--accent); }
 #controls [hidden] { display: none !important; }
+#controls.building { width: min(880px, calc(100vw - 32px)); }
+#buildbar { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 6px;
+  border-bottom: 1px solid var(--panel-border); margin-bottom: 2px; }
+#bb-play { min-width: 64px; }
+#bb-slider { flex: 1 1 220px; accent-color: var(--accent); min-width: 0; }
+#bb-label { flex-basis: 100%; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #controls .group { display: flex; gap: 4px; align-items: center; }
 #controls .label { color: var(--muted); font-size: 12px; margin: 0 4px 0 6px; }
 #hint { bottom: 16px; right: 16px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
@@ -113,6 +119,16 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint { display: 
 </section>
 
 <div id="controls" class="panel" role="toolbar" aria-label="View controls">
+  <div id="buildbar" role="group" aria-label="Construction playback" hidden>
+    <button id="bb-play">Pause</button>
+    <input id="bb-slider" type="range" min="0" max="100" step="1" value="0" aria-label="Construction timeline">
+    <div class="group" role="group" aria-label="Playback speed">
+      <button data-bspeed="1">1x</button>
+      <button data-bspeed="4">4x</button>
+      <button data-bspeed="16">16x</button>
+    </div>
+    <span id="bb-label"></span>
+  </div>
   <div class="group" role="group" aria-label="Time warp">
     <span class="label">Time</span>
     <button data-warp="1">1x</button>
@@ -129,6 +145,7 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint { display: 
   <button id="btn-cutaway" aria-pressed="false">Cutaway</button>
   <button id="btn-envelope" aria-pressed="false">Starship bay fit</button>
   <button id="btn-reset">Reset view</button>
+  <button id="btn-build" aria-pressed="false">Construction</button>
   <button id="btn-designs">Designs</button>
 </div>
 <div id="hint" class="panel">Drag to orbit, scroll or pinch to zoom</div>

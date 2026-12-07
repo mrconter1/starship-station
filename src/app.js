@@ -435,14 +435,15 @@
     const spin = new THREE.Group();            // everything that rotates
     group.add(spin);
     const template = buildModule(48);          // lighter mesh: 25 copies are drawn
-    const place = [];
+    // instance order = assembly order: hub first, then ring modules 1..24
+    const place = [new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0))];
     for (let k = 0; k < RG.N; k++) {
       const th = (k + 0.5) * 2 * P / RG.N, c = Math.cos(th), sn = Math.sin(th);
       const m4 = new THREE.Matrix4().makeBasis(new THREE.Vector3(sn, -c, 0), new THREE.Vector3(c, sn, 0), new THREE.Vector3(0, 0, 1));
       place.push(m4.setPosition(RG.rc * c, RG.rc * sn, 0));
     }
-    place.push(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0))); // hub
     const glow = [M.interior, M.interiorWall, M.frame, M.hatch, M.well];
+    const modInsts = [];
     for (const mesh of template.children) {   // one instanced draw per material for all 25 modules
       const material = mesh.material.clone();
       if (glow.includes(mesh.material)) material.emissive = new THREE.Color(0x3a352c); // cabin lights, without 25 point lights
@@ -453,43 +454,50 @@
       inst.castShadow = mesh.castShadow; inst.receiveShadow = true;
       inst.computeBoundingSphere();
       spin.add(inst);
+      modInsts.push(inst);
     }
-    const nodes = new THREE.InstancedMesh(new THREE.SphereGeometry(RING.node_radius_m, 32, 16),
-      mat({ map: domeTex, roughness: 0.92, metalness: 0 }), RG.N);
-    for (let k = 0; k < RG.N; k++) {
-      const th = k * 2 * P / RG.N;
-      nodes.setMatrixAt(k, new THREE.Matrix4().makeTranslation(RG.rv * Math.cos(th), RG.rv * Math.sin(th), 0));
-    }
-    nodes.castShadow = nodes.receiveShadow = true;
-    nodes.computeBoundingSphere();
-    spin.add(nodes);
-    const spokes = new THREE.Group();
+    // corner nodes, the four at the spoke tips first
+    const tipEvery = RG.N / RING.spokes;
+    const nodeOrder = [...Array(RG.N).keys()].sort((a, b) => (a % tipEvery !== 0) - (b % tipEvery !== 0) || a - b);
+    const nodePlace = nodeOrder.map(k => new THREE.Matrix4().makeTranslation(
+      RG.rv * Math.cos(k * 2 * P / RG.N), RG.rv * Math.sin(k * 2 * P / RG.N), 0));
+    const nodeGeo = new THREE.SphereGeometry(RING.node_radius_m, 32, 16);
+    const nodeMat = mat({ map: domeTex, roughness: 0.92, metalness: 0 });
+    const nodeInst = new THREE.InstancedMesh(nodeGeo, nodeMat, RG.N);
+    nodePlace.forEach((m4, i) => nodeInst.setMatrixAt(i, m4));
+    nodeInst.castShadow = nodeInst.receiveShadow = true;
+    nodeInst.computeBoundingSphere();
+    spin.add(nodeInst);
+    // spoke segments; the innermost segment of every spoke first, so all four grow together
+    const nSeg = Math.ceil(RG.spokeLen / RING.spoke_segment_length_m), segLen = RG.spokeLen / nSeg;
+    const segTube = new THREE.CylinderGeometry(RING.spoke_radius_m, RING.spoke_radius_m, segLen, 32, 1, true);
+    const segJoint = new THREE.TorusGeometry(RING.spoke_radius_m + 0.02, 0.06, 8, 32).rotateX(P / 2).translate(0, -segLen / 2, 0);
     const spokeMat = mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0 });
-    const nSeg = Math.ceil(RG.spokeLen / RING.spoke_segment_length_m);
-    for (let j = 0; j < RING.spokes; j++) {
-      const g = new THREE.Group();
-      g.rotation.z = j * 2 * P / RING.spokes - P / 2;          // local +y along the spoke
-      spokes.add(g);
-      addMesh(new THREE.CylinderGeometry(RING.spoke_radius_m, RING.spoke_radius_m, RG.spokeLen, 32, 1, true), spokeMat, g)
-        .position.y = ro + RG.spokeLen / 2;
-      for (let i = 0; i <= nSeg; i++) {                      // segment joints
-        addMesh(new THREE.TorusGeometry(RING.spoke_radius_m + 0.02, 0.06, 8, 32).rotateX(P / 2), M.metal, g)
-          .position.y = ro + i * RG.spokeLen / nSeg;
-      }
+    const segPlace = [];
+    for (let sI = 0; sI < nSeg; sI++) for (let j = 0; j < RING.spokes; j++) {
+      segPlace.push(new THREE.Matrix4().makeRotationZ(j * 2 * P / RING.spokes - P / 2)
+        .multiply(new THREE.Matrix4().makeTranslation(0, ro + (sI + 0.5) * segLen, 0)));
     }
-    mergeByMaterial(spokes);
-    spin.add(spokes);
-    // one crew member standing on the floor of the first module, head toward the hub
-    const holder = new THREE.Group();
-    holder.matrixAutoUpdate = false;
-    holder.matrix.copy(place[0]);
+    const segInsts = [[segTube, spokeMat], [segJoint, M.metal]].map(([g, m]) => {
+      const inst = new THREE.InstancedMesh(g, m, segPlace.length);
+      segPlace.forEach((m4, i) => inst.setMatrixAt(i, m4));
+      inst.castShadow = inst.receiveShadow = true;
+      inst.computeBoundingSphere();
+      spin.add(inst);
+      return inst;
+    });
+    // one crew member standing on the floor of the first ring module, head toward the hub
+    const crewHolder = new THREE.Group();
+    crewHolder.matrixAutoUpdate = false;
+    crewHolder.matrix.copy(place[1]);
     const person = makeHuman('stand');
     const z = -0.6;
     person.rotation.z = P;
     person.position.set(1.0, Math.sqrt(ri * ri - z * z) - 0.93, z);
-    holder.add(person);
-    spin.add(holder);
-    return { group, spin };
+    crewHolder.add(person);
+    spin.add(crewHolder);
+    return { group, spin, template, place, modInsts, nodeInst, nodePlace, nodeGeo, nodeMat,
+      segInsts, segPlace, segTube, segJoint, spokeMat, crewHolder };
   }
 
   // ---------- lights ----------
@@ -805,6 +813,8 @@
   }
   function cabinLight() { interiorLight.intensity = design === DESIGNS.module ? (cutaway ? 30 : 12) : 0; }
   function selectDesign(key) {
+    if (build.on) setBuild(false, false);
+    designKey = key;
     design = DESIGNS[key];
     const built = builtCache[key] || (builtCache[key] = design.build());
     stationRoot.clear();
@@ -819,6 +829,7 @@
     statusText = design.status;
     if (!bakeSteps.length) statusLine.textContent = statusText;
     btnEnv.hidden = key !== 'module';
+    btnBuild.hidden = key === 'none';
     if (key !== 'module') { envelope.visible = false; btnEnv.setAttribute('aria-pressed', 'false'); }
     spinGroup.hidden = key !== 'ring';
     setRide(false);
@@ -933,8 +944,11 @@
   // The address follows the page: #module or #ring while a design is open, no
   // hash on the menu. Reload lands on the same page; Back returns to the menu.
   function routeFromHash() {
-    const key = location.hash.slice(1);
-    if (DESIGNS[key] && key !== 'none') { if (design !== DESIGNS[key] || !menu.hidden) closeMenuWith(key); }
+    const [key, sub] = location.hash.slice(1).split('/');
+    if (DESIGNS[key] && key !== 'none') {
+      if (design !== DESIGNS[key] || !menu.hidden) closeMenuWith(key);
+      setBuild(sub === 'build');
+    }
     else if (menu.hidden || !design) openMenu();
   }
   tiles.forEach(t => t.addEventListener('click', () => { location.hash = t.dataset.design; }));
@@ -944,6 +958,364 @@
   });
   window.addEventListener('hashchange', routeFromHash);
   window.addEventListener('popstate', routeFromHash);
+
+  // ---------- construction playback ----------
+  // Every launch: a Starship climbs up from Earth and parks near the station,
+  // opens its payload doors, a free-flying tug reaches in with its robot arm,
+  // lifts the payload out, carries it over and docks it (or places each item of
+  // a bundle), then the tug returns and the ship leaves. The ring then spins up.
+  // State is a pure function of the timeline position, so scrubbing works both ways.
+  const ease = u => u * u * (3 - 2 * u);
+  const clamp01 = u => Math.min(1, Math.max(0, u));
+  const seg = (t, a, b) => clamp01((t - a) / (b - a));
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.9, roughness: 0.3, side: THREE.DoubleSide });
+  const tileMat = new THREE.MeshStandardMaterial({ color: 0x17181a, metalness: 0.2, roughness: 0.85 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc9a227, metalness: 0.9, roughness: 0.35 });
+  const armMat = new THREE.MeshStandardMaterial({ color: 0xe8eaec, metalness: 0.3, roughness: 0.5 });
+  const pvMat = new THREE.MeshStandardMaterial({ color: 0x1b2a55, metalness: 0.4, roughness: 0.3 });
+  const plumeMat = new THREE.MeshBasicMaterial({ color: 0xffd2a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const BAY_Y = 39;                       // payload centre along the ship axis
+
+  function buildShip() {                  // local +y = nose, +z = payload doors
+    const ship = new THREE.Group(), R = 4.5;
+    const m = (geo, mt, parent = ship) => { const o = new THREE.Mesh(geo, mt); parent.add(o); return o; };
+    m(new THREE.CylinderGeometry(R, R, 30, 48), steelMat).position.y = 15;
+    m(new THREE.CylinderGeometry(R, R, 18, 48, 1, true, P / 2, P), steelMat).position.y = BAY_Y;   // lower half of the bay
+    m(new THREE.CircleGeometry(R, 48).rotateX(-P / 2), steelMat).position.y = 30.02;               // bay floor
+    m(new THREE.CircleGeometry(R, 48).rotateX(P / 2), steelMat).position.y = 47.98;                // bay ceiling
+    const nose = [];
+    for (let i = 0; i <= 16; i++) nose.push(new THREE.Vector2(R * Math.sqrt(1 - (i / 16) ** 2) + 0.001, 48 + 9 * (1 - Math.cos(i / 16 * P / 2)) * 1.0));
+    m(new THREE.LatheGeometry(nose, 48), steelMat);
+    m(new THREE.CylinderGeometry(R + 0.03, R + 0.03, 48, 48, 1, true, P / 2 + 0.3, P - 0.6), tileMat).position.y = 24; // heat shield on the belly
+    for (const sx of [-1, 1]) {
+      m(new THREE.BoxGeometry(3.6, 9, 0.25), tileMat).position.set(sx * (R + 1.7), 6, -1.2);       // aft flaps
+      m(new THREE.BoxGeometry(2.0, 5, 0.2), tileMat).position.set(sx * (R * 0.75 + 1.0), 51.5, -1.4); // forward flaps
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = i * 2 * P / 3;
+      m(new THREE.ConeGeometry(1.1, 2.4, 24, 1, true), steelMat).position.set(1.6 * Math.cos(a), -1.1, 1.6 * Math.sin(a));
+    }
+    const plume = m(new THREE.ConeGeometry(3.2, 26, 24, 1, true).translate(0, -13, 0).rotateX(P), plumeMat);
+    plume.position.y = -2.2;
+    plume.rotation.x = P;                 // widen away from the engines
+    const doors = [];
+    for (const side of [1, -1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * R, BAY_Y, 0);
+      ship.add(pivot);
+      m(new THREE.CylinderGeometry(R, R, 18, 24, 1, true, side > 0 ? 0 : -P / 2, P / 2).translate(-side * R, 0, 0), steelMat, pivot);
+      doors.push({ pivot, side });
+    }
+    return { ship, doors, plume };
+  }
+  const L1 = 4.2, L2 = 4.2;
+  function buildTug() {
+    const g = new THREE.Group(), body = new THREE.Group();
+    g.add(body);
+    const m = (geo, mt, parent) => { const o = new THREE.Mesh(geo, mt); parent.add(o); return o; };
+    m(new THREE.BoxGeometry(2.4, 2.4, 2.0), goldMat, body);
+    for (const sx of [-1, 1]) m(new THREE.BoxGeometry(2.8, 1.5, 0.06), pvMat, body).position.set(sx * 2.7, 0, 0.4);
+    const link = L => new THREE.CylinderGeometry(0.16, 0.16, L, 12).translate(0, L / 2, 0);
+    const a1 = m(link(L1), armMat, g), a2 = m(link(L2), armMat, g);
+    const j0 = m(new THREE.SphereGeometry(0.3, 12, 8), armMat, g), j1 = m(new THREE.SphereGeometry(0.28, 12, 8), armMat, g);
+    const grip = m(new THREE.BoxGeometry(0.7, 0.7, 0.5), goldMat, g);
+    return { g, body, a1, a2, j0, j1, grip };
+  }
+  const _Y = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
+  function setLink(mesh, from, to, len) {
+    _a.subVectors(to, from);
+    mesh.position.copy(from);
+    mesh.scale.set(1, _a.length() / len, 1);
+    mesh.quaternion.setFromUnitVectors(_Y, _a.normalize());
+  }
+  function poseTug(T, bodyPos, grab) {    // body position; grab = world point the gripper reaches (or null = folded)
+    T.body.position.copy(bodyPos);
+    const base = _b.copy(bodyPos).add(_p.set(0, 0, -1.1));
+    const target = grab ? _e.copy(grab) : _e.copy(base).add(_p.set(1.6, 0.4, -2.2));
+    const dir = _a.subVectors(target, base);
+    const d = THREE.MathUtils.clamp(dir.length(), 0.6, (L1 + L2) * 0.985);
+    dir.normalize();
+    const tgt = target.copy(base).addScaledVector(dir, d);
+    const along = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - along * along));
+    const pole = _p.set(1, 0.3, 0).addScaledVector(dir, -dir.dot(_p.set(1, 0.3, 0))).normalize();
+    const elbow = new THREE.Vector3().copy(base).addScaledVector(dir, along).addScaledVector(pole, h);
+    setLink(T.a1, base, elbow, L1);
+    setLink(T.a2, elbow, tgt, L2);
+    T.j0.position.copy(base); T.j1.position.copy(elbow); T.grip.position.copy(tgt);
+  }
+
+  // timeline -------------------------------------------------------------
+  const PH = { arrive: 3, open: 1.5, reach: 2, extract: 1.5, transfer: 4, release: 2 };
+  const SHIP_IN = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))
+    .setPosition(0, BAY_Y, 0);            // payload frame inside the bay: its x along the ship axis, its y toward the doors
+  function slotsHex(n) {                  // tubes along the bundle x axis, packed in the y-z plane
+    const out = [new THREE.Vector3(0, 0, 0)];
+    for (let i = 0; i < 6; i++) out.push(new THREE.Vector3(0, 2.15 * Math.sin(i * P / 3), 2.15 * Math.cos(i * P / 3)));
+    return out.slice(0, n).map(v => new THREE.Matrix4().makeRotationZ(-P / 2).setPosition(v));
+  }
+  function slotsNodes(n) {                // 4 spheres per layer, layers along x
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const layer = Math.floor(i / 4), q = i % 4;
+      out.push(new THREE.Matrix4().makeTranslation(-6.4 + layer * 3.2, (q < 2 ? -1 : 1) * 1.75, (q % 2 ? -1 : 1) * 1.75));
+    }
+    return out;
+  }
+  function makeTimeline(key, built) {
+    const launches = [];
+    const parkRing = new THREE.Vector3(88, 42, 40), parkModule = new THREE.Vector3(18, 26, 10);
+    const park = key === 'ring' ? parkRing : parkModule;
+    const home = key === 'ring' ? new THREE.Vector3(14, 14, 18) : new THREE.Vector3(12, -12, 12);
+    const add = (label, kind, items, multi) => launches.push({ label, kind, items, multi });
+    if (key === 'module') {
+      add('Station module', 'single', [{ obj: built.moduleObj, slot: new THREE.Matrix4(), target: new THREE.Matrix4(), kind: 'single', idx: 0 }], false);
+    } else {
+      add('Hub module', 'mod', [{ obj: built.template, slot: new THREE.Matrix4(), target: built.place[0], kind: 'mod', idx: 0 }], false);
+      const per = RING.spoke_segments_per_launch;
+      for (let i = 0; i < built.segPlace.length; i += per) {
+        const n = Math.min(per, built.segPlace.length - i), slots = slotsHex(n);
+        add(`Spoke segments ${i + 1}-${i + n}`, 'seg', slots.map((sl, k) => ({ pool: 'seg', k, slot: sl, target: built.segPlace[i + k], kind: 'seg', idx: i + k })), true);
+      }
+      const perN = RING.nodes_per_launch;
+      for (let i = 0; i < built.nodePlace.length; i += perN) {
+        const n = Math.min(perN, built.nodePlace.length - i), slots = slotsNodes(n);
+        add(`Corner nodes ${i + 1}-${i + n}`, 'node', slots.map((sl, k) => ({ pool: 'node', k, slot: sl, target: built.nodePlace[i + k], kind: 'node', idx: i + k })), true);
+      }
+      for (let i = 1; i < built.place.length; i++) {
+        add(`Ring module ${i}`, 'mod', [{ obj: built.template, slot: new THREE.Matrix4(), target: built.place[i], kind: 'mod', idx: i }], false);
+      }
+    }
+    let t = 0;
+    const done = { mod: [], seg: [], node: [], single: [] };
+    for (const L of launches) {
+      L.t0 = t;
+      L.tDock = PH.arrive + PH.open + PH.reach + PH.extract + PH.transfer;
+      L.dockDur = L.multi ? 1.2 + 0.35 * L.items.length : 2.5;
+      L.dur = L.tDock + L.dockDur + PH.release;
+      L.items.forEach((it, k) => {
+        it.t0 = L.multi ? L.tDock + k * 0.35 : L.tDock;
+        it.t1 = it.t0 + (L.multi ? 1.2 : 2.5);
+        done[it.kind].push(t + it.t1);
+      });
+      // staging point: above the target for a single payload, above the hub for a bundle
+      L.staging = L.multi ? new THREE.Vector3(0, 0, 22)
+        : new THREE.Vector3().setFromMatrixPosition(L.items[0].target).add(new THREE.Vector3(0, 0, key === 'ring' && L.items[0].idx === 0 ? 30 : 18));
+      t += L.dur;
+    }
+    const spin = key === 'ring' ? { t0: t, dur: 10 } : null;
+    if (spin) t += spin.dur;
+    const shipPark = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)).setPosition(park);
+    return { launches, done, total: t, spin, shipPark, park, home };
+  }
+
+  const build = { on: false, t: 0, playing: false, speed: 4, tl: null, key: null, parts: null, lastLabel: '' };
+  const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+  const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
+  function lerpPose(out, A, B, u, lift = 0) {   // position eased with an optional arc, rotation slerped
+    const pa = new THREE.Vector3(), pb = new THREE.Vector3(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), sc = new THREE.Vector3();
+    A.decompose(pa, qa, sc); B.decompose(pb, qb, sc);
+    const e = ease(u);
+    _v.lerpVectors(pa, pb, e);
+    _v.z += lift * Math.sin(P * e);
+    _q1.slerpQuaternions(qa, qb, e);
+    return out.compose(_v, _q1, _s);
+  }
+  function setupBuild(key) {
+    const built = builtCache[key];
+    const host = built.group;
+    if (!build.parts || build.parts.host !== host) {
+      if (build.parts) build.parts.root.removeFromParent();
+      const root = new THREE.Group();
+      const S1 = buildShip(), T = buildTug();
+      root.add(S1.ship, T.g);
+      const bundle = new THREE.Group();     // payload frame; items hang in it at their slots
+      root.add(bundle);
+      const pools = { seg: [], node: [] };
+      if (key === 'ring') {
+        for (let i = 0; i < RING.spoke_segments_per_launch; i++) {
+          const g = new THREE.Group();
+          g.add(new THREE.Mesh(built.segTube, built.spokeMat), new THREE.Mesh(built.segJoint, M.metal));
+          g.matrixAutoUpdate = false; root.add(g); pools.seg.push(g);
+        }
+        for (let i = 0; i < RING.nodes_per_launch; i++) {
+          const g = new THREE.Mesh(built.nodeGeo, built.nodeMat);
+          g.matrixAutoUpdate = false; root.add(g); pools.node.push(g);
+        }
+        built.template.matrixAutoUpdate = false;
+        root.add(built.template);
+      } else {
+        built.moduleObj = moduleDesign.children[0];
+        built.moduleObj.matrixAutoUpdate = false;
+      }
+      host.add(root);
+      build.parts = { host, root, ship: S1, tug: T, bundle, pools };
+    }
+    build.key = key;
+    build.tl = makeTimeline(key, built);
+    slider.max = String(Math.round(build.tl.total * 10));
+  }
+  function stateAt(t) {
+    const tl = build.tl, B = build.parts, built = builtCache[build.key];
+    // how much of the station exists at time t
+    const count = arr => { let n = 0; while (n < arr.length && arr[n] <= t) n++; return n; };
+    if (build.key === 'ring') {
+      const nMod = count(tl.done.mod);
+      built.modInsts.forEach(m => { m.count = nMod; });
+      built.nodeInst.count = count(tl.done.node);
+      built.segInsts.forEach(m => { m.count = count(tl.done.seg); });
+      built.crewHolder.visible = nMod >= 2;
+      if (t < tl.spin.t0) ringSpin.rotation.z = spinAngle = 0;
+      else if (t < tl.total) {             // spin-up: rpm ramps linearly from 0
+        const u = (t - tl.spin.t0) / tl.spin.dur, w = RING.spin_rpm[0] * 2 * P / 60;
+        ringSpin.rotation.z = spinAngle = w * tl.spin.dur * u * u / 2;
+      }
+    } else {
+      crew.visible = count(tl.done.single) > 0;
+    }
+    // which launch is active
+    let L = null;
+    for (const x of tl.launches) if (t >= x.t0 && t < x.t0 + x.dur) { L = x; break; }
+    const S1 = B.ship, T = B.tug;
+    B.root.visible = !!L;
+    if (build.key === 'ring') built.template.visible = false;
+    for (const p of [...B.pools.seg, ...B.pools.node]) p.visible = false;
+    if (build.key === 'module' && !L) built.moduleObj.matrix.identity();
+    if (!L) {
+      const label = tl.spin && t >= tl.spin.t0 && t < tl.total ? `Spin-up to ${RING.spin_rpm[0]} rpm`
+        : t >= tl.total ? 'Complete' : '';
+      return label;
+    }
+    const lt = t - L.t0;
+    const tA = PH.arrive, tO = tA + PH.open, tR = tO + PH.reach, tE = tR + PH.extract, tT = tE + PH.transfer;
+    const tD = L.tDock + L.dockDur, tEnd = L.dur;
+    // ship: climbs in from below (Earth side), parks, opens, closes, leaves
+    const inDir = _w.set(0.35, -0.85, -0.25).normalize();   // climbing up from the Earth side
+    const shipPos = _v.copy(tl.park);
+    let plume = 0;
+    if (lt < tA) { const u = lt / tA; shipPos.addScaledVector(inDir, 700 * (1 - u) ** 3); plume = 1 - u; }
+    const leaveU = seg(lt, tT - 1.5, tEnd);
+    if (leaveU > 0) { shipPos.addScaledVector(_p.set(1, 0.15, 0.35).normalize(), 420 * leaveU * leaveU); plume = Math.max(plume, leaveU > 0.05 ? 1 : 0); }
+    _m.copy(tl.shipPark).setPosition(shipPos);
+    S1.ship.matrixAutoUpdate = false; S1.ship.matrix.copy(_m);
+    S1.plume.material.opacity = 0.85 * plume;
+    S1.plume.visible = plume > 0.01;
+    const open = seg(lt, tA, tO) * (1 - seg(lt, tE + 0.5, tT - 1.5));
+    S1.doors.forEach(d => { d.pivot.rotation.y = d.side * 2.0 * ease(open); });
+    // payload frame (bundle) in world space
+    const inShip = _m2.multiplyMatrices(tl.shipPark, SHIP_IN);
+    const lifted = new THREE.Matrix4().copy(inShip).premultiply(new THREE.Matrix4().makeTranslation(0, 0, 13));
+    const staging = new THREE.Matrix4();
+    if (L.multi) staging.copy(lifted).setPosition(L.staging);
+    else staging.copy(L.items[0].target).setPosition(L.staging);
+    const bundleW = new THREE.Matrix4();
+    if (lt < tR) bundleW.multiplyMatrices(_m, SHIP_IN);
+    else if (lt < tE) lerpPose(bundleW, inShip, lifted, seg(lt, tR, tE));
+    else if (lt < tT) lerpPose(bundleW, lifted, staging, seg(lt, tE, tT), 25);
+    else if (!L.multi) lerpPose(bundleW, staging, L.items[0].target, seg(lt, tT, tD));
+    else bundleW.copy(staging);
+    // items
+    for (const it of L.items) {
+      const obj = it.obj || B.pools[it.pool][it.k];
+      const placed = lt >= it.t1;
+      if (build.key === 'module') { obj.matrix.copy(placed ? it.target : _m2.multiplyMatrices(bundleW, it.slot)); continue; }
+      obj.visible = !placed;
+      if (placed) continue;
+      if (L.multi && lt >= it.t0) lerpPose(obj.matrix, _m2.multiplyMatrices(bundleW, it.slot), it.target, seg(lt, it.t0, it.t1), 6);
+      else obj.matrix.multiplyMatrices(bundleW, it.slot);
+    }
+    // tug: home -> above the payload -> carries it -> home
+    const grab = new THREE.Vector3().setFromMatrixPosition(bundleW).add(_p.set(0, 0, 4.1));
+    const hold = grab.clone().add(_p.set(0, 0, 6.8));
+    const holding = lt >= tR && lt < (L.multi ? tT + 0.4 : tD);
+    let bodyPos;
+    if (lt < tO) bodyPos = tl.home.clone();
+    else if (lt < tR) bodyPos = tl.home.clone().lerp(hold, ease(seg(lt, tO, tR)));
+    else if (holding) bodyPos = hold;
+    else {
+      const from = L.multi ? new THREE.Vector3(L.staging.x, L.staging.y, L.staging.z + 4.1 + 6.8)
+        : new THREE.Vector3().setFromMatrixPosition(L.items[0].target).add(_p.set(0, 0, 10.9));
+      const start = L.multi ? tT + 0.4 : tD;
+      bodyPos = from.lerp(tl.home, ease(seg(lt, start, start + PH.release)));
+    }
+    const reachU = seg(lt, tO + PH.reach * 0.6, tR);
+    poseTug(T, bodyPos, holding ? grab : (reachU > 0 && lt < tR ? grab : null));
+    const phase = lt < tA ? 'arriving' : lt < tO ? 'opening payload doors' : lt < tR ? 'tug reaching in'
+      : lt < tE ? 'lifting out' : lt < tT ? 'transferring' : lt < tD ? (L.multi ? 'placing' : 'docking') : 'tug returning';
+    const idx = tl.launches.indexOf(L) + 1;
+    return `Launch ${idx} of ${tl.launches.length} · ${L.label} · ${phase}`;
+  }
+
+  // construction UI -------------------------------------------------------
+  const btnBuild = document.getElementById('btn-build');
+  const buildbar = document.getElementById('buildbar');
+  const controlsEl = document.getElementById('controls');
+  const slider = document.getElementById('bb-slider');
+  const bbPlay = document.getElementById('bb-play');
+  const bbLabel = document.getElementById('bb-label');
+  const speedBtns = [...document.querySelectorAll('[data-bspeed]')];
+  let designKey = null, dragging = false, lastLaunchSaid = '';
+  const BUILD_VIEW = { ring: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
+  function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
+  function setSpeed(v) { build.speed = v; speedBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.bspeed === v))); }
+  speedBtns.forEach(b => b.addEventListener('click', () => setSpeed(+b.dataset.bspeed)));
+  setSpeed(4);
+  bbPlay.addEventListener('click', () => {
+    if (!build.playing && build.t >= build.tl.total) build.t = 0;   // play again from the start
+    build.playing = !build.playing;
+    playLabel();
+  });
+  slider.addEventListener('input', () => { build.t = +slider.value / 10; });
+  slider.addEventListener('pointerdown', () => { dragging = true; });
+  slider.addEventListener('pointerup', () => { dragging = false; });
+  function setBuild(on, touchUrl = true) {
+    if (on && !builtCache[designKey]) return;
+    btnBuild.setAttribute('aria-pressed', String(on));
+    buildbar.hidden = !on;
+    controlsEl.classList.toggle('building', on);
+    if (on) {
+      if (!build.on) {
+        setRide(false);
+        setupBuild(designKey);
+        build.on = true; build.t = 0; build.playing = true;
+        Object.assign(view, BUILD_VIEW[designKey]);
+      }
+    } else if (build.on) {
+      build.on = false; build.playing = false;
+      const built = builtCache[build.key];
+      if (build.parts) build.parts.root.visible = false;
+      if (build.key === 'ring') {
+        built.modInsts.forEach(m => { m.count = built.place.length; });
+        built.nodeInst.count = built.nodePlace.length;
+        built.segInsts.forEach(m => { m.count = built.segPlace.length; });
+        built.crewHolder.visible = true;
+        built.template.visible = false;
+      } else {
+        built.moduleObj.matrix.identity();
+        crew.visible = true;
+      }
+      Object.assign(view, DEFAULT_VIEW);
+      statusLine.textContent = statusText;
+    }
+    playLabel();
+    shadowDirty = true;
+    if (touchUrl && designKey && designKey !== 'none') history.replaceState(null, '', '#' + designKey + (on ? '/build' : ''));
+  }
+  btnBuild.addEventListener('click', () => setBuild(!build.on));
+  function buildFrame(dt) {
+    if (build.playing) {
+      build.t = Math.min(build.tl.total, build.t + dt * build.speed);
+      if (build.t >= build.tl.total) { build.playing = false; playLabel(); }
+    }
+    const label = stateAt(build.t);
+    if (!dragging) slider.value = String(Math.round(build.t * 10));
+    if (label !== build.lastLabel) {
+      build.lastLabel = label;
+      bbLabel.textContent = label;
+      const said = label.split(' · ').slice(0, 2).join(', ');
+      if (said !== lastLaunchSaid) { lastLaunchSaid = said; srEl.textContent = said; }
+    }
+    shadowDirty = true;
+  }
 
   // ---------- simulation ----------
   let simT = PERIOD * 0.08;  // start shortly after orbital sunrise
@@ -1001,12 +1373,13 @@
     // slow microgravity drift of the astronaut (real time, not warped)
     const ts = now / 1000;
     if (design === DESIGNS.none) view.az += dt * 0.03;   // slow drift behind the menu
-    if (ringSpin) {                    // spin is shown in real time, independent of the orbit time warp
+    if (build.on) buildFrame(dt);
+    if (ringSpin && (!build.on || build.t >= build.tl.total)) {   // spin is shown in real time, independent of the orbit time warp
       spinAngle += dt * ringRpm * 2 * P / 60;
       ringSpin.rotation.z = spinAngle;
       shadowDirty = true;
     }
-    if (design === DESIGNS.module) crew.position.set(0.3 + 0.25 * Math.sin(ts * 0.11), -0.1 + 0.1 * Math.sin(ts * 0.23 + 1.0), -1.0 + 0.1 * Math.sin(ts * 0.17));
+    if (design === DESIGNS.module && !build.on) crew.position.set(0.3 + 0.25 * Math.sin(ts * 0.11), -0.1 + 0.1 * Math.sin(ts * 0.23 + 1.0), -1.0 + 0.1 * Math.sin(ts * 0.17));
     if (design === DESIGNS.module) crew.rotation.set(0.12 * Math.sin(ts * 0.13), 0.15 + 0.3 * Math.sin(ts * 0.07), 0.1 * Math.sin(ts * 0.19 + 2.0));
 
     if (bakeSteps.length) {

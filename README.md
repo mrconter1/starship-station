@@ -28,6 +28,14 @@ to the address to skip it):
    2 rpm (0.35 g, comfortable for nearly everyone) or 3 rpm (0.79 g after
    adaptation), 30 launches. **Ride along** turns the camera with the ring.
 
+**Construction** (either design, or add `/build` to the address, e.g.
+`#ring/build`) plays the assembly: each Starship climbs up from Earth, parks,
+opens its payload doors, a free-flying tug reaches in with its robot arm,
+lifts the payload out and docks it (or places each spoke segment and corner
+node of a bundle), the tug returns and the ship leaves. The ring is built hub
+first, then spokes, nodes and the 24 modules, and finally spins up to 2 rpm.
+Play/Pause, a timeline slider you can scrub both ways, and 1x/4x/16x speed.
+
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.
 **Cutaway** opens the hull to show the empty interior, **Starship bay fit**
 overlays the 8 m payload envelope.

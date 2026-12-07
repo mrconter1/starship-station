@@ -70,7 +70,8 @@ def main() -> None:
     three = three_as_global((ROOT / "vendor/three/three.module.min.js").read_text(encoding="utf-8"))
     app = (ROOT / "src/app.js").read_text(encoding="utf-8")
     for key, value in {
-        "/*STATION_JSON*/": "const STATION = " + json.dumps(station) + ";\nconst RING = " + json.dumps(ring) + ";",
+        "/*STATION_JSON*/": "const STATION = " + json.dumps(station) + ";\nconst RING = " + json.dumps(ring)
+        + ";\nconst COSTS = " + json.dumps(json.loads((ROOT / "station/costs.json").read_text(encoding="utf-8"))) + ";",
         "/*THREE_JS*/": three.replace("</script", "<\\/script"),
         "/*APP_JS*/": app,
     }.items():

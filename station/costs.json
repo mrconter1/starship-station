@@ -1,0 +1,46 @@
+{
+  "currency": "USD",
+  "fuel_share_of_transport": 0.3333,
+  "default_scenario": "realistic",
+  "scenarios": {
+    "goal": {
+      "label": "Stated goals",
+      "launch_usd": 10000000,
+      "module_usd": 25000000,
+      "spoke_segment_usd": 2000000,
+      "node_usd": 3000000,
+      "tug_usd": 30000000,
+      "propellant_ground_usd_per_kg": 300
+    },
+    "realistic": {
+      "label": "Realistic near-term",
+      "launch_usd": 70000000,
+      "module_usd": 200000000,
+      "spoke_segment_usd": 15000000,
+      "node_usd": 25000000,
+      "tug_usd": 150000000,
+      "propellant_ground_usd_per_kg": 300
+    }
+  },
+  "spinup_propellant_kg": 6450,
+  "payload_per_launch_kg": 100000,
+  "basis": {
+    "launch": "Goal: Musk's 'under $10 million per flight, all in'. Realistic: current estimates of $82-100M per flight and $40-70M marginal cost for 2027-28; $70M used.",
+    "fuel_share": "Rule set by Rasmus: Starship fuel is one third of the transport cost. (Musk's own propellant figures are lower: about $0.9M per flight in 2019, 'below $500k' later.)",
+    "module": "Goal: Vast reports a bare hull for under $4-5M; outfitting (life support, power, avionics, thermal) assumed at ~5x the hull. Realistic: Vast quotes ~EUR 55M for a hull from traditional vendors; outfitted module assumed ~4x that. Both are estimates built on those anchors.",
+    "spokes_nodes": "Scaled from the module figures by mass and complexity (assumption).",
+    "tug": "No published unit price for servicing vehicles. Realistic: Northrop Grumman MEV/MRV-class services are priced in the tens of millions per job and DARPA's RSGS robotics programme cost about $420M; $150M used. Goal: $30M (assumption).",
+    "propellant_in_orbit": "Propellant delivered to orbit costs its ground price plus transport at launch cost / 100 t."
+  },
+  "sources": [
+    "https://en.wikipedia.org/wiki/SpaceX_Starship",
+    "https://www.cnbc.com/2022/02/11/elon-musk-spacexs-starship-is-solution-to-efficient-space-travel.html",
+    "https://www.fool.com/investing/2026/03/21/how-much-will-a-spacex-starship-launch-cost/",
+    "https://spaceodysseyhub.com/articles/starship-economics-investor-analysis-2026",
+    "https://www.tikr.com/blog/musk-starships-fuel-bill-will-drop-below-500k-a-flight-with-payload-over-200-tons",
+    "https://interestingengineering.com/videos/vast-built-this-space-station-hull-in-five-months-for-under-4-million",
+    "https://finance.biggo.com/news/17bc950188f36b3f",
+    "https://www.thepricer.org/how-much-does-the-spacex-robotic-servicing-satellite-cost/",
+    "https://www.teslarati.com/spacex-spacelogistics-next-generation-satellite-servicing-vehicle-launch"
+  ]
+}

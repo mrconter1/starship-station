@@ -58,6 +58,16 @@ and played back with the same Speed control as the orbit (1x, 60x, 600x,
 About 105 hours of active work (design 2). The slider scrubs
 both ways; the label shows launch, phase, mission time and tug propellant.
 
+**Costs** (`station/costs.json`, sources and reasoning inside): the data
+panel shows a cost breakdown with two scenarios, *Stated goals* (e.g. Musk's
+"under $10M per Starship flight", Vast's sub-$5M hull) and *Realistic
+near-term* (current ~$70M per flight, traditional-vendor module costs). Starship
+fuel is counted as one third of each launch's transport cost. During
+construction a "Spent so far" bar starts at the start price (the tug plus the
+hub's launch) and adds each launch, its payload, tug refuels and the spin-up
+propellant as they happen. Realistic totals: about $7.4 B (design 3), $8.2 B
+(design 2); stated goals: about $1 B.
+
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.
 **Cutaway** opens the hull to show the empty interior, **Starship bay fit**
 overlays the 8 m payload envelope.

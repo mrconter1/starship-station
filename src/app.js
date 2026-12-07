@@ -25,6 +25,19 @@
   const volume = Math.PI * ri * ri * H.barrel_length_m + 2 * (2 / 3) * Math.PI * ri * ri * innerDome;
   const dryMass = S.mass_budget_t.reduce((s, [, t]) => s + t, 0);
 
+  // ---------- costs (station/costs.json: cited goals vs realistic near-term) ----------
+  let costScenario = COSTS.default_scenario;
+  function prices(sc = costScenario) {
+    const c = COSTS.scenarios[sc], fuelShare = COSTS.fuel_share_of_transport;
+    const perKgUp = c.launch_usd / COSTS.payload_per_launch_kg;              // transport cost per kg to orbit
+    return {
+      launch: c.launch_usd, launchFuel: c.launch_usd * fuelShare, launchVehicle: c.launch_usd * (1 - fuelShare),
+      module: c.module_usd, seg: c.spoke_segment_usd, node: c.node_usd, tug: c.tug_usd,
+      propKg: c.propellant_ground_usd_per_kg + perKgUp,                    // propellant delivered to orbit, per kg
+    };
+  }
+  const money = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)} B` : `$${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)} M`;
+
   // ---------- renderer, scene, camera ----------
   const canvas = document.getElementById('scene');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -1014,6 +1027,26 @@
     <dt>Launch plan</dt><dd><small>${rg.launches.map(([n, k]) => `${k} ${n}`).join(' · ')}</small></dd>
     <dt>Crew aboard</dt><dd>1</dd>`;
     }
+    const pr = prices();
+    const rg = design.rg;
+    const nLaunch = rg ? rg.launchTotal : 1, nMod = rg ? rg.N + RING.hub_modules : 1;
+    const nSeg = rg ? rg.spokeSegs : 0, nNode = rg && !rg.tilted ? rg.N : 0;
+    const parts = [
+      ['Per launch', `${money(pr.launch)} <small>(fuel ${money(pr.launchFuel)})</small>`],
+      ['Per module', money(pr.module)],
+      [`Launches × ${nLaunch}`, money(nLaunch * pr.launch)],
+      [`Modules × ${nMod}`, money(nMod * pr.module)],
+    ];
+    if (nSeg) parts.push([`Spoke segments × ${nSeg}`, money(nSeg * pr.seg)]);
+    if (nNode) parts.push([`Corner nodes × ${nNode}`, money(nNode * pr.node)]);
+    if (rg) parts.push(['Assembly tug', money(pr.tug)], ['Spin-up propellant', money(COSTS.spinup_propellant_kg * pr.propKg)]);
+    const total = nLaunch * pr.launch + nMod * pr.module + nSeg * pr.seg + nNode * pr.node + (rg ? pr.tug + COSTS.spinup_propellant_kg * pr.propKg : 0);
+    rows += `
+    <div class="sep"></div>
+    <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
+      `<button data-cost="${k}" aria-pressed="${k === costScenario}">${v.label}</button>`).join('')}</dd>
+    ${parts.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}
+    <dt><strong>Total (est.)</strong></dt><dd><strong>${money(total)}</strong></dd>`;
     document.getElementById('specs').innerHTML = rows + `
     <div class="sep"></div>
     <dt>Altitude</dt><dd>${S.orbit.altitude_km} km</dd>
@@ -1022,6 +1055,7 @@
     <dt>Period</dt><dd>${fmt(PERIOD / 60)} min</dd>
     <dt>Mission time</dt><dd id="met">0:00:00</dd>
     <dt>Lighting</dt><dd id="light">-</dd>`;
+    document.querySelectorAll('[data-cost]').forEach(bt => bt.addEventListener('click', () => { costScenario = bt.dataset.cost; costShown = ''; renderSpecs(); }));
     metEl = document.getElementById('met');
     lightEl = document.getElementById('light');
     lastState = '';
@@ -1360,6 +1394,7 @@
     const parked = new THREE.Matrix4().copy(docked).premultiply(new THREE.Matrix4().makeTranslation(-35, -25, -40));
     const homeM = new THREE.Matrix4().makeRotationX(P).setPosition(0, 0, totalLength / 2 + 6);   // tug berth above the hub
     const launches = [], items = [], segPool = [], nodePool = [], rackSlots = [];
+    const costEv = key === 'module' ? [] : [{ t: 0, k: 'tug', q: 1 }];   // start price: the tug, bought before the first launch
     const tug = makeActor(new THREE.Vector3().setFromMatrixPosition(homeM), new THREE.Quaternion().setFromRotationMatrix(homeM),
       { dry: TUG.dry, fuel: TUG.tank });
     const ships = [];
@@ -1389,6 +1424,8 @@
         bps.push({ t: clock, c: due });
       }
       const L = { label, t0: clock, pose: shipPose, items: contents };
+      costEv.push({ t: clock, k: 'launch', q: 1 });                       // each launch: vehicle + fuel (1/3)
+      contents.forEach(it => costEv.push({ t: clock, k: it.kind === 'single' ? 'mod' : it.kind, q: 1 }));
       L.tDocked = L.t0 + ARRIVE + DOCK;
       L.tOpen = L.tDocked + DOORS;
       launches.push(L);
@@ -1410,7 +1447,11 @@
       it.track.push({ t: tug.t, mode: 'tug' });
       tug.held = KG[it.kind];
       // top up from the Starship only when below 60 %: a trip uses 5-20 kg, so the tank never runs low
-      if (refuel && tug.fuel < 0.6 * TUG.tank) wait(tug, REFUEL, 'tug refuelling from the Starship', TUG.tank);
+      if (refuel && tug.fuel < 0.6 * TUG.tank) {
+        const before = tug.fuel;
+        wait(tug, REFUEL, 'tug refuelling from the Starship', TUG.tank);
+        costEv.push({ t: tug.t, k: 'tugProp', q: TUG.tank - before });
+      }
       rcsTo(tug, poseOf(tugFrom(fromM, it.kind, d + 22)).p, TUG.vRcs, 'pulling it clear');
     }
     function install(it, target, label, finalKind = 'placed') {
@@ -1542,11 +1583,13 @@
 
     function finish(spin) {
       let total = clock + (spin ? spin.dur : 0);
+      if (spin) costEv.push({ t: spin.t0, k: 'spinProp', q: COSTS.spinup_propellant_kg });
+      costEv.sort((a, b) => a.t - b.t);
       const done = { mod: [], tip: [], seg: [], node: [], single: [] };
       items.forEach(it => { if (isFinite(it.placedAt)) done[it.set || it.kind].push(it.placedAt); });
       Object.values(done).forEach(a => a.sort((x, y) => x - y));
       return { launches, items, done, total, spin, tug, self, segPool, nodePool, holds, cal: calOf, tugAppears: built.rg ? tugAppears : Infinity,
-        deploy: built.rg ? { t0: deployT0, t1: deployT1, stowLocal } : null };
+        deploy: built.rg ? { t0: deployT0, t1: deployT1, stowLocal } : null, costEv };
     }
   }
 
@@ -1615,6 +1658,12 @@
     const out = [J(PORT_X - 0.3, 0, 0, 1, 0, 0, 1.0), J(-PORT_X + 0.3, 0, 0, -1, 0, 0, 1.0)];
     if (built.rg && built.rg.tilted && built.fill && it.fillRef && it.fillRef.tipModule) out.push(J(0, -ro, 0, 0, -1, 0, 1.3));  // the spoke's roof port
     return out;
+  }
+  function costAt(tl, t, sc) {               // money spent up to time t
+    const pr = prices(sc), unit = { tug: pr.tug, launch: pr.launch, mod: pr.module, seg: pr.seg, node: pr.node, tugProp: pr.propKg, spinProp: pr.propKg };
+    let sum = 0;
+    for (const e of tl.costEv) { if (e.t > t) break; sum += unit[e.k] * e.q; }
+    return sum;
   }
   function stateAt(t) {
     const tl = build.tl, B = build.parts, built = builtCache[build.key];
@@ -1792,7 +1841,9 @@
   const bbLabel = document.getElementById('bb-label');
   const bbFuel = document.getElementById('bb-fuel');
   const fuelFill = bbFuel.querySelector('.fuel-fill'), fuelVal = bbFuel.querySelector('.fuel-val');
-  let fuelShown = null;
+  let fuelShown = null, costShown = '';
+  const bbCost = document.getElementById('bb-cost');
+  const bbCostVal = bbCost.querySelector('.fuel-val'), bbCostFill = bbCost.querySelector('.fuel-fill');
   let designKey = null, dragging = false, lastLaunchSaid = '';
   const BUILD_VIEW = { ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
@@ -1822,6 +1873,7 @@
     btnBuild.setAttribute('aria-pressed', String(on));
     buildbar.hidden = !on;
     controlsEl.classList.toggle('building', on);
+    document.body.classList.toggle('building', on);
     if (on) {
       if (!build.on) {
         setRide(false);
@@ -1861,6 +1913,9 @@
       if (build.t >= build.tl.total) { build.playing = false; playLabel(); }
     }
     const label = stateAt(build.t);
+    const spent = costAt(build.tl, build.t, costScenario), totalCost = costAt(build.tl, Infinity, costScenario);
+    const costTxt = `${money(spent)} of ${money(totalCost)}`;
+    if (costTxt !== costShown) { costShown = costTxt; bbCostVal.textContent = costTxt; bbCostFill.style.width = `${(100 * spent / totalCost).toFixed(1)}%`; }
     const kg = build.fuel == null ? null : Math.round(build.fuel);
     if (kg !== fuelShown) {
       fuelShown = kg;

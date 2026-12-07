@@ -1,0 +1,25 @@
+{
+  "name": "Gravity ring",
+  "status": "24 empty modules spinning for artificial gravity",
+  "modules": 24,
+  "hub_modules": 1,
+  "node_radius_m": 1.6,
+  "node_mass_t": 4.0,
+  "nodes_per_launch": 20,
+  "spokes": 4,
+  "spoke_radius_m": 1.0,
+  "spoke_segment_length_m": 14.5,
+  "spoke_segment_mass_t": 3.0,
+  "spoke_segments_per_launch": 7,
+  "spin_rpm": [2, 3],
+  "comfort": {
+    "comfortable_rpm": 2,
+    "adaptation_rpm": 4,
+    "note": "<= 2 rpm comfortable for nearly everyone; 3-4 rpm after a few days of adaptation; ~10 rpm reached in lab studies with training",
+    "sources": [
+      "https://en.wikipedia.com/wiki/Spin_gravity",
+      "https://arxiv.org/pdf/2408.00152",
+      "https://ntrs.nasa.gov/citations/20040142187"
+    ]
+  }
+}

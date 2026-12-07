@@ -127,98 +127,17 @@
     hatch: mat({ color: 0x7d858f, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide }),
   };
 
-  const station = new THREE.Group();
-  scene.add(station);
-  function add(geo, material, parent = station) {
+  function addMesh(geo, material, parent) {
     const m = new THREE.Mesh(geo, material);
     m.castShadow = true; m.receiveShadow = true;
     parent.add(m);
     return m;
   }
-
-  // ---------- barrel: body-mounted solar (zenith), radiators (nadir), MMOD (sides) ----------
   const ro = H.outer_radius_m;
   const L = H.barrel_length_m;
-  function strip(t0, tl, material) {
-    // CylinderGeometry: x = r sin(theta), z = r cos(theta). After rotateZ(pi/2): y = r sin(theta), axis along x.
-    return add(new THREE.CylinderGeometry(ro, ro, L, 96, 1, true, t0, tl).rotateZ(Math.PI / 2), material);
-  }
   const P = Math.PI;
-  strip(P / 6, 2 * P / 3, M.solar);          // zenith 120 deg
-  strip(7 * P / 6, 2 * P / 3, M.radiator);   // nadir 120 deg
-  strip(-P / 6, P / 3, M.mmod);              // +z side
-  strip(5 * P / 6, P / 3, M.mmod);           // -z side
 
-  // longeron seams between strips and circumferential bands
-  for (const th of [P / 6, 5 * P / 6, 7 * P / 6, 11 * P / 6]) {
-    const seam = add(new THREE.BoxGeometry(L, 0.035, 0.09), M.seam);
-    seam.position.set(0, (ro - 0.005) * Math.sin(th), (ro - 0.005) * Math.cos(th));
-    seam.rotation.x = P / 2 - th;
-  }
-  for (const x of [-halfBarrel, -4.5, -1.5, 1.5, 4.5, halfBarrel]) {   // clear of the windows at -3, 0, 3
-    const band = add(new THREE.TorusGeometry(ro - 0.01, 0.028, 8, 128).rotateY(P / 2), M.seam);
-    band.position.x = x;
-  }
-
-  // ---------- end domes ----------
-  function domeProfile(r, depth, rEnd, steps = 32) {
-    const pts = [];
-    const yEnd = depth * Math.sqrt(1 - (rEnd / r) ** 2);
-    for (let i = 0; i <= steps; i++) {
-      const y = yEnd * (1 - Math.cos((i / steps) * P / 2)) ** 0.85;
-      pts.push(new THREE.Vector2(r * Math.sqrt(Math.max(0, 1 - (y / depth) ** 2)), y));
-    }
-    return pts;
-  }
-  for (const sgn of [1, -1]) {
-    const outer = new THREE.LatheGeometry(domeProfile(ro, H.dome_depth_m, tunnelR), 96).rotateZ(-sgn * P / 2);
-    add(outer, M.dome).position.x = sgn * halfBarrel;
-    const inner = new THREE.LatheGeometry(domeProfile(ri, innerDome, tunnelR - 0.05), 96).rotateZ(-sgn * P / 2);
-    add(inner, M.interior).position.x = sgn * halfBarrel;
-  }
-
-  // ---------- docking ports (IDSS-style), both ends ----------
-  const portStart = halfBarrel + domeEndY - 0.08;
-  const portEnd = halfBarrel + H.dome_depth_m + H.docking_port_length_m;
-  for (const sgn of [1, -1]) {
-    const g = new THREE.Group();
-    station.add(g);
-    const tunnelLen = (portEnd - 0.45) - portStart;
-    add(new THREE.CylinderGeometry(tunnelR, tunnelR, tunnelLen, 64, 1, true).rotateZ(P / 2), M.metal, g)
-      .position.x = portStart + tunnelLen / 2;
-    add(new THREE.CylinderGeometry(0.95, 0.95, 0.15, 64).rotateZ(P / 2), M.darkMetal, g)
-      .position.x = portEnd - 0.375;
-    add(new THREE.TorusGeometry(0.82, 0.05, 12, 64).rotateY(P / 2), M.metal, g).position.x = portEnd - 0.29;
-    for (let k = 0; k < 3; k++) {
-      const a = k * 2 * P / 3 + P / 2;
-      const petal = add(new THREE.BoxGeometry(0.3, 0.32, 0.06), M.metal, g);
-      petal.position.set(portEnd - 0.15, 0.78 * Math.sin(a), 0.78 * Math.cos(a));
-      petal.rotation.x = -a;
-      petal.rotateZ(0.25);
-    }
-    add(new THREE.CircleGeometry(tunnelR - 0.02, 48).rotateY(P / 2), M.hatch, g).position.x = portStart + 0.25;
-    g.scale.x = sgn;
-  }
-
-  // ---------- RCS thruster quads (recessed so nothing passes r = 3.8 m) ----------
-  for (const x of [-halfBarrel + 0.7, halfBarrel - 0.7]) {
-    for (const a of [P / 4, 3 * P / 4, 5 * P / 4, 7 * P / 4]) {
-      const q = new THREE.Group();
-      q.position.set(x, 3.66 * Math.sin(a), 3.66 * Math.cos(a));
-      q.rotation.x = P / 2 - a;        // local +y now points radially outward
-      station.add(q);
-      add(new THREE.BoxGeometry(0.34, 0.26, 0.34), M.darkMetal, q);
-      const dirs = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
-      for (const [dx, , dz] of dirs) {
-        const n = add(new THREE.ConeGeometry(0.055, 0.12, 16, 1, true), M.metal, q);
-        n.position.set(dx * 0.21, 0.04, dz * 0.21);
-        // cone apex is +y; turn it so the open bell faces outward along the firing axis
-        if (dx) n.rotation.z = dx * P / 2; else n.rotation.x = -dz * P / 2;
-      }
-    }
-  }
-
-  // ---------- windows: real openings through the hull and the inner wall ----------
+  // ---------- window openings (shared by every module) ----------
   // Placed between ring frames, at theta = 0 (+z) and theta = pi (-z). The hull
   // strip and the inner wall get an alpha mask with holes there, so the view
   // (and sunlight, via the shadow map) passes through the glass into the cabin.
@@ -242,36 +161,8 @@
   M.mmod.alphaTest = 0.5;
   M.interiorWall = mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.BackSide,
     alphaMap: holeMask(4096, 1024, 2 * P * ri, [0, 0.5, 1]), alphaTest: 0.5 });
-  for (const sgn of [1, -1]) {
-    for (const x of WIN_X) {
-      const w = new THREE.Group();
-      w.position.set(x, 0, sgn * ro);
-      if (sgn < 0) w.rotation.y = P;
-      station.add(w);
-      add(new THREE.CircleGeometry(WIN_R, 48), M.glass, w).position.z = -0.12;      // pane sits in the wall
-      add(new THREE.RingGeometry(WIN_R, WIN_R + 0.07, 48), M.metal, w).position.z = 0.006;
-      add(new THREE.CylinderGeometry(WIN_R, WIN_R, ro - ri, 48, 1, true).rotateX(P / 2), M.well, w)
-        .position.z = -(ro - ri) / 2;                                                // window well
-    }
-  }
 
-  // ---------- empty interior: bare pressure vessel wall, ring frames, stringers ----------
-  add(new THREE.CylinderGeometry(ri, ri, L, 96, 1, true).rotateZ(P / 2), M.interiorWall);
-  const nFrames = Math.round(L / H.frame_pitch_m);
-  for (let i = 0; i <= nFrames; i++) {
-    add(new THREE.TorusGeometry(ri - 0.06, 0.06, 8, 96).rotateY(P / 2), M.frame).position.x = -halfBarrel + i * H.frame_pitch_m;
-  }
-  for (let k = 0; k < 24; k++) {
-    const a = (k + 0.5) * 2 * P / 24;           // half a step off, so none crosses a window
-    const s = add(new THREE.BoxGeometry(L, 0.08, 0.04), M.frame);
-    s.position.set(0, (ri - 0.04) * Math.sin(a), (ri - 0.04) * Math.cos(a));
-    s.rotation.x = P / 2 - a;
-  }
-  const interiorLight = new THREE.PointLight(0xfff3e0, 12, 16, 1.2); // cabin lighting
-  interiorLight.position.set(0, 0.5, -0.8);
-  scene.add(interiorLight);
-
-  // ---------- merge the ~120 station parts into one mesh per material ----------
+  // ---------- merge many parts into one mesh per material ----------
   function mergeByMaterial(group, castShadow = true) {
     group.updateMatrixWorld(true);
     const buckets = new Map();
@@ -301,64 +192,195 @@
       group.add(mesh);
     }
   }
-  mergeByMaterial(station);
 
-  // ---------- one astronaut, floating in the neutral body posture of microgravity ----------
+  // ---------- one module at a given level of detail (seg = segments around the hull) ----------
+  function buildModule(seg) {
+    const station = new THREE.Group();
+    const add = (geo, material, parent = station) => addMesh(geo, material, parent);
+    const s2 = Math.max(16, Math.round(seg * 2 / 3)), s3 = Math.max(16, Math.round(seg / 2));
+    function strip(t0, tl, material) {
+      // CylinderGeometry: x = r sin(theta), z = r cos(theta). After rotateZ(pi/2): y = r sin(theta), axis along x.
+      return add(new THREE.CylinderGeometry(ro, ro, L, seg, 1, true, t0, tl).rotateZ(Math.PI / 2), material);
+    }
+    const P = Math.PI;
+    strip(P / 6, 2 * P / 3, M.solar);          // zenith 120 deg
+    strip(7 * P / 6, 2 * P / 3, M.radiator);   // nadir 120 deg
+    strip(-P / 6, P / 3, M.mmod);              // +z side
+    strip(5 * P / 6, P / 3, M.mmod);           // -z side
+
+    // longeron seams between strips and circumferential bands
+    for (const th of [P / 6, 5 * P / 6, 7 * P / 6, 11 * P / 6]) {
+      const seam = add(new THREE.BoxGeometry(L, 0.035, 0.09), M.seam);
+      seam.position.set(0, (ro - 0.005) * Math.sin(th), (ro - 0.005) * Math.cos(th));
+      seam.rotation.x = P / 2 - th;
+    }
+    for (const x of [-halfBarrel, -4.5, -1.5, 1.5, 4.5, halfBarrel]) {   // clear of the windows at -3, 0, 3
+      const band = add(new THREE.TorusGeometry(ro - 0.01, 0.028, 8, Math.round(seg * 4 / 3)).rotateY(P / 2), M.seam);
+      band.position.x = x;
+    }
+
+    // ---------- end domes ----------
+    function domeProfile(r, depth, rEnd, steps = 32) {
+      const pts = [];
+      const yEnd = depth * Math.sqrt(1 - (rEnd / r) ** 2);
+      for (let i = 0; i <= steps; i++) {
+        const y = yEnd * (1 - Math.cos((i / steps) * P / 2)) ** 0.85;
+        pts.push(new THREE.Vector2(r * Math.sqrt(Math.max(0, 1 - (y / depth) ** 2)), y));
+      }
+      return pts;
+    }
+    for (const sgn of [1, -1]) {
+      const outer = new THREE.LatheGeometry(domeProfile(ro, H.dome_depth_m, tunnelR, Math.round(seg / 3)), seg).rotateZ(-sgn * P / 2);
+      add(outer, M.dome).position.x = sgn * halfBarrel;
+      const inner = new THREE.LatheGeometry(domeProfile(ri, innerDome, tunnelR - 0.05, Math.round(seg / 3)), seg).rotateZ(-sgn * P / 2);
+      add(inner, M.interior).position.x = sgn * halfBarrel;
+    }
+
+    // ---------- docking ports (IDSS-style), both ends ----------
+    const portStart = halfBarrel + domeEndY - 0.08;
+    const portEnd = halfBarrel + H.dome_depth_m + H.docking_port_length_m;
+    for (const sgn of [1, -1]) {
+      const g = new THREE.Group();
+      station.add(g);
+      const tunnelLen = (portEnd - 0.45) - portStart;
+      add(new THREE.CylinderGeometry(tunnelR, tunnelR, tunnelLen, s2, 1, true).rotateZ(P / 2), M.metal, g)
+        .position.x = portStart + tunnelLen / 2;
+      add(new THREE.CylinderGeometry(0.95, 0.95, 0.15, s2).rotateZ(P / 2), M.darkMetal, g)
+        .position.x = portEnd - 0.375;
+      add(new THREE.TorusGeometry(0.82, 0.05, 12, s2).rotateY(P / 2), M.metal, g).position.x = portEnd - 0.29;
+      for (let k = 0; k < 3; k++) {
+        const a = k * 2 * P / 3 + P / 2;
+        const petal = add(new THREE.BoxGeometry(0.3, 0.32, 0.06), M.metal, g);
+        petal.position.set(portEnd - 0.15, 0.78 * Math.sin(a), 0.78 * Math.cos(a));
+        petal.rotation.x = -a;
+        petal.rotateZ(0.25);
+      }
+      add(new THREE.CircleGeometry(tunnelR - 0.02, s3).rotateY(P / 2), M.hatch, g).position.x = portStart + 0.25;
+      g.scale.x = sgn;
+    }
+
+    // ---------- RCS thruster quads (recessed so nothing passes r = 3.8 m) ----------
+    for (const x of [-halfBarrel + 0.7, halfBarrel - 0.7]) {
+      for (const a of [P / 4, 3 * P / 4, 5 * P / 4, 7 * P / 4]) {
+        const q = new THREE.Group();
+        q.position.set(x, 3.66 * Math.sin(a), 3.66 * Math.cos(a));
+        q.rotation.x = P / 2 - a;        // local +y now points radially outward
+        station.add(q);
+        add(new THREE.BoxGeometry(0.34, 0.26, 0.34), M.darkMetal, q);
+        const dirs = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+        for (const [dx, , dz] of dirs) {
+          const n = add(new THREE.ConeGeometry(0.055, 0.12, seg >= 96 ? 16 : 8, 1, true), M.metal, q);
+          n.position.set(dx * 0.21, 0.04, dz * 0.21);
+          // cone apex is +y; turn it so the open bell faces outward along the firing axis
+          if (dx) n.rotation.z = dx * P / 2; else n.rotation.x = -dz * P / 2;
+        }
+      }
+    }
+
+    for (const sgn of [1, -1]) {
+      for (const x of WIN_X) {
+        const w = new THREE.Group();
+        w.position.set(x, 0, sgn * ro);
+        if (sgn < 0) w.rotation.y = P;
+        station.add(w);
+        add(new THREE.CircleGeometry(WIN_R, s3), M.glass, w).position.z = -0.12;      // pane sits in the wall
+        add(new THREE.RingGeometry(WIN_R, WIN_R + 0.07, s3), M.metal, w).position.z = 0.006;
+        add(new THREE.CylinderGeometry(WIN_R, WIN_R, ro - ri, s3, 1, true).rotateX(P / 2), M.well, w)
+          .position.z = -(ro - ri) / 2;                                                // window well
+      }
+    }
+
+    // ---------- empty interior: bare pressure vessel wall, ring frames, stringers ----------
+    add(new THREE.CylinderGeometry(ri, ri, L, seg, 1, true).rotateZ(P / 2), M.interiorWall);
+    const nFrames = Math.round(L / H.frame_pitch_m);
+    for (let i = 0; i <= nFrames; i++) {
+      add(new THREE.TorusGeometry(ri - 0.06, 0.06, seg >= 96 ? 8 : 6, seg).rotateY(P / 2), M.frame).position.x = -halfBarrel + i * H.frame_pitch_m;
+    }
+    for (let k = 0; k < 24; k++) {
+      const a = (k + 0.5) * 2 * P / 24;           // half a step off, so none crosses a window
+      const s = add(new THREE.BoxGeometry(L, 0.08, 0.04), M.frame);
+      s.position.set(0, (ri - 0.04) * Math.sin(a), (ri - 0.04) * Math.cos(a));
+      s.rotation.x = P / 2 - a;
+    }
+
+    mergeByMaterial(station);
+    return station;
+  }
+
+  // ---------- astronauts ----------
   // Built at real size (1.75 m standing), origin at the pelvis, facing +z.
-  const crew = new THREE.Group();
-  {
-    const C = {
-      skin: mat({ color: 0xc89474, roughness: 0.6, metalness: 0 }),
-      shirt: mat({ color: 0x24406e, roughness: 0.85, metalness: 0 }),
-      pants: mat({ color: 0x4a4f45, roughness: 0.9, metalness: 0 }),
-      shoes: mat({ color: 0x1c1d20, roughness: 0.7, metalness: 0 }),
-      hair: mat({ color: 0x2b1d14, roughness: 0.75, metalness: 0 }),
-      patch: mat({ color: 0xd8dde4, roughness: 0.6, metalness: 0.1 }),
-    };
+  // 'float' is the neutral body posture of microgravity, 'stand' is upright.
+  const C = {
+    skin: mat({ color: 0xc89474, roughness: 0.6, metalness: 0 }),
+    shirt: mat({ color: 0x24406e, roughness: 0.85, metalness: 0 }),
+    pants: mat({ color: 0x4a4f45, roughness: 0.9, metalness: 0 }),
+    shoes: mat({ color: 0x1c1d20, roughness: 0.7, metalness: 0 }),
+    hair: mat({ color: 0x2b1d14, roughness: 0.75, metalness: 0 }),
+    patch: mat({ color: 0xd8dde4, roughness: 0.6, metalness: 0.1 }),
+  };
+  function makeHuman(pose) {
+    const stand = pose === 'stand';
     const parts = new THREE.Group();
-    const put = (geo, m, x, y, z) => { const o = add(geo, m, parts); o.position.set(x, y, z); return o; };
+    const put = (geo, m, x, y, z) => { const o = addMesh(geo, m, parts); o.position.set(x, y, z); return o; };
     const up = new THREE.Vector3(0, 1, 0);
     function limb(a, b, r, m) {          // capsule from point a to point b
       const d = new THREE.Vector3().subVectors(b, a);
-      const o = add(new THREE.CapsuleGeometry(r, Math.max(0.01, d.length() - 2 * r * 0.4), 6, 14), m, parts);
+      const o = addMesh(new THREE.CapsuleGeometry(r, Math.max(0.01, d.length() - 2 * r * 0.4), 6, 14), m, parts);
       o.position.addVectors(a, b).multiplyScalar(0.5);
       o.quaternion.setFromUnitVectors(up, d.normalize());
       return o;
     }
     const V = (x, y, z) => new THREE.Vector3(x, y, z);
-    // torso, pelvis, neck, head
     put(new THREE.CapsuleGeometry(0.15, 0.1, 6, 16), C.pants, 0, 0, 0).scale.set(1.2, 1, 0.8);
     put(new THREE.CapsuleGeometry(0.17, 0.3, 6, 18), C.shirt, 0, 0.3, 0).scale.set(1.18, 1, 0.72);
     put(new THREE.BoxGeometry(0.09, 0.06, 0.01), C.patch, 0.09, 0.42, 0.125);   // name tag
     put(new THREE.CylinderGeometry(0.05, 0.058, 0.12, 14), C.skin, 0, 0.6, 0.01);
-    const head = put(new THREE.SphereGeometry(0.105, 24, 18), C.skin, 0, 0.76, 0.02);
-    head.scale.set(0.88, 1.12, 1.0);
-    const hair = put(new THREE.SphereGeometry(0.11, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), C.hair, 0, 0.775, 0.005);
-    hair.scale.set(0.9, 1.12, 1.03);
+    put(new THREE.SphereGeometry(0.105, 24, 18), C.skin, 0, 0.76, 0.02).scale.set(0.88, 1.12, 1.0);
+    put(new THREE.SphereGeometry(0.11, 24, 12, 0, P * 2, 0, P * 0.55), C.hair, 0, 0.775, 0.005).scale.set(0.9, 1.12, 1.03);
     put(new THREE.SphereGeometry(0.03, 10, 8), C.skin, 0, 0.75, 0.115).scale.set(0.6, 1, 0.7);  // nose
     for (const sx of [-1, 1]) {
       put(new THREE.SphereGeometry(0.012, 8, 6), C.shoes, sx * 0.035, 0.785, 0.098);         // eyes
       put(new THREE.SphereGeometry(0.022, 10, 8), C.skin, sx * 0.095, 0.765, 0.0).scale.set(0.5, 1, 0.8); // ears
-      // arms: shoulders out, elbows bent ~90 degrees, forearms floating up in front of the chest
-      const sh = V(sx * 0.2, 0.47, 0), el = V(sx * 0.37, 0.24, 0.12), wr = V(sx * 0.31, 0.36, 0.36);
+      const sh = V(sx * 0.2, 0.47, 0);
+      const el = stand ? V(sx * 0.24, 0.2, 0.02) : V(sx * 0.37, 0.24, 0.12);
+      const wr = stand ? V(sx * 0.26, -0.06, 0.06) : V(sx * 0.31, 0.36, 0.36);
       limb(sh, el, 0.052, C.shirt);
       limb(el, wr, 0.042, C.shirt);
       put(new THREE.SphereGeometry(0.05, 14, 10), C.shirt, sh.x, sh.y, sh.z);
-      const hand = put(new THREE.SphereGeometry(0.045, 14, 10), C.skin, sx * 0.3, 0.38, 0.42);
+      const hand = stand ? put(new THREE.SphereGeometry(0.045, 14, 10), C.skin, sx * 0.265, -0.13, 0.07)
+                         : put(new THREE.SphereGeometry(0.045, 14, 10), C.skin, sx * 0.3, 0.38, 0.42);
       hand.scale.set(0.6, 1.0, 1.3);
-      // legs: hips and knees flexed ~50 degrees, feet pointed slightly
-      const hip = V(sx * 0.095, -0.06, 0), knee = V(sx * 0.12, -0.33, 0.27), ank = V(sx * 0.11, -0.7, 0.1);
+      if (stand) hand.scale.set(0.6, 1.3, 1.0);
+      const hip = V(sx * 0.095, -0.06, 0);
+      const knee = stand ? V(sx * 0.1, -0.5, 0.03) : V(sx * 0.12, -0.33, 0.27);
+      const ank = stand ? V(sx * 0.1, -0.92, 0) : V(sx * 0.11, -0.7, 0.1);
       limb(hip, knee, 0.075, C.pants);
       limb(knee, ank, 0.058, C.pants);
-      const shoe = put(new THREE.CapsuleGeometry(0.048, 0.14, 4, 10), C.shoes, sx * 0.11, -0.76, 0.16);
-      shoe.rotation.x = Math.PI / 2 - 0.35;
+      const shoe = stand ? put(new THREE.CapsuleGeometry(0.048, 0.14, 4, 10), C.shoes, sx * 0.1, -0.975, 0.07)
+                         : put(new THREE.CapsuleGeometry(0.048, 0.14, 4, 10), C.shoes, sx * 0.11, -0.76, 0.16);
+      shoe.rotation.x = stand ? P / 2 : P / 2 - 0.35;
       shoe.scale.set(1.1, 1, 0.8);
     }
-    mergeByMaterial(parts, false);      // moving every frame, so it does not cast into the cached shadow map
-    crew.add(parts);
+    mergeByMaterial(parts, false);      // moves every frame, so it stays out of the cached shadow map
+    const g = new THREE.Group();
+    g.add(parts);
+    if (stand) g.scale.setScalar(0.91); // upright figure is 1.92 m as modelled, 1.75 m scaled
+    return g;
   }
+
+  // cabin light for the single module (kept in the scene in every design so
+  // switching never recompiles the shaders; off in the ring)
+  const interiorLight = new THREE.PointLight(0xfff3e0, 12, 16, 1.2);
+  interiorLight.position.set(0, 0.5, -0.8);
+  scene.add(interiorLight);
+  const stationRoot = new THREE.Group();
+  scene.add(stationRoot);
+
+  // ---------- design 1: the single module ----------
+  const crew = makeHuman('float');
   crew.position.set(0.3, 0, -1.0);
-  scene.add(crew);
+  const moduleDesign = new THREE.Group();
+  moduleDesign.add(buildModule(96), crew);
 
   // ---------- Starship V3 payload envelope ghost ----------
   const env = S.launch_vehicle;
@@ -377,7 +399,98 @@
     new THREE.LineBasicMaterial({ color: 0x8fbcff, transparent: true, opacity: 0.35 })));
   envelope.position.x = -totalLength / 2;
   envelope.visible = false;
-  scene.add(envelope);
+  moduleDesign.add(envelope);
+
+  // ---------- design 2: the gravity ring ----------
+  // 24 modules as the sides of a 24-gon, joined by spherical corner nodes,
+  // a hub module on the spin axis and four pressurised spokes. Each module's
+  // +y side (solar array outside, cabin floor inside) faces away from the hub.
+  const RG = (() => {
+    const N = RING.modules, half = P / N;
+    const side = totalLength + 2 * (RING.node_radius_m - 0.25);   // ports dock slightly into each node
+    const rv = side / (2 * Math.sin(half));                      // radius of the node centres
+    const rc = rv * Math.cos(half);                              // radius of each module's mid-axis
+    const floorR = rc + ri;                                      // cabin floor radius
+    const spokeLen = rv - RING.node_radius_m - ro;
+    const spokeSegs = RING.spokes * Math.ceil(spokeLen / RING.spoke_segment_length_m);
+    const launches = [
+      ['modules', N],
+      ['hub', RING.hub_modules],
+      ['spokes', Math.ceil(spokeSegs / RING.spoke_segments_per_launch)],
+      ['nodes', Math.ceil(N / RING.nodes_per_launch)],
+    ];
+    const nodeVol = (4 / 3) * P * (RING.node_radius_m - 0.1) ** 3;
+    const spokeVol = P * (RING.spoke_radius_m - 0.1) ** 2 * spokeLen;
+    return {
+      N, rv, rc, floorR, spokeLen, spokeSegs, launches,
+      outerD: 2 * (rc + ro),
+      launchTotal: launches.reduce((n, [, k]) => n + k, 0),
+      mass: (N + RING.hub_modules) * dryMass + N * RING.node_mass_t + spokeSegs * RING.spoke_segment_mass_t,
+      volume: (N + RING.hub_modules) * volume + N * nodeVol + RING.spokes * spokeVol,
+      endSlopeDeg: THREE.MathUtils.radToDeg(Math.atan(halfBarrel / rc)),
+    };
+  })();
+  function buildRing() {
+    const group = new THREE.Group();
+    const spin = new THREE.Group();            // everything that rotates
+    group.add(spin);
+    const template = buildModule(48);          // lighter mesh: 25 copies are drawn
+    const place = [];
+    for (let k = 0; k < RG.N; k++) {
+      const th = (k + 0.5) * 2 * P / RG.N, c = Math.cos(th), sn = Math.sin(th);
+      const m4 = new THREE.Matrix4().makeBasis(new THREE.Vector3(sn, -c, 0), new THREE.Vector3(c, sn, 0), new THREE.Vector3(0, 0, 1));
+      place.push(m4.setPosition(RG.rc * c, RG.rc * sn, 0));
+    }
+    place.push(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0))); // hub
+    const glow = [M.interior, M.interiorWall, M.frame, M.hatch, M.well];
+    for (const mesh of template.children) {   // one instanced draw per material for all 25 modules
+      const material = mesh.material.clone();
+      if (glow.includes(mesh.material)) material.emissive = new THREE.Color(0x3a352c); // cabin lights, without 25 point lights
+      material.clipShadows = true;
+      stationMats.push(material);
+      const inst = new THREE.InstancedMesh(mesh.geometry, material, place.length);
+      place.forEach((m4, i) => inst.setMatrixAt(i, m4));
+      inst.castShadow = mesh.castShadow; inst.receiveShadow = true;
+      inst.computeBoundingSphere();
+      spin.add(inst);
+    }
+    const nodes = new THREE.InstancedMesh(new THREE.SphereGeometry(RING.node_radius_m, 32, 16),
+      mat({ map: domeTex, roughness: 0.92, metalness: 0 }), RG.N);
+    for (let k = 0; k < RG.N; k++) {
+      const th = k * 2 * P / RG.N;
+      nodes.setMatrixAt(k, new THREE.Matrix4().makeTranslation(RG.rv * Math.cos(th), RG.rv * Math.sin(th), 0));
+    }
+    nodes.castShadow = nodes.receiveShadow = true;
+    nodes.computeBoundingSphere();
+    spin.add(nodes);
+    const spokes = new THREE.Group();
+    const spokeMat = mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0 });
+    const nSeg = Math.ceil(RG.spokeLen / RING.spoke_segment_length_m);
+    for (let j = 0; j < RING.spokes; j++) {
+      const g = new THREE.Group();
+      g.rotation.z = j * 2 * P / RING.spokes - P / 2;          // local +y along the spoke
+      spokes.add(g);
+      addMesh(new THREE.CylinderGeometry(RING.spoke_radius_m, RING.spoke_radius_m, RG.spokeLen, 32, 1, true), spokeMat, g)
+        .position.y = ro + RG.spokeLen / 2;
+      for (let i = 0; i <= nSeg; i++) {                      // segment joints
+        addMesh(new THREE.TorusGeometry(RING.spoke_radius_m + 0.02, 0.06, 8, 32).rotateX(P / 2), M.metal, g)
+          .position.y = ro + i * RG.spokeLen / nSeg;
+      }
+    }
+    mergeByMaterial(spokes);
+    spin.add(spokes);
+    // one crew member standing on the floor of the first module, head toward the hub
+    const holder = new THREE.Group();
+    holder.matrixAutoUpdate = false;
+    holder.matrix.copy(place[0]);
+    const person = makeHuman('stand');
+    const z = -0.6;
+    person.rotation.z = P;
+    person.position.set(1.0, Math.sqrt(ri * ri - z * z) - 0.93, z);
+    holder.add(person);
+    spin.add(holder);
+    return { group, spin };
+  }
 
   // ---------- lights ----------
   const sun = new THREE.DirectionalLight(0xfff5e8, 3.4);
@@ -633,7 +746,7 @@
 
   // ---------- camera controls (orbit around the station) ----------
   const view = { r: 34, az: 0.55, el: 0.28 };
-  const DEFAULT_VIEW = { ...view };
+  let DEFAULT_VIEW = { ...view };
   const pointers = new Map();
   let pinchDist = 0;
   canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); });
@@ -670,32 +783,112 @@
   warpBtns.forEach(b => b.addEventListener('click', () => setWarp(+b.dataset.warp)));
   setWarp(30);
   const btnCut = document.getElementById('btn-cutaway');
+  const btnEnv = document.getElementById('btn-envelope');
+  const spinGroup = document.getElementById('spin-group');
+  const titleEl = document.getElementById('design-title');
+  const statusLine = document.getElementById('status-line');
+  let statusText = statusLine.textContent;
+  let design = null, ringSpin = null, spinAngle = 0, ringRpm = RING.spin_rpm[0];
+  const builtCache = {};
+  const DESIGNS = {
+    module: { title: 'Single module', status: 'Empty pressurised container in low Earth orbit',
+      view: { r: 34, az: 0.55, el: 0.28 }, shadowHalf: 12, shadowDist: 60,
+      build: () => ({ group: moduleDesign, spin: null }) },
+    ring: { title: 'Gravity ring', status: RING.status,
+      view: { r: 340, az: 0.5, el: 0.55 }, shadowHalf: 86, shadowDist: 220, build: buildRing },
+  };
+  function cabinLight() { interiorLight.intensity = design === DESIGNS.module ? (cutaway ? 30 : 12) : 0; }
+  function selectDesign(key) {
+    design = DESIGNS[key];
+    const built = builtCache[key] || (builtCache[key] = design.build());
+    stationRoot.clear();
+    stationRoot.add(built.group);
+    ringSpin = built.spin;
+    DEFAULT_VIEW = { ...design.view };
+    Object.assign(view, DEFAULT_VIEW);
+    const sc = sun.shadow.camera, h = design.shadowHalf;
+    Object.assign(sc, { left: -h, right: h, top: h, bottom: -h, near: 1, far: design.shadowDist * 2 });
+    sc.updateProjectionMatrix();
+    titleEl.textContent = design.title;
+    statusText = design.status;
+    if (!bakeSteps.length) statusLine.textContent = statusText;
+    btnEnv.hidden = key !== 'module';
+    if (key !== 'module') { envelope.visible = false; btnEnv.setAttribute('aria-pressed', 'false'); }
+    spinGroup.hidden = key !== 'ring';
+    setRide(false);
+    cabinLight();
+    renderSpecs();
+    shadowDirty = true;
+  }
   btnCut.addEventListener('click', () => {
     cutaway = !cutaway;
     btnCut.setAttribute('aria-pressed', String(cutaway));
     for (const m of stationMats) m.clippingPlanes = cutaway ? [clipPlane] : [];
-    interiorLight.intensity = cutaway ? 30 : 12;
+    cabinLight();
     shadowDirty = true;
-    if (cutaway && view.r > 40) view.r = 26;
+    if (cutaway && design === DESIGNS.module && view.r > 40) view.r = 26;
   });
-  const btnEnv = document.getElementById('btn-envelope');
   btnEnv.addEventListener('click', () => {
     envelope.visible = !envelope.visible;
     btnEnv.setAttribute('aria-pressed', String(envelope.visible));
   });
+  const rpmBtns = [...document.querySelectorAll('[data-rpm]')];
+  // Ride along: the camera turns with the ring and looks at the first module,
+  // with "up" toward the hub, so the standing crew member is upright on screen.
+  let ride = false, viewBeforeRide = null;
+  const btnRide = document.getElementById('btn-ride');
+  function setRide(on) {
+    if (on === ride) return;
+    ride = on;
+    btnRide.setAttribute('aria-pressed', String(on));
+    if (on) { viewBeforeRide = { ...view }; Object.assign(view, { r: 16, az: 0.35, el: 0.12 }); }
+    else { if (viewBeforeRide) Object.assign(view, viewBeforeRide); camera.up.set(0, 1, 0); }
+  }
+  btnRide.addEventListener('click', () => setRide(!ride));
+  function setRpm(r) {
+    ringRpm = r;
+    rpmBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.rpm === r)));
+    if (design === DESIGNS.ring) renderSpecs();
+  }
+  rpmBtns.forEach(b => b.addEventListener('click', () => setRpm(+b.dataset.rpm)));
+  setRpm(ringRpm);
   document.getElementById('btn-reset').addEventListener('click', () => Object.assign(view, DEFAULT_VIEW));
 
   const lim = S.limits;
   const fmt = (v, d = 1) => v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
   const okCls = b => (b ? 'ok' : 'warn');
-  document.getElementById('specs').innerHTML = `
+  let metEl, lightEl;
+  function renderSpecs() {
+    let rows;
+    if (design === DESIGNS.module) {
+      rows = `
     <dt>Length</dt><dd class="${okCls(totalLength <= lim.max_length_m + 1e-9)}">${fmt(totalLength)} m <small>/ ${fmt(lim.max_length_m)}</small></dd>
     <dt>Diameter</dt><dd class="${okCls(2 * ro <= lim.max_diameter_m + 1e-9)}">${fmt(2 * ro)} m <small>/ ${fmt(lim.max_diameter_m)}</small></dd>
     <dt>Pressurised volume</dt><dd>${fmt(volume, 0)} m³</dd>
     <dt>Dry mass (est.)</dt><dd class="${okCls(dryMass <= lim.max_launch_mass_t)}">${fmt(dryMass)} t <small>/ ${lim.max_launch_mass_t} t</small></dd>
     <dt>Outfitting margin</dt><dd>${fmt(lim.max_launch_mass_t - dryMass)} t</dd>
     <dt>Expanding parts</dt><dd>none</dd>
-    <dt>Crew aboard</dt><dd>${S.crew.aboard}</dd>
+    <dt>Launches</dt><dd>1</dd>
+    <dt>Crew aboard</dt><dd>${S.crew.aboard}</dd>`;
+    } else {
+      const w = ringRpm * 2 * P / 60, gFloor = w * w * RG.floorR / 9.80665;
+      const comfy = ringRpm <= RING.comfort.comfortable_rpm;
+      rows = `
+    <dt>Outer diameter</dt><dd>${fmt(RG.outerD, 0)} m</dd>
+    <dt>Modules</dt><dd>${RG.N} + ${RING.hub_modules} hub</dd>
+    <dt>Spin</dt><dd>${ringRpm} rpm</dd>
+    <dt>Gravity at floor</dt><dd>${fmt(gFloor, 2)} g</dd>
+    <dt>Comfort</dt><dd class="${okCls(comfy)}">${comfy ? 'fine for nearly all' : 'needs adaptation'}</dd>
+    <dt>Floor speed</dt><dd>${fmt(w * RG.floorR, 1)} m/s</dd>
+    <dt>Floor slope at ends</dt><dd>${fmt(RG.endSlopeDeg, 1)}°</dd>
+    <dt>Head-to-foot drop</dt><dd>${fmt(175 / RG.floorR, 1)} %</dd>
+    <dt>Pressurised volume</dt><dd>${fmt(RG.volume, 0)} m³</dd>
+    <dt>Dry mass (est.)</dt><dd>${fmt(RG.mass, 0)} t</dd>
+    <dt>Launches</dt><dd>${RG.launchTotal}</dd>
+    <dt>Launch plan</dt><dd><small>${RG.launches.map(([n, k]) => `${k} ${n}`).join(' · ')}</small></dd>
+    <dt>Crew aboard</dt><dd>1</dd>`;
+    }
+    document.getElementById('specs').innerHTML = rows + `
     <div class="sep"></div>
     <dt>Altitude</dt><dd>${S.orbit.altitude_km} km</dd>
     <dt>Inclination</dt><dd>${S.orbit.inclination_deg}°</dd>
@@ -703,8 +896,10 @@
     <dt>Period</dt><dd>${fmt(PERIOD / 60)} min</dd>
     <dt>Mission time</dt><dd id="met">0:00:00</dd>
     <dt>Lighting</dt><dd id="light">-</dd>`;
-  const metEl = document.getElementById('met');
-  const lightEl = document.getElementById('light');
+    metEl = document.getElementById('met');
+    lightEl = document.getElementById('light');
+    lastState = '';
+  }
   const srEl = document.getElementById('sr-status');
 
   // ---------- simulation ----------
@@ -712,6 +907,7 @@
   const sunDir0 = new THREE.Vector3(Math.cos(BETA), 0, Math.sin(BETA));
   const zAxis = new THREE.Vector3(0, 0, 1);
   const sunDir = new THREE.Vector3();
+  const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _tgt = new THREE.Vector3();
   const qOrbit = new THREE.Quaternion();
   const earthC = earthPivot.position;
   let last = performance.now(), lastHud = 0, lastState = '';
@@ -761,8 +957,13 @@
 
     // slow microgravity drift of the astronaut (real time, not warped)
     const ts = now / 1000;
-    crew.position.set(0.3 + 0.25 * Math.sin(ts * 0.11), -0.1 + 0.1 * Math.sin(ts * 0.23 + 1.0), -1.0 + 0.1 * Math.sin(ts * 0.17));
-    crew.rotation.set(0.12 * Math.sin(ts * 0.13), 0.15 + 0.3 * Math.sin(ts * 0.07), 0.1 * Math.sin(ts * 0.19 + 2.0));
+    if (ringSpin) {                    // spin is shown in real time, independent of the orbit time warp
+      spinAngle += dt * ringRpm * 2 * P / 60;
+      ringSpin.rotation.z = spinAngle;
+      shadowDirty = true;
+    }
+    if (design === DESIGNS.module) crew.position.set(0.3 + 0.25 * Math.sin(ts * 0.11), -0.1 + 0.1 * Math.sin(ts * 0.23 + 1.0), -1.0 + 0.1 * Math.sin(ts * 0.17));
+    if (design === DESIGNS.module) crew.rotation.set(0.12 * Math.sin(ts * 0.13), 0.15 + 0.3 * Math.sin(ts * 0.07), 0.1 * Math.sin(ts * 0.19 + 2.0));
 
     if (bakeSteps.length) {
       bakeSteps.shift()();
@@ -784,16 +985,29 @@
     const miss = Math.sqrt(Math.max(0, earthC.lengthSq() - sc * sc));
     const lit = sc <= 0 ? 1 : THREE.MathUtils.smoothstep(miss, RE - 12e3, RE + 12e3);
     sun.intensity = 3.4 * lit;
-    sun.position.copy(sunDir).multiplyScalar(60);
+    sun.position.copy(sunDir).multiplyScalar(design.shadowDist);
     sunSprite.position.copy(sunDir).multiplyScalar(1.5e8);
     earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
 
     // camera
     const ce = Math.cos(view.el);
-    camera.position.set(view.r * ce * Math.sin(view.az), view.r * Math.sin(view.el), view.r * ce * Math.cos(view.az));
-    camera.lookAt(0, 0, 0);
+    if (ride && ringSpin) {
+      const th = spinAngle + P / RG.N;                     // middle of module 0 as it turns
+      const out = _v1.set(Math.cos(th), Math.sin(th), 0);  // outward = floor direction
+      const tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
+      _tgt.copy(out).multiplyScalar(RG.rc);
+      camera.position.copy(_tgt)
+        .addScaledVector(tan, view.r * ce * Math.sin(view.az))
+        .addScaledVector(out, -view.r * Math.sin(view.el))
+        .addScaledVector(zAxis, view.r * ce * Math.cos(view.az));
+      camera.up.copy(out).negate();
+      camera.lookAt(_tgt);
+    } else {
+      camera.position.set(view.r * ce * Math.sin(view.az), view.r * Math.sin(view.el), view.r * ce * Math.cos(view.az));
+      camera.lookAt(0, 0, 0);
+    }
     const near = THREE.MathUtils.clamp(view.r * 0.004, 0.05, 10);
-    if (near !== camera.near) { camera.near = near; camera.far = view.r + 200; camera.updateProjectionMatrix(); }
+    if (near !== camera.near) { camera.near = near; camera.far = view.r + 400; camera.updateProjectionMatrix(); }
     bgCamera.position.copy(camera.position);
     bgCamera.quaternion.copy(camera.quaternion);
 
@@ -819,9 +1033,8 @@
     requestAnimationFrame(frame);
   }
   // compile every shader off the main thread where the browser allows it, then start
-  const statusLine = document.getElementById('status-line');
-  const statusText = statusLine.textContent;
   let fadeStart = 0;
+  selectDesign(location.hash === '#ring' ? 'ring' : 'module');
   statusLine.textContent = 'Preparing Earth...';
   Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(bg, bgCamera),
     surfaceBake.compile(), cloudBake.compile()])

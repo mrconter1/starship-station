@@ -47,7 +47,7 @@ canvas#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: bl
 canvas#scene:active { cursor: grabbing; }
 .panel { position: fixed; background: var(--panel-bg); border: 1px solid var(--panel-border);
   border-radius: 10px; }
-#info { top: 16px; left: 16px; width: 300px; max-width: calc(100vw - 32px); padding: 14px 16px; }
+#info { top: 16px; left: 16px; width: 310px; max-width: calc(100vw - 32px); max-height: calc(100vh - 120px); overflow: auto; padding: 14px 16px; }
 #info h1 { margin: 0 0 2px; font-size: 17px; font-weight: 600; letter-spacing: 0.01em; }
 #info .sub { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
 #info dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; }
@@ -76,7 +76,7 @@ canvas#scene:active { cursor: grabbing; }
 <canvas id="scene" aria-label="3D view of an empty space station module in low Earth orbit"></canvas>
 
 <section id="info" class="panel" aria-label="Station data">
-  <h1>Starship Station</h1>
+  <h1 id="design-title">Starship Station</h1>
   <p class="sub" id="status-line">Empty pressurised container in low Earth orbit</p>
   <dl id="specs"></dl>
 </section>
@@ -88,6 +88,12 @@ canvas#scene:active { cursor: grabbing; }
     <button data-warp="30">30x</button>
     <button data-warp="120">120x</button>
     <button data-warp="600">600x</button>
+  </div>
+  <div class="group" role="group" aria-label="Spin rate" id="spin-group" hidden>
+    <span class="label">Spin</span>
+    <button data-rpm="2">2 rpm</button>
+    <button data-rpm="3">3 rpm</button>
+    <button id="btn-ride" aria-pressed="false" title="Camera turns with the ring, next to the crew member">Ride along</button>
   </div>
   <button id="btn-cutaway" aria-pressed="false">Cutaway</button>
   <button id="btn-envelope" aria-pressed="false">Starship bay fit</button>

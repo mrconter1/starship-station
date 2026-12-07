@@ -54,13 +54,23 @@ def three_as_global(src: str) -> str:
 def main() -> None:
     station = json.loads((ROOT / "station/station.json").read_text(encoding="utf-8"))
     errors = check(station)
+    ring = json.loads((ROOT / "station/ring.json").read_text(encoding="utf-8"))
+    bay = station["launch_vehicle"]
+    if 2 * ring["node_radius_m"] > station["limits"]["max_diameter_m"]:
+        errors.append("ring corner node wider than the bay")
+    if ring["spoke_segment_length_m"] > bay["envelope_cylinder_length_m"]:
+        errors.append("spoke segment longer than the bay")
+    if ring["node_mass_t"] * ring["nodes_per_launch"] > station["limits"]["max_launch_mass_t"]:
+        errors.append("a launch of corner nodes is too heavy")
+    if ring["spoke_segment_mass_t"] * ring["spoke_segments_per_launch"] > station["limits"]["max_launch_mass_t"]:
+        errors.append("a launch of spoke segments is too heavy")
     if errors:
         sys.exit("does not fit Starship V3: " + "; ".join(errors))
     page = (ROOT / "src/viewer.html").read_text(encoding="utf-8")
     three = three_as_global((ROOT / "vendor/three/three.module.min.js").read_text(encoding="utf-8"))
     app = (ROOT / "src/app.js").read_text(encoding="utf-8")
     for key, value in {
-        "/*STATION_JSON*/": "const STATION = " + json.dumps(station) + ";",
+        "/*STATION_JSON*/": "const STATION = " + json.dumps(station) + ";\nconst RING = " + json.dumps(ring) + ";",
         "/*THREE_JS*/": three.replace("</script", "<\\/script"),
         "/*APP_JS*/": app,
     }.items():

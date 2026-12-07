@@ -1023,6 +1023,23 @@
     lastState = '';
   }
   const srEl = document.getElementById('sr-status');
+  // mission date: starts at the moment the page opened and runs with simulated
+  // time (orbit time warp), or with the mission calendar during construction
+  const missionStart = Date.now();
+  const clockDow = document.getElementById('clock-dow'), clockDate = document.getElementById('clock-date'), clockTime = document.getElementById('clock-time');
+  const fmtDow = new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  const fmtDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const fmtTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+  let clockShown = '';
+  function showClock(elapsedS) {
+    const d = new Date(missionStart + elapsedS * 1000);
+    const key = fmtDate.format(d) + fmtTime.format(d);
+    if (key === clockShown) return;
+    clockShown = key;
+    clockDow.textContent = fmtDow.format(d);
+    clockDate.textContent = fmtDate.format(d);
+    clockTime.textContent = `${fmtTime.format(d)} UTC`;
+  }
 
   // ---------- start menu: one tile per design ----------
   const menu = document.getElementById('menu');
@@ -1856,6 +1873,7 @@
 
   // ---------- simulation ----------
   let simT = PERIOD * 0.08;  // start shortly after orbital sunrise
+  const simT0 = simT;
   const sunDir0 = new THREE.Vector3(Math.cos(BETA), 0, Math.sin(BETA));
   const zAxis = new THREE.Vector3(0, 0, 1);
   const sunDir = new THREE.Vector3();
@@ -1972,6 +1990,7 @@
       shadowDirty = false;
     }
 
+    if (now - lastHud > 250) showClock(build.on ? build.tl.cal(build.t) : simT - simT0);
     if (now - lastHud > 250 && metEl) {
       lastHud = now;
       const s = Math.floor(simT);

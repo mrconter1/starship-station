@@ -194,7 +194,7 @@
   }
 
   // ---------- one module at a given level of detail (seg = segments around the hull) ----------
-  function buildModule(seg) {
+  function buildModule(seg, portTilt = 0) {
     const station = new THREE.Group();
     const add = (geo, material, parent = station) => addMesh(geo, material, parent);
     const s2 = Math.max(16, Math.round(seg * 2 / 3)), s3 = Math.max(16, Math.round(seg / 2));
@@ -241,7 +241,11 @@
     const portEnd = halfBarrel + H.dome_depth_m + H.docking_port_length_m;
     for (const sgn of [1, -1]) {
       const g = new THREE.Group();
-      station.add(g);
+      // design 3 tilts each end port 7.5 degrees about the dome tip, toward -y (the hub side)
+      const pivotX = portStart, w = new THREE.Group();
+      w.position.x = sgn * pivotX; w.rotation.z = -sgn * portTilt;
+      station.add(w); w.add(g);
+      g.position.x = -sgn * pivotX;
       const tunnelLen = (portEnd - 0.45) - portStart;
       add(new THREE.CylinderGeometry(tunnelR, tunnelR, tunnelLen, s2, 1, true).rotateZ(P / 2), M.metal, g)
         .position.x = portStart + tunnelLen / 2;
@@ -405,51 +409,67 @@
   // 24 modules as the sides of a 24-gon, joined by spherical corner nodes,
   // a hub module on the spin axis and four pressurised spokes. Each module's
   // +y side (solar array outside, cabin floor inside) faces away from the hub.
-  const RG = (() => {
-    const N = RING.modules, half = P / N;
-    const side = totalLength + 2 * (RING.node_radius_m - 0.25);   // ports dock slightly into each node
-    const rv = side / (2 * Math.sin(half));                      // radius of the node centres
+  // Two variants. Design 2: straight modules joined by spherical corner nodes
+  // (spokes end at four nodes). Design 3: no nodes; each module's end ports are
+  // tilted 7.5 degrees so modules dock straight to each other, and the spokes
+  // end at side ports on four of the modules.
+  function ringGeom(tilted) {
+    const N = RING.modules, half = P / N, perArc = N / RING.spokes;
+    const nodeR = tilted ? 0 : RING.node_radius_m;
+    const side = tilted ? totalLength : totalLength + 2 * (nodeR - 0.25);   // ports dock slightly into each node
+    const rv = side / (2 * Math.sin(half));                      // radius of the joints
     const rc = rv * Math.cos(half);                              // radius of each module's mid-axis
     const floorR = rc + ri;                                      // cabin floor radius
-    const spokeLen = rv - RING.node_radius_m - ro;
+    const spokeEnd = tilted ? rc - ro : rv - nodeR;              // spokes end at a module's side port, or at a node
+    const spokeLen = spokeEnd - ro;
     const spokeSegs = RING.spokes * Math.ceil(spokeLen / RING.spoke_segment_length_m);
     const launches = [
       ['modules', N],
       ['hub', RING.hub_modules],
       ['spokes', Math.ceil(spokeSegs / RING.spoke_segments_per_launch)],
-      ['nodes', Math.ceil(N / RING.nodes_per_launch)],
     ];
+    if (!tilted) launches.push(['nodes', Math.ceil(N / RING.nodes_per_launch)]);
     const nodeVol = (4 / 3) * P * (RING.node_radius_m - 0.1) ** 3;
     const spokeVol = P * (RING.spoke_radius_m - 0.1) ** 2 * spokeLen;
     return {
-      N, rv, rc, floorR, spokeLen, spokeSegs, launches,
+      tilted, N, perArc, half, rv, rc, floorR, spokeLen, spokeSegs, launches,
+      spokeAngle: j => (j * perArc + (tilted ? 0.5 : 0)) * 2 * P / N,   // at node j*6, or at the middle of module j*6
       outerD: 2 * (rc + ro),
       launchTotal: launches.reduce((n, [, k]) => n + k, 0),
-      mass: (N + RING.hub_modules) * dryMass + N * RING.node_mass_t + spokeSegs * RING.spoke_segment_mass_t,
-      volume: (N + RING.hub_modules) * volume + N * nodeVol + RING.spokes * spokeVol,
+      mass: (N + RING.hub_modules) * dryMass + (tilted ? 0 : N * RING.node_mass_t) + spokeSegs * RING.spoke_segment_mass_t,
+      volume: (N + RING.hub_modules) * volume + (tilted ? 0 : N * nodeVol) + RING.spokes * spokeVol,
       endSlopeDeg: THREE.MathUtils.radToDeg(Math.atan(halfBarrel / rc)),
     };
-  })();
-  function buildRing() {
+  }
+  const RG = ringGeom(false), RG3 = ringGeom(true);
+  function buildRing(rg) {
     const group = new THREE.Group();
     const spin = new THREE.Group();            // everything that rotates
     group.add(spin);
-    const template = buildModule(48);          // lighter mesh: 25 copies are drawn
-    // instance order = assembly order: hub first, then ring modules 1..24
+    const template = buildModule(48, rg.tilted ? rg.half : 0);   // lighter mesh: 25 copies are drawn
+    // instance order = assembly order: hub first, then ring modules
     const place = [new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0))];
-    // The ring grows as four arcs, out from the spoke tips at both ends, so
-    // everything is always attached to the structure. A module added at an arc
-    // end brings the next corner node; the last module of each arc closes it.
-    const perArc = RG.N / RING.spokes, fill = [];
-    for (let s2 = 0; s2 < perArc; s2++) for (let a = 0; a < RING.spokes; a++) {
-      const left = s2 % 2 === 0, m = left ? s2 / 2 : perArc - 1 - (s2 - 1) / 2, k = a * perArc + m;
-      fill.push({ k, left, node: s2 === perArc - 1 ? -1 : (left ? k + 1 : k),
-        tip: left ? a * perArc : ((a + 1) * perArc) % RG.N });
+    // The ring grows as four arcs out from the spoke tips, so everything is
+    // always attached. With nodes: a module added at an arc end brings the next
+    // corner node and the last module of each arc closes it. Without nodes: the
+    // four spoke-tip modules go first, then each arc fills in from both ends.
+    const perArc = rg.perArc, fill = [];
+    if (!rg.tilted) {
+      for (let s2 = 0; s2 < perArc; s2++) for (let a = 0; a < RING.spokes; a++) {
+        const left = s2 % 2 === 0, m = left ? s2 / 2 : perArc - 1 - (s2 - 1) / 2, k = a * perArc + m;
+        fill.push({ k, node: s2 === perArc - 1 ? -1 : (left ? k + 1 : k) });
+      }
+    } else {
+      for (let a = 0; a < RING.spokes; a++) fill.push({ k: a * perArc, node: -1, tipModule: true });
+      for (let s2 = 0; s2 < perArc - 1; s2++) for (let a = 0; a < RING.spokes; a++) {
+        const left = s2 % 2 === 0, m = left ? 1 + s2 / 2 : perArc - 1 - (s2 - 1) / 2;
+        fill.push({ k: a * perArc + m, node: -1 });
+      }
     }
     for (const f of fill) {
-      const th = (f.k + 0.5) * 2 * P / RG.N, c = Math.cos(th), sn = Math.sin(th);
+      const th = (f.k + 0.5) * 2 * P / rg.N, c = Math.cos(th), sn = Math.sin(th);
       const m4 = new THREE.Matrix4().makeBasis(new THREE.Vector3(sn, -c, 0), new THREE.Vector3(c, sn, 0), new THREE.Vector3(0, 0, 1));
-      place.push(m4.setPosition(RG.rc * c, RG.rc * sn, 0));
+      place.push(m4.setPosition(rg.rc * c, rg.rc * sn, 0));
     }
     const glow = [M.interior, M.interiorWall, M.frame, M.hatch, M.well];
     const modInsts = [];
@@ -465,26 +485,27 @@
       spin.add(inst);
       modInsts.push(inst);
     }
-    // corner nodes, the four at the spoke tips first
-    const nodeOrder = [...Array(RING.spokes).keys()].map(a => a * perArc).concat(fill.filter(f => f.node >= 0).map(f => f.node));
-    const nodeAt = k => new THREE.Matrix4().makeRotationZ(k * 2 * P / RG.N - P / 2)   // local +y radial (for the approach)
-      .setPosition(RG.rv * Math.cos(k * 2 * P / RG.N), RG.rv * Math.sin(k * 2 * P / RG.N), 0);
+    // corner nodes (design 2 only), the four at the spoke tips first
+    const nodeOrder = rg.tilted ? [] : [...Array(RING.spokes).keys()].map(a => a * perArc).concat(fill.filter(f => f.node >= 0).map(f => f.node));
+    const nodeAt = k => new THREE.Matrix4().makeRotationZ(k * 2 * P / rg.N - P / 2)   // local +y radial (for the approach)
+      .setPosition(rg.rv * Math.cos(k * 2 * P / rg.N), rg.rv * Math.sin(k * 2 * P / rg.N), 0);
     const nodePlace = nodeOrder.map(nodeAt);
     const nodeGeo = new THREE.SphereGeometry(RING.node_radius_m, 32, 16);
     const nodeMat = mat({ map: domeTex, roughness: 0.92, metalness: 0 });
-    const nodeInst = new THREE.InstancedMesh(nodeGeo, nodeMat, RG.N);
+    const nodeInst = new THREE.InstancedMesh(nodeGeo, nodeMat, Math.max(1, nodePlace.length));
     nodePlace.forEach((m4, i) => nodeInst.setMatrixAt(i, m4));
+    nodeInst.count = nodePlace.length;
     nodeInst.castShadow = nodeInst.receiveShadow = true;
     nodeInst.computeBoundingSphere();
     spin.add(nodeInst);
     // spoke segments; the innermost segment of every spoke first, so all four grow together
-    const nSeg = Math.ceil(RG.spokeLen / RING.spoke_segment_length_m), segLen = RG.spokeLen / nSeg;
+    const nSeg = Math.ceil(rg.spokeLen / RING.spoke_segment_length_m), segLen = rg.spokeLen / nSeg;
     const segTube = new THREE.CylinderGeometry(RING.spoke_radius_m, RING.spoke_radius_m, segLen, 32, 1, true);
     const segJoint = new THREE.TorusGeometry(RING.spoke_radius_m + 0.02, 0.06, 8, 32).rotateX(P / 2).translate(0, -segLen / 2, 0);
     const spokeMat = mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0 });
     const segPlace = [];
     for (let sI = 0; sI < nSeg; sI++) for (let j = 0; j < RING.spokes; j++) {
-      segPlace.push(new THREE.Matrix4().makeRotationZ(j * 2 * P / RING.spokes - P / 2)
+      segPlace.push(new THREE.Matrix4().makeRotationZ(rg.spokeAngle(j) - P / 2)
         .multiply(new THREE.Matrix4().makeTranslation(0, ro + (sI + 0.5) * segLen, 0)));
     }
     const segInsts = [[segTube, spokeMat], [segJoint, M.metal]].map(([g, m]) => {
@@ -495,18 +516,31 @@
       spin.add(inst);
       return inst;
     });
-    // one crew member standing on the floor of the first ring module, head toward the hub
+    let sidePorts = null;
+    if (rg.tilted) {                              // side ports where the spokes meet the spoke-tip modules
+      sidePorts = new THREE.Group();
+      for (let j = 0; j < RING.spokes; j++) {
+        const g = new THREE.Group();
+        g.rotation.z = rg.spokeAngle(j) - P / 2;
+        sidePorts.add(g);
+        addMesh(new THREE.CylinderGeometry(1.25, 1.25, 0.5, 32), M.darkMetal, g).position.y = rg.rc - ro - 0.1;
+        addMesh(new THREE.TorusGeometry(1.15, 0.08, 8, 32).rotateX(P / 2), M.metal, g).position.y = rg.rc - ro - 0.35;
+      }
+      mergeByMaterial(sidePorts);
+      spin.add(sidePorts);
+    }
+    // one crew member standing on the floor of ring module 0, head toward the hub
     const crewHolder = new THREE.Group();
     crewHolder.matrixAutoUpdate = false;
-    crewHolder.matrix.copy(place[1]);
+    crewHolder.matrix.copy(place[1 + fill.findIndex(f => f.k === 0)]);
     const person = makeHuman('stand');
     const z = -0.6;
     person.rotation.z = P;
     person.position.set(1.0, Math.sqrt(ri * ri - z * z) - 0.93, z);
     crewHolder.add(person);
     spin.add(crewHolder);
-    return { group, spin, template, place, fill, nodeOrder, modInsts, nodeInst, nodePlace, nodeGeo, nodeMat,
-      segInsts, segPlace, segTube, segJoint, spokeMat, crewHolder };
+    return { rg, group, spin, template, place, fill, nodeOrder, modInsts, nodeInst, nodePlace, nodeGeo, nodeMat,
+      segInsts, segPlace, segTube, segJoint, spokeMat, crewHolder, sidePorts };
   }
 
   // ---------- lights ----------
@@ -813,12 +847,16 @@
     module: { title: 'Single module', status: 'Empty pressurised container in low Earth orbit',
       view: { r: 34, az: 0.55, el: 0.28 }, shadowHalf: 12, shadowDist: 60,
       build: () => ({ group: moduleDesign, spin: null }) },
-    ring: { title: 'Gravity ring', status: RING.status,
-      view: { r: 340, az: 0.5, el: 0.55 }, shadowHalf: 86, shadowDist: 220, build: buildRing },
+    ring: { title: 'Gravity ring with corner nodes', status: RING.status, rg: RG,
+      view: { r: 340, az: 0.5, el: 0.55 }, shadowHalf: 86, shadowDist: 220, build: () => buildRing(RG) },
+    ring2: { title: 'Gravity ring, tilted ports', status: '24 modules docked straight to each other, no corner nodes', rg: RG3,
+      view: { r: 300, az: 0.5, el: 0.55 }, shadowHalf: 74, shadowDist: 200, build: () => buildRing(RG3) },
   };
   function prebuildRing() {
-    if (!builtCache.ring) builtCache.ring = buildRing();
-    renderer.compileAsync(builtCache.ring.group, camera, scene).catch(() => {});
+    for (const k of ['ring', 'ring2']) {
+      if (!builtCache[k]) builtCache[k] = DESIGNS[k].build();
+      renderer.compileAsync(builtCache[k].group, camera, scene).catch(() => {});
+    }
   }
   function cabinLight() { interiorLight.intensity = design === DESIGNS.module ? (cutaway ? 30 : 12) : 0; }
   function selectDesign(key) {
@@ -840,7 +878,7 @@
     btnEnv.hidden = key !== 'module';
     btnBuild.hidden = key === 'none';
     if (key !== 'module') { envelope.visible = false; btnEnv.setAttribute('aria-pressed', 'false'); }
-    spinGroup.hidden = key !== 'ring';
+    spinGroup.hidden = !DESIGNS[key].rg;
     setRide(false);
     cabinLight();
     renderSpecs();
@@ -874,7 +912,7 @@
   function setRpm(r) {
     ringRpm = r;
     rpmBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.rpm === r)));
-    if (design === DESIGNS.ring) renderSpecs();
+    if (design && design.rg) renderSpecs();
   }
   rpmBtns.forEach(b => b.addEventListener('click', () => setRpm(+b.dataset.rpm)));
   setRpm(ringRpm);
@@ -898,21 +936,23 @@
     <dt>Launches</dt><dd>1</dd>
     <dt>Crew aboard</dt><dd>${S.crew.aboard}</dd>`;
     } else {
-      const w = ringRpm * 2 * P / 60, gFloor = w * w * RG.floorR / 9.80665;
+      const rg = design.rg;
+      const w = ringRpm * 2 * P / 60, gFloor = w * w * rg.floorR / 9.80665;
       const comfy = ringRpm <= RING.comfort.comfortable_rpm;
       rows = `
-    <dt>Outer diameter</dt><dd>${fmt(RG.outerD, 0)} m</dd>
-    <dt>Modules</dt><dd>${RG.N} + ${RING.hub_modules} hub</dd>
+    <dt>Outer diameter</dt><dd>${fmt(rg.outerD, 0)} m</dd>
+    <dt>Modules</dt><dd>${rg.N} + ${RING.hub_modules} hub</dd>
+    <dt>Joints</dt><dd>${rg.tilted ? 'tilted ports' : 'corner nodes'}</dd>
     <dt>Spin</dt><dd>${ringRpm} rpm</dd>
     <dt>Gravity at floor</dt><dd>${fmt(gFloor, 2)} g</dd>
     <dt>Comfort</dt><dd class="${okCls(comfy)}">${comfy ? 'fine for nearly all' : 'needs adaptation'}</dd>
-    <dt>Floor speed</dt><dd>${fmt(w * RG.floorR, 1)} m/s</dd>
-    <dt>Floor slope at ends</dt><dd>${fmt(RG.endSlopeDeg, 1)}°</dd>
-    <dt>Head-to-foot drop</dt><dd>${fmt(175 / RG.floorR, 1)} %</dd>
-    <dt>Pressurised volume</dt><dd>${fmt(RG.volume, 0)} m³</dd>
-    <dt>Dry mass (est.)</dt><dd>${fmt(RG.mass, 0)} t</dd>
-    <dt>Launches</dt><dd>${RG.launchTotal}</dd>
-    <dt>Launch plan</dt><dd><small>${RG.launches.map(([n, k]) => `${k} ${n}`).join(' · ')}</small></dd>
+    <dt>Floor speed</dt><dd>${fmt(w * rg.floorR, 1)} m/s</dd>
+    <dt>Floor slope at ends</dt><dd>${fmt(rg.endSlopeDeg, 1)}°</dd>
+    <dt>Head-to-foot drop</dt><dd>${fmt(175 / rg.floorR, 1)} %</dd>
+    <dt>Pressurised volume</dt><dd>${fmt(rg.volume, 0)} m³</dd>
+    <dt>Dry mass (est.)</dt><dd>${fmt(rg.mass, 0)} t</dd>
+    <dt>Launches</dt><dd>${rg.launchTotal}</dd>
+    <dt>Launch plan</dt><dd><small>${rg.launches.map(([n, k]) => `${k} ${n}`).join(' · ')}</small></dd>
     <dt>Crew aboard</dt><dd>1</dd>`;
     }
     document.getElementById('specs').innerHTML = rows + `
@@ -938,6 +978,8 @@
     const w = RING.spin_rpm[0] * 2 * P / 60;
     document.getElementById('facts-ring').textContent =
       `${fmt(RG.outerD, 0)} m ring · ${RG.launchTotal} launches · ${fmt(w * w * RG.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
+    document.getElementById('facts-ring2').textContent =
+      `${fmt(RG3.outerD, 0)} m ring · ${RG3.launchTotal} launches · ${fmt(w * w * RG3.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
   }
   function openMenu() {
     selectDesign('none');
@@ -1266,14 +1308,15 @@
       L.t1 = clock = tug.t;
     }
     // 5-6: corner nodes; the four at the spoke tips are installed, the rest go on a rack by the hub
-    for (let r = 0; r < RG.N - RING.spokes; r++) {
-      const a = r * 2 * P / (RG.N - RING.spokes) + P / (RG.N - RING.spokes);
+    const rg = built.rg;
+    for (let r = 0; r < rg.N - RING.spokes; r++) {
+      const a = r * 2 * P / (rg.N - RING.spokes) + P / (rg.N - RING.spokes);
       rackSlots.push(new THREE.Matrix4().makeRotationZ(a - P / 2).setPosition(13 * Math.cos(a), 13 * Math.sin(a), totalLength / 2 + 3 + (r % 2) * 3.5));
     }
     let nodeIdx = 0, rackIdx = 0;
     const nodeItems = [];
-    for (let i = 0; i < RG.N; i += RING.nodes_per_launch) {
-      const n = Math.min(RING.nodes_per_launch, RG.N - i), slots = slotsNodes(n);
+    for (let i = 0; i < (rg.tilted ? 0 : rg.N); i += RING.nodes_per_launch) {
+      const n = Math.min(RING.nodes_per_launch, rg.N - i), slots = slotsNodes(n);
       const its = slots.map(sl => { const it = newItem('node', null, sl, null); it.pool = nodePool.length; nodePool.push(it); nodeItems.push(it); return it; });
       L = shipVisit(`Corner nodes ${i + 1}-${i + n}`, docked, its);
       tug.t = Math.max(tug.t, L.tOpen);
@@ -1311,7 +1354,7 @@
       const done = { mod: [], seg: [], node: [], single: [] };
       items.forEach(it => { if (isFinite(it.placedAt)) done[it.kind].push(it.placedAt); });
       Object.values(done).forEach(a => a.sort((x, y) => x - y));
-      return { launches, items, done, total, spin, tug, self, segPool, nodePool, tugAppears: key === 'ring' ? tugAppears : Infinity };
+      return { launches, items, done, total, spin, tug, self, segPool, nodePool, tugAppears: built.rg ? tugAppears : Infinity };
     }
   }
 
@@ -1339,7 +1382,7 @@
       const S1 = buildShip(), T = buildTug();
       S1.ship.matrixAutoUpdate = false;
       root.add(S1.ship, T.g);
-      if (key === 'ring') {
+      if (built.rg) {
         built.segMeshes = [];
         for (let i = 0; i < built.segPlace.length; i++) {
           const g = new THREE.Group();
@@ -1347,7 +1390,7 @@
           g.matrixAutoUpdate = false; root.add(g); built.segMeshes.push(g);
         }
         built.nodeMeshes = [];
-        for (let i = 0; i < RG.N; i++) {
+        for (let i = 0; i < built.nodePlace.length; i++) {
           const g = new THREE.Mesh(built.nodeGeo, built.nodeMat);
           g.matrixAutoUpdate = false; root.add(g); built.nodeMeshes.push(g);
         }
@@ -1369,12 +1412,13 @@
   function stateAt(t) {
     const tl = build.tl, B = build.parts, built = builtCache[build.key];
     const count = arr => { let n = 0; while (n < arr.length && arr[n] <= t) n++; return n; };
-    if (build.key === 'ring') {
+    if (!!builtCache[build.key].rg) {
       const nMod = count(tl.done.mod);
       built.modInsts.forEach(m => { m.count = nMod; });
       built.nodeInst.count = count(tl.done.node);
       built.segInsts.forEach(m => { m.count = count(tl.done.seg); });
-      built.crewHolder.visible = nMod >= 2;
+      built.crewHolder.visible = nMod > 1 + built.fill.findIndex(f => f.k === 0);
+      if (built.sidePorts) built.sidePorts.visible = nMod >= 1 + RING.spokes;
       if (t < tl.spin.t0) ringSpin.rotation.z = spinAngle = 0;
       else if (t < tl.total) {             // spin-up by rim thrusters: rpm ramps linearly from 0
         const u = (t - tl.spin.t0) / tl.spin.dur, w = RING.spin_rpm[0] * 2 * P / 60;
@@ -1429,14 +1473,14 @@
     // self-flying module
     const selfS = tl.self && t >= tl.self.t0 ? actorAt(tl.self, t) : null;
     // items
-    if (build.key === 'ring') {
+    if (!!builtCache[build.key].rg) {
       built.template.visible = false;
       built.segMeshes.forEach(m => { m.visible = false; });
       built.nodeMeshes.forEach(m => { m.visible = false; });
     }
     let grabPoint = null;
     for (const it of tl.items) {
-      if (t < it.track[0].t || t >= it.placedAt && build.key === 'ring') continue;
+      if (t < it.track[0].t || t >= it.placedAt && !!builtCache[build.key].rg) continue;
       let mode = it.track[0];
       for (const tr of it.track) if (tr.t <= t) mode = tr;
       const obj = it.obj || (it.kind === 'seg' ? built.segMeshes[it.pool] : built.nodeMeshes[it.pool]);
@@ -1484,7 +1528,7 @@
   const bbLabel = document.getElementById('bb-label');
   const speedBtns = [...document.querySelectorAll('[data-bspeed]')];
   let designKey = null, dragging = false, lastLaunchSaid = '';
-  const BUILD_VIEW = { ring: { r: 330, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
+  const BUILD_VIEW = { ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
   function setSpeed(v) { build.speed = v; speedBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.bspeed === v))); }
   speedBtns.forEach(b => b.addEventListener('click', () => setSpeed(+b.dataset.bspeed)));
@@ -1513,9 +1557,10 @@
       build.on = false; build.playing = false;
       const built = builtCache[build.key];
       if (build.parts) build.parts.root.visible = false;
-      if (build.key === 'ring') {
+      if (!!builtCache[build.key].rg) {
         built.modInsts.forEach(m => { m.count = built.place.length; });
         built.nodeInst.count = built.nodePlace.length;
+        if (built.sidePorts) built.sidePorts.visible = true;
         built.segInsts.forEach(m => { m.count = built.segPlace.length; });
         built.crewHolder.visible = true;
         built.template.visible = false;
@@ -1639,10 +1684,10 @@
     // camera
     const ce = Math.cos(view.el);
     if (ride && ringSpin) {
-      const th = spinAngle + P / RG.N;                     // middle of module 0 as it turns
+      const th = spinAngle + P / design.rg.N;              // middle of module 0 as it turns
       const out = _v1.set(Math.cos(th), Math.sin(th), 0);  // outward = floor direction
       const tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
-      _tgt.copy(out).multiplyScalar(RG.rc);
+      _tgt.copy(out).multiplyScalar(design.rg.rc);
       camera.position.copy(_tgt)
         .addScaledVector(tan, view.r * ce * Math.sin(view.az))
         .addScaledVector(out, -view.r * Math.sin(view.el))

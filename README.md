@@ -21,12 +21,17 @@ checks the station against the V3 limits (fails if it does not fit) and writes
 `dist/station.html`, one self-contained file that opens straight from disk.
 
 The page opens on a menu with one tile per design (add `#module` or `#ring`
-to the address to skip it):
+to the address to skip it; `#ring2` for design 3):
 
 1. **Single module** - one empty module, 17 m x 7.6 m, 1 launch, microgravity.
-2. **Gravity ring** - 24 modules as a 157 m ring with a hub and four spokes,
+2. **Gravity ring, corner nodes** - 24 modules as a 157 m ring with a hub and four spokes,
    2 rpm (0.35 g, comfortable for nearly everyone) or 3 rpm (0.79 g after
    adaptation), 30 launches. **Ride along** turns the camera with the ring.
+3. **Gravity ring, tilted ports** - no corner nodes: each module's end ports
+   are tilted 7.5 degrees so modules dock straight to each other, and the
+   spokes end at side ports on four modules. 137 m, 0.30 g at 2 rpm,
+   28 launches, ~1,111 t, about 67 hours of assembly. (Design 2 is kept as
+   the earlier version; git tag `v2-ring-with-nodes`.)
 
 **Construction** (either design, or add `/build` to the address, e.g.
 `#ring/build`) plays the assembly, planned in real seconds with simple physics

@@ -12,6 +12,15 @@
       "tug_usd": 30000000,
       "propellant_ground_usd_per_kg": 300
     },
+    "cheap": {
+      "label": "Cheap & abundant",
+      "launch_usd": 20000000,
+      "module_usd": 60000000,
+      "spoke_segment_usd": 4000000,
+      "node_usd": 6000000,
+      "tug_usd": 60000000,
+      "propellant_ground_usd_per_kg": 300
+    },
     "realistic": {
       "label": "Realistic near-term",
       "launch_usd": 70000000,
@@ -30,7 +39,8 @@
     "module": "Goal: Vast reports a bare hull for under $4-5M; outfitting (life support, power, avionics, thermal) assumed at ~5x the hull. Realistic: Vast quotes ~EUR 55M for a hull from traditional vendors; outfitted module assumed ~4x that. Both are estimates built on those anchors.",
     "spokes_nodes": "Scaled from the module figures by mass and complexity (assumption).",
     "tug": "No published unit price for servicing vehicles. Realistic: Northrop Grumman MEV/MRV-class services are priced in the tens of millions per job and DARPA's RSGS robotics programme cost about $420M; $150M used. Goal: $30M (assumption).",
-    "propellant_in_orbit": "Propellant delivered to orbit costs its ground price plus transport at launch cost / 100 t."
+    "propellant_in_orbit": "Propellant delivered to orbit costs its ground price plus transport at launch cost / 100 t.",
+    "cheap": "Design to cost for cheap, frequent launches (estimates, not sourced figures): launch at $20M, inside the $10-20M range analysts give for a mature reusable Starship at high cadence; modules at $60M average: heavy stainless-steel hulls and industrial parts instead of lightweight aerospace hardware, 25 identical units on a production line (about 15% cheaper per doubling of output), lighter qualification with spares and fixes sent up on later flights, interiors fitted out in orbit; tug $60M. Pressure hull, joints and life support are still built and tested to full standard."
   },
   "sources": [
     "https://en.wikipedia.org/wiki/SpaceX_Starship",

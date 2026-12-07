@@ -31,13 +31,42 @@
     "expanding_parts": 0
   },
   "mass_budget_t": [
-    ["Primary structure (Al-Li pressure vessel, ring frames, stringers)", 22.0],
-    ["MMOD shielding and multi-layer insulation", 6.5],
-    ["Body-mounted solar array and power system", 3.2],
-    ["Thermal control (body-mounted radiators, fluid loops)", 3.0],
-    ["Docking ports (2 x IDSS)", 1.2],
-    ["Reaction control (dry) and propellant", 3.5],
-    ["Guidance, avionics and communications", 1.6],
-    ["Wiring and harness", 1.5]
-  ]
+    [
+      "Primary structure (Al-Li pressure vessel, ring frames, stringers)",
+      22.0
+    ],
+    [
+      "MMOD shielding and multi-layer insulation",
+      6.5
+    ],
+    [
+      "Body-mounted solar array and power system",
+      3.2
+    ],
+    [
+      "Thermal control (body-mounted radiators, fluid loops)",
+      3.0
+    ],
+    [
+      "Docking ports (2 x IDSS)",
+      1.2
+    ],
+    [
+      "Reaction control (dry) and propellant",
+      3.5
+    ],
+    [
+      "Guidance, avionics and communications",
+      1.6
+    ],
+    [
+      "Wiring and harness",
+      1.5
+    ]
+  ],
+  "crew": {
+    "aboard": 1,
+    "height_m": 1.75,
+    "note": "one astronaut shown for scale, floating in the empty module"
+  }
 }

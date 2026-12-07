@@ -246,7 +246,7 @@
   scene.add(interiorLight);
 
   // ---------- merge the ~120 station parts into one mesh per material ----------
-  (function mergeByMaterial(group) {
+  function mergeByMaterial(group, castShadow = true) {
     group.updateMatrixWorld(true);
     const buckets = new Map();
     group.traverse(o => {
@@ -270,11 +270,69 @@
       geos.forEach(g => g.dispose());
       merged.computeBoundingSphere();
       const mesh = new THREE.Mesh(merged, material);
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.castShadow = castShadow; mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
     }
-  })(station);
+  }
+  mergeByMaterial(station);
+
+  // ---------- one astronaut, floating in the neutral body posture of microgravity ----------
+  // Built at real size (1.75 m standing), origin at the pelvis, facing +z.
+  const crew = new THREE.Group();
+  {
+    const C = {
+      skin: mat({ color: 0xc89474, roughness: 0.6, metalness: 0 }),
+      shirt: mat({ color: 0x24406e, roughness: 0.85, metalness: 0 }),
+      pants: mat({ color: 0x4a4f45, roughness: 0.9, metalness: 0 }),
+      shoes: mat({ color: 0x1c1d20, roughness: 0.7, metalness: 0 }),
+      hair: mat({ color: 0x2b1d14, roughness: 0.75, metalness: 0 }),
+      patch: mat({ color: 0xd8dde4, roughness: 0.6, metalness: 0.1 }),
+    };
+    const parts = new THREE.Group();
+    const put = (geo, m, x, y, z) => { const o = add(geo, m, parts); o.position.set(x, y, z); return o; };
+    const up = new THREE.Vector3(0, 1, 0);
+    function limb(a, b, r, m) {          // capsule from point a to point b
+      const d = new THREE.Vector3().subVectors(b, a);
+      const o = add(new THREE.CapsuleGeometry(r, Math.max(0.01, d.length() - 2 * r * 0.4), 6, 14), m, parts);
+      o.position.addVectors(a, b).multiplyScalar(0.5);
+      o.quaternion.setFromUnitVectors(up, d.normalize());
+      return o;
+    }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    // torso, pelvis, neck, head
+    put(new THREE.CapsuleGeometry(0.15, 0.1, 6, 16), C.pants, 0, 0, 0).scale.set(1.2, 1, 0.8);
+    put(new THREE.CapsuleGeometry(0.17, 0.3, 6, 18), C.shirt, 0, 0.3, 0).scale.set(1.18, 1, 0.72);
+    put(new THREE.BoxGeometry(0.09, 0.06, 0.01), C.patch, 0.09, 0.42, 0.125);   // name tag
+    put(new THREE.CylinderGeometry(0.05, 0.058, 0.12, 14), C.skin, 0, 0.6, 0.01);
+    const head = put(new THREE.SphereGeometry(0.105, 24, 18), C.skin, 0, 0.76, 0.02);
+    head.scale.set(0.88, 1.12, 1.0);
+    const hair = put(new THREE.SphereGeometry(0.11, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), C.hair, 0, 0.775, 0.005);
+    hair.scale.set(0.9, 1.12, 1.03);
+    put(new THREE.SphereGeometry(0.03, 10, 8), C.skin, 0, 0.75, 0.115).scale.set(0.6, 1, 0.7);  // nose
+    for (const sx of [-1, 1]) {
+      put(new THREE.SphereGeometry(0.012, 8, 6), C.shoes, sx * 0.035, 0.785, 0.098);         // eyes
+      put(new THREE.SphereGeometry(0.022, 10, 8), C.skin, sx * 0.095, 0.765, 0.0).scale.set(0.5, 1, 0.8); // ears
+      // arms: shoulders out, elbows bent ~90 degrees, forearms floating up in front of the chest
+      const sh = V(sx * 0.2, 0.47, 0), el = V(sx * 0.37, 0.24, 0.12), wr = V(sx * 0.31, 0.36, 0.36);
+      limb(sh, el, 0.052, C.shirt);
+      limb(el, wr, 0.042, C.shirt);
+      put(new THREE.SphereGeometry(0.05, 14, 10), C.shirt, sh.x, sh.y, sh.z);
+      const hand = put(new THREE.SphereGeometry(0.045, 14, 10), C.skin, sx * 0.3, 0.38, 0.42);
+      hand.scale.set(0.6, 1.0, 1.3);
+      // legs: hips and knees flexed ~50 degrees, feet pointed slightly
+      const hip = V(sx * 0.095, -0.06, 0), knee = V(sx * 0.12, -0.33, 0.27), ank = V(sx * 0.11, -0.7, 0.1);
+      limb(hip, knee, 0.075, C.pants);
+      limb(knee, ank, 0.058, C.pants);
+      const shoe = put(new THREE.CapsuleGeometry(0.048, 0.14, 4, 10), C.shoes, sx * 0.11, -0.76, 0.16);
+      shoe.rotation.x = Math.PI / 2 - 0.35;
+      shoe.scale.set(1.1, 1, 0.8);
+    }
+    mergeByMaterial(parts, false);      // moving every frame, so it does not cast into the cached shadow map
+    crew.add(parts);
+  }
+  crew.position.set(1.2, 0.1, -1.3);
+  scene.add(crew);
 
   // ---------- Starship V3 payload envelope ghost ----------
   const env = S.launch_vehicle;
@@ -611,6 +669,7 @@
     <dt>Dry mass (est.)</dt><dd class="${okCls(dryMass <= lim.max_launch_mass_t)}">${fmt(dryMass)} t <small>/ ${lim.max_launch_mass_t} t</small></dd>
     <dt>Outfitting margin</dt><dd>${fmt(lim.max_launch_mass_t - dryMass)} t</dd>
     <dt>Expanding parts</dt><dd>none</dd>
+    <dt>Crew aboard</dt><dd>${S.crew.aboard}</dd>
     <div class="sep"></div>
     <dt>Altitude</dt><dd>${S.orbit.altitude_km} km</dd>
     <dt>Inclination</dt><dd>${S.orbit.inclination_deg}°</dd>
@@ -673,6 +732,11 @@
       perf.pixelRatio = pixelRatio;
     }
     simT += dt * warp;
+
+    // slow microgravity drift of the astronaut (real time, not warped)
+    const ts = now / 1000;
+    crew.position.set(1.2 + 0.25 * Math.sin(ts * 0.11), 0.1 + 0.12 * Math.sin(ts * 0.23 + 1.0), -1.3 + 0.1 * Math.sin(ts * 0.17));
+    crew.rotation.set(0.12 * Math.sin(ts * 0.13), 0.5 + 0.35 * Math.sin(ts * 0.07), 0.1 * Math.sin(ts * 0.19 + 2.0));
 
     if (bakeSteps.length) {
       bakeSteps.shift()();

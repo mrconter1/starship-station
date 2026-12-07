@@ -1,0 +1,583 @@
+// Starship Station viewer. Station frame is local-vertical/local-horizontal:
+// +x = direction of flight, +y = zenith (away from Earth), +z = orbit normal side.
+// Units are metres. Earth sits 400 km below the station; everything inertial
+// (Earth's surface, the Sun, the stars) turns once per orbit around the z axis.
+(() => {
+  'use strict';
+  const S = STATION;
+  const H = S.hull;
+  const MU = 3.986004418e14;          // Earth GM, m^3/s^2
+  const RE = 6.371e6;                 // mean Earth radius, m
+  const ALT = S.orbit.altitude_km * 1000;
+  const A = RE + ALT;
+  const PERIOD = 2 * Math.PI * Math.sqrt(A ** 3 / MU);
+  const SPEED = Math.sqrt(MU / A);
+  const OMEGA = 2 * Math.PI / PERIOD;
+  const BETA = THREE.MathUtils.degToRad(S.orbit.beta_angle_deg);
+
+  // ---------- derived station numbers ----------
+  const tunnelR = 0.75;
+  const domeEndY = H.dome_depth_m * Math.sqrt(1 - (tunnelR / H.outer_radius_m) ** 2);
+  const halfBarrel = H.barrel_length_m / 2;
+  const totalLength = H.barrel_length_m + 2 * H.dome_depth_m + 2 * H.docking_port_length_m;
+  const ri = H.inner_radius_m;
+  const innerDome = H.dome_depth_m * (ri / H.outer_radius_m);
+  const volume = Math.PI * ri * ri * H.barrel_length_m + 2 * (2 / 3) * Math.PI * ri * ri * innerDome;
+  const dryMass = S.mass_budget_t.reduce((s, [, t]) => s + t, 0);
+
+  // ---------- renderer, scene, camera ----------
+  const canvas = document.getElementById('scene');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.localClippingEnabled = true;
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 4e8);
+
+  // ---------- procedural textures ----------
+  function canvasTexture(w, h, draw, ru, rv) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(ru, rv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = maxAniso;
+    return t;
+  }
+  function seeded(seed) { return () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646; }
+
+  // Solar strip: 120 degrees of circumference at r = 3.8 m is ~8 m wide, 13 m long.
+  const solarTex = canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#8e969f'; g.fillRect(0, 0, w, h);
+    const n = 4, gap = 3, cw = (w - gap) / n;
+    const rnd = seeded(7);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const x = gap + i * cw, y = gap + j * cw, s = cw - gap;
+      const grd = g.createLinearGradient(x, y, x + s, y + s);
+      const k = 0.9 + rnd() * 0.2;
+      grd.addColorStop(0, `rgb(${18 * k | 0},${34 * k | 0},${78 * k | 0})`);
+      grd.addColorStop(1, `rgb(${10 * k | 0},${20 * k | 0},${52 * k | 0})`);
+      g.fillStyle = grd; g.fillRect(x, y, s, s);
+      g.strokeStyle = 'rgba(170,180,195,0.35)'; g.lineWidth = 1;
+      for (let b = 1; b < 4; b++) { g.beginPath(); g.moveTo(x + s * b / 4, y); g.lineTo(x + s * b / 4, y + s); g.stroke(); }
+    }
+  }, 8, 13);
+  const radiatorTex = canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#eef0f2'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#c4cad1'; g.lineWidth = 3;
+    for (let x = 16; x < w; x += 32) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    g.strokeStyle = '#aab2bb'; g.lineWidth = 4; g.strokeRect(0, 0, w, h);
+  }, 4, 6);
+  const mmodTex = canvasTexture(512, 512, (g, w, h) => {
+    g.fillStyle = '#e6e1d6'; g.fillRect(0, 0, w, h);
+    const rnd = seeded(11);
+    for (let i = 0; i < 9000; i++) {
+      const v = 200 + rnd() * 40 | 0;
+      g.fillStyle = `rgba(${v},${v - 6},${v - 18},0.35)`;
+      g.fillRect(rnd() * w, rnd() * h, 1.5, 1.5);
+    }
+    g.strokeStyle = 'rgba(150,140,120,0.55)'; g.lineWidth = 1.5; g.setLineDash([6, 5]);
+    for (let p = 0; p <= w; p += 128) {
+      g.beginPath(); g.moveTo(p, 0); g.lineTo(p, h); g.stroke();
+      g.beginPath(); g.moveTo(0, p); g.lineTo(w, p); g.stroke();
+    }
+    g.setLineDash([]); g.strokeStyle = 'rgba(120,110,95,0.6)'; g.lineWidth = 3; g.strokeRect(1, 1, w - 2, h - 2);
+  }, 1, 4);
+  const domeTex = mmodTex.clone(); domeTex.repeat.set(6, 1); domeTex.needsUpdate = true;
+
+  // ---------- materials ----------
+  const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0); // keeps z <= 0
+  const stationMats = [];
+  function mat(params) {
+    const m = new THREE.MeshStandardMaterial(params);
+    m.clipShadows = true;
+    stationMats.push(m);
+    return m;
+  }
+  const M = {
+    solar: mat({ map: solarTex, roughness: 0.22, metalness: 0.35 }),
+    radiator: mat({ map: radiatorTex, roughness: 0.45, metalness: 0.0 }),
+    mmod: mat({ map: mmodTex, roughness: 0.92, metalness: 0.0 }),
+    dome: mat({ map: domeTex, roughness: 0.92, metalness: 0.0 }),
+    metal: mat({ color: 0x9ea4ab, roughness: 0.32, metalness: 0.85 }),
+    darkMetal: mat({ color: 0x3c4148, roughness: 0.5, metalness: 0.7 }),
+    seam: mat({ color: 0xb9bec4, roughness: 0.4, metalness: 0.75 }),
+    glass: mat({ color: 0x06080c, roughness: 0.04, metalness: 0.9 }),
+    interior: mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.BackSide }),
+    frame: mat({ color: 0xaab1ba, roughness: 0.38, metalness: 0.7 }),
+    hatch: mat({ color: 0x7d858f, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide }),
+  };
+
+  const station = new THREE.Group();
+  scene.add(station);
+  function add(geo, material, parent = station) {
+    const m = new THREE.Mesh(geo, material);
+    m.castShadow = true; m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  }
+
+  // ---------- barrel: body-mounted solar (zenith), radiators (nadir), MMOD (sides) ----------
+  const ro = H.outer_radius_m;
+  const L = H.barrel_length_m;
+  function strip(t0, tl, material) {
+    // CylinderGeometry: x = r sin(theta), z = r cos(theta). After rotateZ(pi/2): y = r sin(theta), axis along x.
+    return add(new THREE.CylinderGeometry(ro, ro, L, 96, 1, true, t0, tl).rotateZ(Math.PI / 2), material);
+  }
+  const P = Math.PI;
+  strip(P / 6, 2 * P / 3, M.solar);          // zenith 120 deg
+  strip(7 * P / 6, 2 * P / 3, M.radiator);   // nadir 120 deg
+  strip(-P / 6, P / 3, M.mmod);              // +z side
+  strip(5 * P / 6, P / 3, M.mmod);           // -z side
+
+  // longeron seams between strips and circumferential bands
+  for (const th of [P / 6, 5 * P / 6, 7 * P / 6, 11 * P / 6]) {
+    const seam = add(new THREE.BoxGeometry(L, 0.035, 0.09), M.seam);
+    seam.position.set(0, (ro - 0.005) * Math.sin(th), (ro - 0.005) * Math.cos(th));
+    seam.rotation.x = P / 2 - th;
+  }
+  for (const x of [-halfBarrel, -halfBarrel / 2, 0, halfBarrel / 2, halfBarrel]) {
+    const band = add(new THREE.TorusGeometry(ro - 0.01, 0.028, 8, 128).rotateY(P / 2), M.seam);
+    band.position.x = x;
+  }
+
+  // ---------- end domes ----------
+  function domeProfile(r, depth, rEnd, steps = 32) {
+    const pts = [];
+    const yEnd = depth * Math.sqrt(1 - (rEnd / r) ** 2);
+    for (let i = 0; i <= steps; i++) {
+      const y = yEnd * (1 - Math.cos((i / steps) * P / 2)) ** 0.85;
+      pts.push(new THREE.Vector2(r * Math.sqrt(Math.max(0, 1 - (y / depth) ** 2)), y));
+    }
+    return pts;
+  }
+  for (const sgn of [1, -1]) {
+    const outer = new THREE.LatheGeometry(domeProfile(ro, H.dome_depth_m, tunnelR), 96).rotateZ(-sgn * P / 2);
+    add(outer, M.dome).position.x = sgn * halfBarrel;
+    const inner = new THREE.LatheGeometry(domeProfile(ri, innerDome, tunnelR - 0.05), 96).rotateZ(-sgn * P / 2);
+    add(inner, M.interior).position.x = sgn * halfBarrel;
+  }
+
+  // ---------- docking ports (IDSS-style), both ends ----------
+  const portStart = halfBarrel + domeEndY - 0.08;
+  const portEnd = halfBarrel + H.dome_depth_m + H.docking_port_length_m;
+  for (const sgn of [1, -1]) {
+    const g = new THREE.Group();
+    station.add(g);
+    const tunnelLen = (portEnd - 0.45) - portStart;
+    add(new THREE.CylinderGeometry(tunnelR, tunnelR, tunnelLen, 64, 1, true).rotateZ(P / 2), M.metal, g)
+      .position.x = portStart + tunnelLen / 2;
+    add(new THREE.CylinderGeometry(0.95, 0.95, 0.15, 64).rotateZ(P / 2), M.darkMetal, g)
+      .position.x = portEnd - 0.375;
+    add(new THREE.TorusGeometry(0.82, 0.05, 12, 64).rotateY(P / 2), M.metal, g).position.x = portEnd - 0.29;
+    for (let k = 0; k < 3; k++) {
+      const a = k * 2 * P / 3 + P / 2;
+      const petal = add(new THREE.BoxGeometry(0.3, 0.32, 0.06), M.metal, g);
+      petal.position.set(portEnd - 0.15, 0.78 * Math.sin(a), 0.78 * Math.cos(a));
+      petal.rotation.x = -a;
+      petal.rotateZ(0.25);
+    }
+    add(new THREE.CircleGeometry(tunnelR - 0.02, 48).rotateY(P / 2), M.hatch, g).position.x = portStart + 0.25;
+    g.scale.x = sgn;
+  }
+
+  // ---------- RCS thruster quads (recessed so nothing passes r = 3.8 m) ----------
+  for (const x of [-halfBarrel + 0.7, halfBarrel - 0.7]) {
+    for (const a of [P / 4, 3 * P / 4, 5 * P / 4, 7 * P / 4]) {
+      const q = new THREE.Group();
+      q.position.set(x, 3.66 * Math.sin(a), 3.66 * Math.cos(a));
+      q.rotation.x = P / 2 - a;        // local +y now points radially outward
+      station.add(q);
+      add(new THREE.BoxGeometry(0.34, 0.26, 0.34), M.darkMetal, q);
+      const dirs = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+      for (const [dx, , dz] of dirs) {
+        const n = add(new THREE.ConeGeometry(0.055, 0.12, 16, 1, true), M.metal, q);
+        n.position.set(dx * 0.21, 0.04, dz * 0.21);
+        // cone apex is +y; turn it so the open bell faces outward along the firing axis
+        if (dx) n.rotation.z = dx * P / 2; else n.rotation.x = -dz * P / 2;
+      }
+    }
+  }
+
+  // ---------- windows on both side strips ----------
+  for (const sgn of [1, -1]) {
+    for (const x of [-3.5, 0, 3.5]) {
+      const w = new THREE.Group();
+      w.position.set(x, 0, sgn * (ro + 0.004));
+      if (sgn < 0) w.rotation.y = P;
+      station.add(w);
+      add(new THREE.CircleGeometry(0.24, 48), M.glass, w);
+      add(new THREE.RingGeometry(0.24, 0.31, 48), M.metal, w).position.z = 0.002;
+    }
+  }
+
+  // ---------- empty interior: bare pressure vessel wall, ring frames, stringers ----------
+  add(new THREE.CylinderGeometry(ri, ri, L, 96, 1, true).rotateZ(P / 2), M.interior);
+  const nFrames = Math.round(L / H.frame_pitch_m);
+  for (let i = 0; i <= nFrames; i++) {
+    add(new THREE.TorusGeometry(ri - 0.06, 0.06, 8, 96).rotateY(P / 2), M.frame).position.x = -halfBarrel + i * H.frame_pitch_m;
+  }
+  for (let k = 0; k < 24; k++) {
+    const a = k * 2 * P / 24;
+    const s = add(new THREE.BoxGeometry(L, 0.08, 0.04), M.frame);
+    s.position.set(0, (ri - 0.04) * Math.sin(a), (ri - 0.04) * Math.cos(a));
+    s.rotation.x = P / 2 - a;
+  }
+  const interiorLights = [];
+  for (const x of [-4.5, 0, 4.5]) {
+    const l = new THREE.PointLight(0xfff3e0, 0, 12, 2);
+    l.position.set(x, 0, -0.5);
+    station.add(l);
+    interiorLights.push(l);
+  }
+
+  // ---------- Starship V3 payload envelope ghost ----------
+  const env = S.launch_vehicle;
+  const er = env.envelope_diameter_m / 2;
+  const envPts = [new THREE.Vector2(er, 0), new THREE.Vector2(er, env.envelope_cylinder_length_m)];
+  const ogive = env.envelope_height_m - env.envelope_cylinder_length_m;
+  for (let i = 1; i <= 12; i++) {
+    const y = (i / 12) * ogive;
+    envPts.push(new THREE.Vector2(er * Math.sqrt(1 - (y / (ogive * 1.2)) ** 2), env.envelope_cylinder_length_m + y));
+  }
+  const envGeo = new THREE.LatheGeometry(envPts, 64).rotateZ(-P / 2);
+  const envelope = new THREE.Group();
+  envelope.add(new THREE.Mesh(envGeo, new THREE.MeshBasicMaterial({
+    color: 0x6fa8ff, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false })));
+  envelope.add(new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.LatheGeometry(envPts, 24).rotateZ(-P / 2)),
+    new THREE.LineBasicMaterial({ color: 0x8fbcff, transparent: true, opacity: 0.35 })));
+  envelope.position.x = -totalLength / 2;
+  envelope.visible = false;
+  scene.add(envelope);
+
+  // ---------- lights ----------
+  const sun = new THREE.DirectionalLight(0xfff5e8, 3.4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 1, far: 120 });
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  scene.add(sun, sun.target);
+  const earthshine = new THREE.HemisphereLight(0x000000, 0x5d7fa8, 0.5);
+  scene.add(earthshine);
+  scene.add(new THREE.AmbientLight(0x9fb3cc, 0.03));
+
+  // ---------- Earth (procedural) ----------
+  const NOISE = `
+    vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
+    vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
+    vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
+    vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+    float snoise(vec3 v){
+      const vec2 C=vec2(1.0/6.0,1.0/3.0); const vec4 D=vec4(0.0,0.5,1.0,2.0);
+      vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+      vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.0-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+      vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+      i=mod289(i);
+      vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
+      float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx;
+      vec4 j=p-49.0*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.0*x_);
+      vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.0-abs(x)-abs(y);
+      vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+      vec4 s0=floor(b0)*2.0+1.0; vec4 s1=floor(b1)*2.0+1.0; vec4 sh=-step(h,vec4(0.0));
+      vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+      vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+      vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+      p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+      vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0); m=m*m;
+      return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+    }
+    float fbm(vec3 p, int oct){ float a=0.5, s=0.0; for(int i=0;i<10;i++){ if(i>=oct) break; s+=a*snoise(p); p=p*2.03+vec3(1.7,9.2,3.1); a*=0.5; } return s; }
+  `;
+  const earthUniforms = {
+    sunDir: { value: new THREE.Vector3(1, 0, 0) },
+    time: { value: 0 },
+  };
+  const earthMat = new THREE.ShaderMaterial({
+    uniforms: earthUniforms,
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vDir; varying vec3 vN; varying vec3 vW;
+      void main(){
+        vDir = normalize(position);
+        vN = normalize(mat3(modelMatrix) * normal);
+        vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform vec3 sunDir; uniform float time;
+      varying vec3 vDir; varying vec3 vN; varying vec3 vW;
+      ${NOISE}
+      void main(){
+        #include <logdepthbuf_fragment>
+        vec3 p = normalize(vDir);
+        float lat = asin(clamp(p.y, -1.0, 1.0));
+        float alat = abs(lat);
+        // continents
+        float c = fbm(p * 1.6, 5) + 0.28 * fbm(p * 7.0 + 3.0, 6) + 0.08 * fbm(p * 40.0, 4);
+        float landMask = smoothstep(0.035, 0.06, c);
+        float coast = 1.0 - smoothstep(0.0, 0.035, abs(c - 0.04));
+        // land colour: moisture vs latitude (deserts near 25 deg, ice at the poles)
+        float moist = fbm(p * 3.0 + 11.0, 5) * 0.6 + 0.5 - 0.55 * exp(-pow((alat - 0.42) / 0.14, 2.0));
+        vec3 forest = vec3(0.055, 0.105, 0.04);
+        vec3 grass  = vec3(0.13, 0.16, 0.07);
+        vec3 desert = vec3(0.47, 0.37, 0.23);
+        vec3 rock   = vec3(0.22, 0.19, 0.15);
+        vec3 land = mix(desert, grass, smoothstep(0.25, 0.55, moist));
+        land = mix(land, forest, smoothstep(0.6, 0.85, moist) * (1.0 - smoothstep(1.0, 1.2, alat)));
+        land = mix(land, rock, smoothstep(0.18, 0.32, c) * 0.6);
+        land *= 0.85 + 0.3 * fbm(p * 90.0, 3);
+        float ice = smoothstep(1.08, 1.2, alat + 0.08 * fbm(p * 8.0, 4));
+        land = mix(land, vec3(0.85, 0.88, 0.92), ice);
+        vec3 deep = vec3(0.008, 0.035, 0.11), shallow = vec3(0.02, 0.13, 0.2);
+        vec3 ocean = mix(deep, shallow, coast * 0.8);
+        ocean = mix(ocean, vec3(0.8, 0.85, 0.9), smoothstep(1.2, 1.32, alat));
+        vec3 surf = mix(ocean, land, landMask);
+        // clouds
+        vec3 q = p * 3.2 + vec3(time * 0.00004, 0.0, time * 0.00002);
+        float cl = fbm(q + 0.6 * vec3(fbm(q * 1.7, 3), fbm(q * 1.7 + 5.0, 3), 0.0), 6);
+        cl += 0.25 * fbm(p * 26.0 + time * 0.0001, 4);
+        float band = 0.12 * cos(lat * 6.0);
+        float cloud = smoothstep(0.08 - band, 0.5 - band, cl) * 0.92;
+        // lighting
+        vec3 N = normalize(vN);
+        vec3 V = normalize(cameraPosition - vW);
+        float ndl = dot(N, sunDir);
+        float day = smoothstep(-0.08, 0.18, ndl);
+        float diffuse = max(ndl, 0.0);
+        vec3 col = surf * (diffuse * 1.5 + 0.004);
+        vec3 Hh = normalize(sunDir + V);
+        float spec = pow(max(dot(N, Hh), 0.0), 90.0) * (1.0 - landMask) * (1.0 - cloud) * step(0.0, ndl);
+        col += vec3(1.0, 0.93, 0.8) * spec * 2.2;
+        col = mix(col, vec3(0.92, 0.94, 0.97) * (diffuse * 0.95 + 0.002), cloud);
+        // twilight band
+        float twi = exp(-pow(ndl / 0.08, 2.0));
+        col += vec3(0.5, 0.18, 0.05) * twi * 0.12 * (1.0 - cloud * 0.5);
+        // night lights on temperate land
+        float city = smoothstep(0.55, 0.9, fbm(p * 140.0, 3) * 0.5 + 0.5) * smoothstep(0.35, 0.75, fbm(p * 18.0 + 7.0, 3) * 0.5 + 0.5);
+        city *= landMask * (1.0 - ice) * (1.0 - smoothstep(0.9, 1.1, alat)) * (1.0 - cloud * 0.8);
+        col += vec3(1.0, 0.62, 0.28) * city * (1.0 - day) * 0.9;
+        // aerial perspective toward the limb
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 6.0);
+        col = mix(col, vec3(0.25, 0.45, 0.85) * (day * 0.7), fres * 0.55 * day);
+        col += vec3(0.02, 0.05, 0.13) * day * diffuse;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const atmoMat = new THREE.ShaderMaterial({
+    uniforms: { sunDir: earthUniforms.sunDir },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vN; varying vec3 vW;
+      void main(){
+        vN = normalize(mat3(modelMatrix) * normal);
+        vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform vec3 sunDir; varying vec3 vN; varying vec3 vW;
+      void main(){
+        #include <logdepthbuf_fragment>
+        vec3 N = normalize(vN); vec3 V = normalize(cameraPosition - vW);
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 8.0);
+        float lit = smoothstep(-0.25, 0.35, dot(N, sunDir));
+        vec3 c = mix(vec3(0.9, 0.35, 0.1), vec3(0.3, 0.58, 1.0), smoothstep(0.0, 0.4, dot(N, sunDir)));
+        gl_FragColor = vec4(c * rim * lit * 1.1, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const earthPivot = new THREE.Group();
+  earthPivot.position.set(0, -A, 0);
+  scene.add(earthPivot);
+  const earth = new THREE.Group();
+  earthPivot.add(earth);
+  earth.add(new THREE.Mesh(new THREE.SphereGeometry(RE, 384, 192), earthMat));
+  const atmo = new THREE.Mesh(new THREE.SphereGeometry(RE + 90e3, 256, 128), atmoMat);
+  earthPivot.add(atmo); // the glow does not spin with the ground
+  const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+    THREE.MathUtils.degToRad(S.orbit.inclination_deg), 0.9, 0.35));
+
+  // ---------- stars and the Sun ----------
+  {
+    const n = 7000, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+    const rnd = seeded(42), Rs = 2e8;
+    for (let i = 0; i < n; i++) {
+      const u = rnd() * 2 - 1, t = rnd() * 2 * P, s = Math.sqrt(1 - u * u);
+      pos.set([Rs * s * Math.cos(t), Rs * u, Rs * s * Math.sin(t)], i * 3);
+      const b = 0.25 + Math.pow(rnd(), 6) * 1.2, tint = rnd();
+      col.set([b * (0.85 + 0.25 * tint), b * 0.92, b * (1.1 - 0.25 * tint)], i * 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    scene.add(new THREE.Points(g, new THREE.PointsMaterial({
+      size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false, toneMapped: false })));
+  }
+  const sunTex = canvasTexture(256, 256, (g, w) => {
+    const grd = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+    grd.addColorStop(0, 'rgba(255,255,255,1)');
+    grd.addColorStop(0.06, 'rgba(255,250,235,1)');
+    grd.addColorStop(0.12, 'rgba(255,225,170,0.45)');
+    grd.addColorStop(0.4, 'rgba(255,190,120,0.08)');
+    grd.addColorStop(1, 'rgba(255,170,90,0)');
+    g.fillStyle = grd; g.fillRect(0, 0, w, w);
+  }, 1, 1);
+  sunTex.wrapS = sunTex.wrapT = THREE.ClampToEdgeWrapping;
+  const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: sunTex, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  sunSprite.scale.setScalar(1.1e7);
+  scene.add(sunSprite);
+
+  // ---------- camera controls (orbit around the station) ----------
+  const view = { r: 34, az: 0.55, el: 0.28 };
+  const DEFAULT_VIEW = { ...view };
+  const pointers = new Map();
+  let pinchDist = 0;
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); });
+  canvas.addEventListener('pointerup', e => { pointers.delete(e.pointerId); pinchDist = 0; });
+  canvas.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); pinchDist = 0; });
+  canvas.addEventListener('pointermove', e => {
+    if (!pointers.has(e.pointerId)) return;
+    const [px, py] = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pointers.size === 1) {
+      view.az -= (e.clientX - px) * 0.006;
+      view.el = THREE.MathUtils.clamp(view.el + (e.clientY - py) * 0.006, -1.5, 1.5);
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinchDist) zoom(pinchDist / d);
+      pinchDist = d;
+    }
+  });
+  function zoom(f) { view.r = THREE.MathUtils.clamp(view.r * f, 9, 2500); }
+  canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+  canvas.addEventListener('dblclick', () => Object.assign(view, DEFAULT_VIEW));
+  window.addEventListener('keydown', e => {
+    const k = { ArrowLeft: () => view.az += 0.08, ArrowRight: () => view.az -= 0.08,
+      ArrowUp: () => view.el = Math.min(1.5, view.el + 0.08), ArrowDown: () => view.el = Math.max(-1.5, view.el - 0.08),
+      '+': () => zoom(0.9), '-': () => zoom(1.1) }[e.key];
+    if (k) { k(); e.preventDefault(); }
+  });
+
+  // ---------- UI ----------
+  let warp = 30, cutaway = false;
+  const warpBtns = [...document.querySelectorAll('[data-warp]')];
+  function setWarp(w) { warp = w; warpBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.warp === w))); }
+  warpBtns.forEach(b => b.addEventListener('click', () => setWarp(+b.dataset.warp)));
+  setWarp(30);
+  const btnCut = document.getElementById('btn-cutaway');
+  btnCut.addEventListener('click', () => {
+    cutaway = !cutaway;
+    btnCut.setAttribute('aria-pressed', String(cutaway));
+    for (const m of stationMats) m.clippingPlanes = cutaway ? [clipPlane] : [];
+    interiorLights.forEach(l => l.intensity = cutaway ? 6 : 0);
+    if (cutaway && view.r > 40) view.r = 26;
+  });
+  const btnEnv = document.getElementById('btn-envelope');
+  btnEnv.addEventListener('click', () => {
+    envelope.visible = !envelope.visible;
+    btnEnv.setAttribute('aria-pressed', String(envelope.visible));
+  });
+  document.getElementById('btn-reset').addEventListener('click', () => Object.assign(view, DEFAULT_VIEW));
+
+  const lim = S.limits;
+  const fmt = (v, d = 1) => v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const okCls = b => (b ? 'ok' : 'warn');
+  document.getElementById('specs').innerHTML = `
+    <dt>Length</dt><dd class="${okCls(totalLength <= lim.max_length_m + 1e-9)}">${fmt(totalLength)} m <small>/ ${fmt(lim.max_length_m)}</small></dd>
+    <dt>Diameter</dt><dd class="${okCls(2 * ro <= lim.max_diameter_m + 1e-9)}">${fmt(2 * ro)} m <small>/ ${fmt(lim.max_diameter_m)}</small></dd>
+    <dt>Pressurised volume</dt><dd>${fmt(volume, 0)} m³</dd>
+    <dt>Dry mass (est.)</dt><dd class="${okCls(dryMass <= lim.max_launch_mass_t)}">${fmt(dryMass)} t <small>/ ${lim.max_launch_mass_t} t</small></dd>
+    <dt>Outfitting margin</dt><dd>${fmt(lim.max_launch_mass_t - dryMass)} t</dd>
+    <dt>Expanding parts</dt><dd>none</dd>
+    <div class="sep"></div>
+    <dt>Altitude</dt><dd>${S.orbit.altitude_km} km</dd>
+    <dt>Inclination</dt><dd>${S.orbit.inclination_deg}°</dd>
+    <dt>Speed</dt><dd>${fmt(SPEED / 1000, 2)} km/s</dd>
+    <dt>Period</dt><dd>${fmt(PERIOD / 60)} min</dd>
+    <dt>Mission time</dt><dd id="met">0:00:00</dd>
+    <dt>Lighting</dt><dd id="light">-</dd>`;
+  const metEl = document.getElementById('met');
+  const lightEl = document.getElementById('light');
+  const srEl = document.getElementById('sr-status');
+
+  // ---------- simulation ----------
+  let simT = PERIOD * 0.08;  // start shortly after orbital sunrise
+  const sunDir0 = new THREE.Vector3(Math.cos(BETA), 0, Math.sin(BETA));
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  const sunDir = new THREE.Vector3();
+  const qOrbit = new THREE.Quaternion();
+  const earthC = earthPivot.position;
+  let last = performance.now(), lastHud = 0, lastState = '';
+
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    simT += dt * warp;
+
+    // inertial things turn at -omega about the orbit normal in the station frame
+    const ang = -OMEGA * simT + P * 0.62;
+    qOrbit.setFromAxisAngle(zAxis, ang);
+    earth.quaternion.copy(qOrbit).multiply(tilt);
+    sunDir.copy(sunDir0).applyQuaternion(qOrbit);
+    earthUniforms.sunDir.value.copy(sunDir);
+    earthUniforms.time.value = simT;
+
+    // eclipse: does the ray toward the Sun hit the Earth?
+    const sc = sunDir.dot(earthC);
+    const miss = Math.sqrt(Math.max(0, earthC.lengthSq() - sc * sc));
+    const lit = sc <= 0 ? 1 : THREE.MathUtils.smoothstep(miss, RE - 12e3, RE + 12e3);
+    sun.intensity = 3.4 * lit;
+    sun.position.copy(sunDir).multiplyScalar(60);
+    sunSprite.position.copy(sunDir).multiplyScalar(1.5e8);
+    earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
+
+    // camera
+    const ce = Math.cos(view.el);
+    camera.position.set(view.r * ce * Math.sin(view.az), view.r * Math.sin(view.el), view.r * ce * Math.cos(view.az));
+    camera.lookAt(0, 0, 0);
+
+    if (now - lastHud > 250) {
+      lastHud = now;
+      const s = Math.floor(simT);
+      metEl.textContent = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      const state = lit > 0.99 ? 'Sunlight' : lit < 0.01 ? 'Eclipse' : 'Terminator';
+      lightEl.textContent = state;
+      lightEl.className = state === 'Sunlight' ? 'ok' : 'warn';
+      if (state !== lastState) { srEl.textContent = `Station is in ${state.toLowerCase()}`; lastState = state; }
+    }
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();

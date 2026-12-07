@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starship Station</title>
+<style>
+:root {
+  --panel-bg: rgba(255, 255, 255, 0.82);
+  --panel-border: rgba(20, 30, 45, 0.18);
+  --text: #121821;
+  --muted: #4b5666;
+  --accent: #1f5fbf;
+  --ok: #1d7a3e;
+  --warn: #9a5b00;
+  --btn-bg: rgba(20, 30, 45, 0.06);
+  --btn-on: rgba(31, 95, 191, 0.16);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --panel-bg: rgba(10, 14, 22, 0.78);
+    --panel-border: rgba(160, 180, 210, 0.22);
+    --text: #e6ebf2;
+    --muted: #9aa7ba;
+    --accent: #7fb0ff;
+    --ok: #6fd391;
+    --warn: #f0b35a;
+    --btn-bg: rgba(255, 255, 255, 0.06);
+    --btn-on: rgba(127, 176, 255, 0.22);
+  }
+}
+:root[data-theme="dark"] {
+  --panel-bg: rgba(10, 14, 22, 0.78);
+  --panel-border: rgba(160, 180, 210, 0.22);
+  --text: #e6ebf2;
+  --muted: #9aa7ba;
+  --accent: #7fb0ff;
+  --ok: #6fd391;
+  --warn: #f0b35a;
+  --btn-bg: rgba(255, 255, 255, 0.06);
+  --btn-on: rgba(127, 176, 255, 0.22);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--text);
+  font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+canvas#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+canvas#scene:active { cursor: grabbing; }
+.panel { position: fixed; background: var(--panel-bg); border: 1px solid var(--panel-border);
+  border-radius: 10px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+#info { top: 16px; left: 16px; width: 300px; max-width: calc(100vw - 32px); padding: 14px 16px; }
+#info h1 { margin: 0 0 2px; font-size: 17px; font-weight: 600; letter-spacing: 0.01em; }
+#info .sub { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
+#info dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; }
+#info dt { color: var(--muted); }
+#info dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#info .sep { grid-column: 1 / -1; height: 1px; background: var(--panel-border); margin: 6px 0; }
+.ok { color: var(--ok); } .warn { color: var(--warn); }
+#controls { bottom: 16px; left: 50%; transform: translateX(-50%); padding: 8px; display: flex; flex-wrap: wrap;
+  gap: 6px; justify-content: center; max-width: calc(100vw - 32px); }
+#controls button { font: inherit; color: var(--text); background: var(--btn-bg); border: 1px solid var(--panel-border);
+  border-radius: 7px; padding: 6px 11px; cursor: pointer; }
+#controls button[aria-pressed="true"] { background: var(--btn-on); border-color: var(--accent); }
+#controls .group { display: flex; gap: 4px; align-items: center; }
+#controls .label { color: var(--muted); font-size: 12px; margin: 0 4px 0 6px; }
+#hint { bottom: 16px; right: 16px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
+@media (max-width: 720px) {
+  #info { width: auto; right: 16px; font-size: 12.5px; padding: 10px 12px; }
+  #info dl { gap: 1px 10px; }
+  #hint { display: none; }
+  #controls { bottom: 12px; }
+}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="3D view of an empty space station module in low Earth orbit"></canvas>
+
+<section id="info" class="panel" aria-label="Station data">
+  <h1>Starship Station</h1>
+  <p class="sub" id="status-line">Empty pressurised container in low Earth orbit</p>
+  <dl id="specs"></dl>
+</section>
+
+<div id="controls" class="panel" role="toolbar" aria-label="View controls">
+  <div class="group" role="group" aria-label="Time warp">
+    <span class="label">Time</span>
+    <button data-warp="1">1x</button>
+    <button data-warp="30">30x</button>
+    <button data-warp="120">120x</button>
+    <button data-warp="600">600x</button>
+  </div>
+  <button id="btn-cutaway" aria-pressed="false">Cutaway</button>
+  <button id="btn-envelope" aria-pressed="false">Starship bay fit</button>
+  <button id="btn-reset">Reset view</button>
+</div>
+<div id="hint" class="panel">Drag to orbit, scroll or pinch to zoom</div>
+<p class="sr-only" role="status" aria-live="polite" id="sr-status"></p>
+
+<script>
+/*STATION_JSON*/
+</script>
+<script>
+/*THREE_JS*/
+</script>
+<script>
+/*APP_JS*/
+</script>
+</body>
+</html>

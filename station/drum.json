@@ -1,0 +1,32 @@
+{
+  "name": "Gravity drum",
+  "status": "Wide spinning drum built from repeating 100 m sections",
+  "radius_m": 224,
+  "spin_rpm": 2,
+  "habitat_height_m": 20,
+  "section_length_m": 100,
+  "sections_options": [1, 2, 4],
+  "panel_width_m": 8,
+  "panel_length_m": 16.67,
+  "atmosphere_kpa": 56.5,
+  "hull": {
+    "material": "carbon-fibre composite, allowable stress 500 MPa",
+    "outer_kg_m2": 61,
+    "ceiling_kg_m2": 80,
+    "end_wall_kg_m2": 61,
+    "floor_deck_kg_m2": 20
+  },
+  "spokes_per_end": 6,
+  "spoke_radius_m": 2,
+  "hub_radius_m": 8,
+  "launch_payload_t": 90,
+  "structure_usd_per_kg": { "goal": 300, "cheap": 800, "realistic": 5000 },
+  "basis": {
+    "radius": "1 g at 2 rpm (comfortable for nearly everyone) needs r = g / w^2 = 224 m.",
+    "habitat": "The pressurised habitat is an annulus 20 m tall at the rim, not the whole drum: pressurising a 448 m drum completely would need enormous end walls.",
+    "atmosphere": "56.5 kPa, NASA's 'exploration atmosphere' (34 % oxygen), lowers the hull load.",
+    "hull": "Hoop stress p*r/t: 56.5 kPa x 224 m / 500 MPa = 2.5 cm of composite, about 40 kg/m2, x1.5 for stiffeners, liner and insulation = 61 kg/m2. The ceiling is pushed in by the air and must resist buckling, so it is heavier.",
+    "shielding": "Not included. Radiation shielding at this size is thousands of tonnes per section (water or lunar material) and would be added later.",
+    "cost": "Structure $/kg per scenario is an estimate (industrial composite structure assembled in orbit), not a sourced price."
+  }
+}

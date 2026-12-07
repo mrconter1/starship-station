@@ -32,6 +32,14 @@ to the address to skip it; `#ring2` for design 3):
    spokes end at side ports on four modules. 137 m, 0.30 g at 2 rpm,
    28 launches, ~1,111 t, about 67 hours of assembly. (Design 2 is kept as
    the earlier version; git tag `v2-ring-with-nodes`.)
+4. **Gravity drum** (`station/drum.json`) - the long-term, larger shape: a
+   448 m drum spinning at 2 rpm for 1.0 g, built from repeating 100 m
+   sections. Each section is 1,407 m around x 100 m = 14.1 ha of floor, with
+   a 20 m high pressurised habitat at the rim (56.5 kPa exploration
+   atmosphere), hull panels of 8 x 16.7 m flat-packed in Starships (176
+   around x 6 per section), about 24,500 t and 272 launches for the first
+   section, no radiation shielding yet. Sections 1/2/4 buttons; Ride along
+   stands you on the floor. (No construction playback yet.)
 
 **Construction** (either design, or add `/build` to the address, e.g.
 `#ring/build`) plays the assembly, planned in real seconds with simple physics

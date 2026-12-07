@@ -598,6 +598,105 @@
       segInsts, segPlace, segTube, segJoint, spokeMat, crewHolder, sidePorts };
   }
 
+  // ---------- design 4: the gravity drum ----------
+  // A wide cylinder spinning about its axis (z). The pressurised habitat is an
+  // annulus at the rim: a floor (the outer hull), a 20 m high ceiling (the
+  // inner hull, lit as an artificial sky), and end walls. It is built from
+  // repeating 100 m sections of hull panels (8 m x 16.7 m, flat-packed in a
+  // Starship bay); each section adds 1.4 km of curved street 100 m wide.
+  const DR = DRUM;
+  function drumGeom(n) {
+    const R = DR.radius_m, Hh = DR.habitat_height_m, len = n * DR.section_length_m, rc = R - Hh;
+    const w = DR.spin_rpm * 2 * P / 60;
+    const outerA = 2 * P * R * len, ceilA = 2 * P * rc * len, endA = 2 * P * (R * R - rc * rc) / 2;   // two end walls
+    const shell = (outerA * DR.hull.outer_kg_m2 + ceilA * DR.hull.ceiling_kg_m2 + endA * DR.hull.end_wall_kg_m2
+      + outerA * DR.hull.floor_deck_kg_m2) / 1000;                       // tonnes
+    const spokes = 2 * DR.spokes_per_end, spokeLen = rc - DR.hub_radius_m;
+    const spokeMass = spokes * spokeLen * 2 * P * DR.spoke_radius_m * 40 / 1000;   // light pressurised lift shafts
+    const total = shell + spokeMass;
+    const panelsAround = Math.round(2 * P * R / DR.panel_width_m), panelRings = Math.round(DR.section_length_m / DR.panel_length_m);
+    return {
+      n, R, Hh, len, rc, w, g: w * w * R / 9.80665, floorArea: 2 * P * R * len,
+      volume: P * (R * R - rc * rc) * len, mass: total, launches: Math.ceil(total / DR.launch_payload_t),
+      panelsAround, panelRings, floorPanels: panelsAround * panelRings * n, rimSpeed: w * R,
+      sectionFloor: 2 * P * R * DR.section_length_m,
+    };
+  }
+  let drumSections = DR.sections_options[0];
+  function drumTexture(lineColor, fill, ru, rv) {
+    return canvasTexture(256, 256, (g, w, h) => {
+      g.fillStyle = fill; g.fillRect(0, 0, w, h);
+      g.strokeStyle = lineColor; g.globalAlpha = 0.55; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
+      g.globalAlpha = 0.3; g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();   // a stiffener down each panel
+      g.globalAlpha = 1;
+    }, ru, rv);
+  }
+  function buildDrum(n) {
+    const d = drumGeom(n);
+    const group = new THREE.Group(), spin = new THREE.Group();
+    group.add(spin);
+    const segs = d.panelsAround, rings = d.panelRings * n;
+    const cyl = (r, cast, material) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.len, segs, 1, true).rotateX(P / 2), material);
+      m.castShadow = cast; m.receiveShadow = true; spin.add(m); return m;
+    };
+    // outer hull: panelled outside, ground inside (the floor)
+    cyl(d.R, true, mat({ map: drumTexture('#9aa1aa', '#d9dce0', segs, rings), roughness: 0.7, metalness: 0.2, side: THREE.FrontSide }));
+    cyl(d.R - 0.05, false, mat({ map: drumTexture('#5b6b4c', '#6f8a55', segs / 4, rings / 2), roughness: 0.95, metalness: 0,
+      side: THREE.BackSide, emissive: new THREE.Color(0x3e5530) }));
+    // ceiling: structure seen from the axis, light panels seen from the floor
+    cyl(d.rc, true, mat({ map: drumTexture('#aab1ba', '#c7ccd2', segs, rings), roughness: 0.6, metalness: 0.3, side: THREE.BackSide }));
+    cyl(d.rc + 0.05, false, mat({ color: 0xf4f1e8, emissive: new THREE.Color(0xbfc8d8), emissiveIntensity: 0.55, roughness: 0.9, side: THREE.FrontSide }));
+    // end walls, and see-through bulkheads between 100 m sections
+    const wallMat = mat({ map: drumTexture('#9aa1aa', '#d4d8dd', segs, 2), roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
+    const bulkMat = mat({ color: 0xb8bec6, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
+    for (let k = 0; k <= n; k++) {
+      const end = k === 0 || k === n;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(d.rc, d.R, segs, 1), end ? wallMat : bulkMat);
+      ring.position.z = -d.len / 2 + k * DR.section_length_m;
+      ring.receiveShadow = true; ring.castShadow = end;
+      spin.add(ring);
+    }
+    // hub on the axis and pressurised spokes (lift shafts) at both ends
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(DR.hub_radius_m, DR.hub_radius_m, d.len + 60, 48).rotateX(P / 2),
+      mat({ map: domeTex, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
+    hub.castShadow = hub.receiveShadow = true; spin.add(hub);
+    const spokeMatD = mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+    const spokeLen = d.rc - DR.hub_radius_m;
+    for (const zEnd of [-1, 1]) for (let j = 0; j < DR.spokes_per_end; j++) {
+      const a = (j + 0.5) * 2 * P / DR.spokes_per_end;
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(DR.spoke_radius_m, DR.spoke_radius_m, spokeLen, 24), spokeMatD);
+      s.position.set(Math.cos(a) * (DR.hub_radius_m + spokeLen / 2), Math.sin(a) * (DR.hub_radius_m + spokeLen / 2), zEnd * (d.len / 2 - 6));
+      s.rotation.z = a - P / 2;
+      s.castShadow = s.receiveShadow = true;
+      spin.add(s);
+    }
+    // a little town on the floor for scale: low buildings along streets
+    const bld = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+      mat({ color: 0xe9e4da, roughness: 0.85, emissive: new THREE.Color(0x6a665c) }), 140 * n);
+    const rnd = seeded(77), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+    let nb = 0;
+    for (let i = 0; i < 140 * n; i++) {
+      const th = rnd() * 2 * P, z = (rnd() - 0.5) * (d.len - 20);
+      if (Math.abs(Math.sin(th * 30)) < 0.25 || Math.abs(z) < 14) continue;   // cross streets, and a main street round the middle
+      sc.set(5 + rnd() * 9, 3 + rnd() * 6, 5 + rnd() * 9);
+      pos.set(Math.cos(th) * d.R, Math.sin(th) * d.R, z);
+      q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pos.clone().setZ(0).normalize().negate());   // up = toward the axis
+      bld.setMatrixAt(nb++, m4.compose(pos, q, sc));
+    }
+    bld.count = nb; bld.castShadow = bld.receiveShadow = true; bld.computeBoundingSphere();
+    spin.add(bld);
+    // one person standing on the floor next to where the ride-along camera stands
+    const person = makeHuman('stand');
+    const holder = new THREE.Group();
+    const th0 = -P / 2 + 0.012;
+    holder.position.set(Math.cos(th0) * (d.R - 0.93), Math.sin(th0) * (d.R - 0.93), 1.5);
+    holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-Math.cos(th0), -Math.sin(th0), 0));
+    holder.add(person);
+    spin.add(holder);
+    return { group, spin, drum: d };
+  }
+
   // ---------- lights ----------
   const SUN_WHITE = new THREE.Color(0xfff5e8), SUN_RED = new THREE.Color(0xff6a2a);
   const sun = new THREE.DirectionalLight(0xfff5e8, 3.4);
@@ -921,6 +1020,8 @@
       build: () => ({ group: moduleDesign, spin: null }) },
     ring: { title: 'Gravity ring with corner nodes', status: RING.status, rg: RG,
       view: { r: 340, az: 0.5, el: 0.55 }, shadowHalf: 86, shadowDist: 220, build: () => buildRing(RG) },
+    drum: { title: 'Gravity drum', status: DRUM.status, drum: true, extent: 1600,
+      view: { r: 1150, az: 0.55, el: 0.32 }, shadowHalf: 300, shadowDist: 800, build: () => buildDrum(drumSections) },
     ring2: { title: 'Gravity ring, tilted ports', status: '24 modules docked straight to each other, no corner nodes', rg: RG3,
       view: { r: 300, az: 0.5, el: 0.55 }, shadowHalf: 74, shadowDist: 200, build: () => buildRing(RG3) },
   };
@@ -944,13 +1045,17 @@
     const sc = sun.shadow.camera, h = design.shadowHalf;
     Object.assign(sc, { left: -h, right: h, top: h, bottom: -h, near: 1, far: design.shadowDist * 2 });
     sc.updateProjectionMatrix();
+    sun.shadow.normalBias = design.drum ? 0.6 : 0.02;
+    sun.shadow.bias = design.drum ? -0.002 : -0.0004;
     titleEl.textContent = design.title;
     statusText = design.status;
     if (!bakeSteps.length) statusLine.textContent = statusText;
     btnEnv.hidden = key !== 'module';
-    btnBuild.hidden = key === 'none';
+    btnBuild.hidden = key === 'none' || !!DESIGNS[key].drum;
     if (key !== 'module') { envelope.visible = false; btnEnv.setAttribute('aria-pressed', 'false'); }
-    spinGroup.hidden = !DESIGNS[key].rg;
+    spinGroup.hidden = !DESIGNS[key].rg && !DESIGNS[key].drum;
+    spinGroup.querySelectorAll('[data-rpm]').forEach(b => { b.hidden = !!DESIGNS[key].drum; });
+    sectionsGroup.hidden = !DESIGNS[key].drum;
     setRide(false);
     cabinLight();
     renderSpecs();
@@ -968,6 +1073,17 @@
     envelope.visible = !envelope.visible;
     btnEnv.setAttribute('aria-pressed', String(envelope.visible));
   });
+  const sectionsGroup = document.getElementById('sections-group');
+  const secBtns = [...document.querySelectorAll('[data-sections]')];
+  function setSections(n) {
+    drumSections = n;
+    secBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.sections === n)));
+    if (builtCache.drum && builtCache.drum.drum.n !== n) {
+      builtCache.drum = null;
+      if (design === DESIGNS.drum) { const r = ride; selectDesign('drum'); if (r) setRide(true); }
+    }
+  }
+  secBtns.forEach(b => b.addEventListener('click', () => setSections(+b.dataset.sections)));
   const rpmBtns = [...document.querySelectorAll('[data-rpm]')];
   // Ride along: the camera turns with the ring and looks at the first module,
   // with "up" toward the hub, so the standing crew member is upright on screen.
@@ -977,7 +1093,7 @@
     if (on === ride) return;
     ride = on;
     btnRide.setAttribute('aria-pressed', String(on));
-    if (on) { viewBeforeRide = { ...view }; Object.assign(view, { r: 16, az: 0.35, el: 0.12 }); }
+    if (on) { viewBeforeRide = { ...view }; Object.assign(view, design.drum ? { r: 2, az: 0, el: 0.12 } : { r: 16, az: 0.35, el: 0.12 }); }
     else { if (viewBeforeRide) Object.assign(view, viewBeforeRide); camera.up.set(0, 1, 0); }
   }
   btnRide.addEventListener('click', () => setRide(!ride));
@@ -988,6 +1104,7 @@
   }
   rpmBtns.forEach(b => b.addEventListener('click', () => setRpm(+b.dataset.rpm)));
   setRpm(ringRpm);
+  setSections(drumSections);
   document.getElementById('btn-reset').addEventListener('click', () => Object.assign(view, DEFAULT_VIEW));
 
   const lim = S.limits;
@@ -1007,6 +1124,25 @@
     <dt>Expanding parts</dt><dd>none</dd>
     <dt>Launches</dt><dd>1</dd>
     <dt>Crew aboard</dt><dd>${S.crew.aboard}</dd>`;
+    } else if (design.drum) {
+      const d = builtCache.drum.drum, ha = v => `${fmt(v / 10000, 1)} ha`;
+      rows = `
+    <dt>Diameter</dt><dd>${fmt(2 * d.R, 0)} m</dd>
+    <dt>Sections</dt><dd>${d.n} × ${DR.section_length_m} m = ${fmt(d.len, 0)} m long</dd>
+    <dt>Spin</dt><dd>${DR.spin_rpm} rpm</dd>
+    <dt>Gravity at floor</dt><dd>${fmt(d.g, 2)} g</dd>
+    <dt>Comfort</dt><dd class="ok">fine for nearly all</dd>
+    <dt>Floor per section</dt><dd>${fmt(2 * P * d.R, 0)} × ${DR.section_length_m} m = ${ha(d.sectionFloor)}</dd>
+    <dt>Floor area</dt><dd>${ha(d.floorArea)}</dd>
+    <dt>Habitat height</dt><dd>${DR.habitat_height_m} m</dd>
+    <dt>Pressurised volume</dt><dd>${fmt(d.volume / 1e6, 2)} million m³</dd>
+    <dt>Atmosphere</dt><dd>${DR.atmosphere_kpa} kPa, 34 % O₂</dd>
+    <dt>Floor speed</dt><dd>${fmt(d.rimSpeed, 1)} m/s</dd>
+    <dt>Hull panel</dt><dd>${DR.panel_width_m} × ${DR.panel_length_m} m</dd>
+    <dt>Panels per section</dt><dd>${d.panelsAround} around × ${d.panelRings}</dd>
+    <dt>Structure (est.)</dt><dd>${fmt(d.mass, 0)} t</dd>
+    <dt>Launches</dt><dd>${fmt(d.launches, 0)}</dd>
+    <dt>Radiation shielding</dt><dd class="warn">not included</dd>`;
     } else {
       const rg = design.rg;
       const w = ringRpm * 2 * P / 60, gFloor = w * w * rg.floorR / 9.80665;
@@ -1029,6 +1165,19 @@
     }
     const pr = prices();
     const rg = design.rg;
+    if (design.drum) {                          // the drum: launches plus structure priced per kg
+      const d = builtCache.drum.drum, perKg = DR.structure_usd_per_kg[costScenario];
+      const tot = d.launches * pr.launch + d.mass * 1000 * perKg;
+      rows += `
+    <div class="sep"></div>
+    <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
+      `<button data-cost="${k}" aria-pressed="${k === costScenario}">${v.label}</button>`).join('')}</dd>
+    <dt>Per launch</dt><dd>${money(pr.launch)} <small>(fuel ${money(pr.launchFuel)})</small></dd>
+    <dt>Launches × ${fmt(d.launches, 0)}</dt><dd>${money(d.launches * pr.launch)}</dd>
+    <dt>Structure at $${fmt(perKg, 0)}/kg</dt><dd>${money(d.mass * 1000 * perKg)}</dd>
+    <dt><strong>Total (est.)</strong></dt><dd><strong>${money(tot)}</strong></dd>
+    <dt>Per 100 m section</dt><dd>${money(tot / d.n)}</dd>`;
+    } else {
     const nLaunch = rg ? rg.launchTotal : 1, nMod = rg ? rg.N + RING.hub_modules : 1;
     const nSeg = rg ? rg.spokeSegs : 0, nNode = rg && !rg.tilted ? rg.N : 0;
     const parts = [
@@ -1047,6 +1196,7 @@
       `<button data-cost="${k}" aria-pressed="${k === costScenario}">${v.label}</button>`).join('')}</dd>
     ${parts.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}
     <dt><strong>Total (est.)</strong></dt><dd><strong>${money(total)}</strong></dd>`;
+    }
     document.getElementById('specs').innerHTML = rows + `
     <div class="sep"></div>
     <dt>Altitude</dt><dd>${S.orbit.altitude_km} km</dd>
@@ -1088,6 +1238,9 @@
     const w = RING.spin_rpm[0] * 2 * P / 60;
     document.getElementById('facts-ring').textContent =
       `${fmt(RG.outerD, 0)} m ring · ${RG.launchTotal} launches · ${fmt(w * w * RG.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
+    { const d1 = drumGeom(1);
+      document.getElementById('facts-drum').textContent =
+        `${fmt(2 * d1.R, 0)} m drum · ${fmt(d1.g, 2)} g at ${DRUM.spin_rpm} rpm · ${fmt(d1.sectionFloor / 10000, 1)} ha per 100 m section`; }
     document.getElementById('facts-ring2').textContent =
       `${fmt(RG3.outerD, 0)} m ring · ${RG3.launchTotal} launches · ${fmt(w * w * RG3.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
   }
@@ -2005,7 +2158,7 @@
     if (design === DESIGNS.none) view.az += dt * 0.03;   // slow drift behind the menu
     if (build.on) buildFrame(dt);
     if (ringSpin && (!build.on || build.t >= build.tl.total)) {   // spin is shown in real time, independent of the orbit time warp
-      spinAngle += dt * ringRpm * 2 * P / 60;
+      spinAngle += dt * (design.drum ? DRUM.spin_rpm : ringRpm) * 2 * P / 60;
       ringSpin.rotation.z = spinAngle;
       shadowDirty = true;
     }
@@ -2048,7 +2201,16 @@
 
     // camera
     const ce = Math.cos(view.el);
-    if (ride && ringSpin) {
+    if (ride && ringSpin && design.drum) {        // standing on the drum floor, looking along the street
+      const d = builtCache.drum.drum, th = spinAngle - P / 2;
+      const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
+      const eye = out.clone().multiplyScalar(d.R - 1.7).addScaledVector(tan, -3);
+      const dir = tan.clone().multiplyScalar(Math.cos(view.az) * Math.cos(view.el))
+        .addScaledVector(zAxis, Math.sin(view.az) * Math.cos(view.el)).addScaledVector(out, -Math.sin(view.el));
+      camera.position.copy(eye);
+      camera.up.copy(out).negate();
+      camera.lookAt(_tgt.copy(eye).add(dir));
+    } else if (ride && ringSpin) {
       const th = spinAngle + P / design.rg.N;              // middle of module 0 as it turns
       const out = _v1.set(Math.cos(th), Math.sin(th), 0);  // outward = floor direction
       const tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
@@ -2064,7 +2226,8 @@
       camera.lookAt(0, 0, 0);
     }
     const near = THREE.MathUtils.clamp(view.r * 0.004, 0.05, 10);
-    if (near !== camera.near) { camera.near = near; camera.far = view.r + 400; camera.updateProjectionMatrix(); }
+    const far = view.r + (design.extent || 400);
+    if (near !== camera.near || far !== camera.far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
     bgCamera.position.copy(camera.position);
     bgCamera.quaternion.copy(camera.quaternion);
 

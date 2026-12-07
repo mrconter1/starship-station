@@ -179,7 +179,13 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint, body.menu-
     <span class="label">Spin</span>
     <button data-rpm="2">2 rpm</button>
     <button data-rpm="3">3 rpm</button>
-    <button id="btn-ride" aria-pressed="false" title="Camera turns with the ring, next to the crew member">Ride along</button>
+        <button id="btn-ride" aria-pressed="false" title="Camera turns with the ring, next to the crew member">Ride along</button>
+  </div>
+  <div class="group" role="group" aria-label="Drum sections" id="sections-group" hidden>
+    <span class="label">Sections</span>
+    <button data-sections="1">1</button>
+    <button data-sections="2">2</button>
+    <button data-sections="4">4</button>
   </div>
   <button id="btn-cutaway" aria-pressed="false">Cutaway</button>
   <button id="btn-envelope" aria-pressed="false">Starship bay fit</button>
@@ -223,6 +229,19 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint, body.menu-
         <span class="num">Design 3</span>
         <span class="name">Gravity ring, tilted ports</span>
         <span class="facts" id="facts-ring2"></span>
+      </button>
+      <button class="tile" data-design="drum">
+        <svg viewBox="0 0 240 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+          <ellipse cx="70" cy="60" rx="22" ry="46"/>
+          <path d="M70 14h100M70 106h100"/>
+          <ellipse cx="170" cy="60" rx="22" ry="46" stroke-dasharray="4 4"/>
+          <ellipse cx="70" cy="60" rx="15" ry="36" opacity="0.6"/>
+          <path d="M103 14v92M136 14v92" opacity="0.5"/>
+          <path d="M48 60h144" stroke-width="1.5"/>
+        </svg>
+        <span class="num">Design 4</span>
+        <span class="name">Gravity drum</span>
+        <span class="facts" id="facts-drum"></span>
       </button>
     </div>
   </div>

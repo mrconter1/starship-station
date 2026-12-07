@@ -1871,6 +1871,8 @@
   // ---------- simulation ----------
   let simT = PERIOD * 0.08;  // start shortly after orbital sunrise
   const simT0 = simT;
+  const ORBIT_WARP_MAX = 300;   // one orbit takes at least ~18 s on screen
+  let missionT = 0;
   const sunDir0 = new THREE.Vector3(Math.cos(BETA), 0, Math.sin(BETA));
   const zAxis = new THREE.Vector3(0, 0, 1);
   const sunDir = new THREE.Vector3();
@@ -1920,7 +1922,13 @@
       }
       perf.pixelRatio = pixelRatio;
     }
-    simT = build.on ? simT0 + build.tl.cal(build.t) : simT + dt * warp;
+    // The Sun and Earth run on their own continuous clock, never on the mission
+    // calendar: the calendar jumps up to a day in a second or two between
+    // launches, which spun the Sun round ~15 times and strobed the lighting.
+    // Their rate is also capped, so at high speed day and night still last
+    // a few seconds each instead of flickering.
+    simT += dt * Math.min(warp, ORBIT_WARP_MAX);
+    missionT += dt * warp;                      // the true mission clock, uncapped
 
     // slow microgravity drift of the astronaut (real time, not warped)
     driftT += dt;
@@ -1987,10 +1995,10 @@
       shadowDirty = false;
     }
 
-    if (now - lastHud > 250) showClock(build.on ? build.tl.cal(build.t) : simT - simT0);
+    if (now - lastHud > 250) showClock(build.on ? build.tl.cal(build.t) : missionT);
     if (now - lastHud > 250 && metEl) {
       lastHud = now;
-      const s = Math.floor(simT);
+      const s = Math.floor(build.on ? build.tl.cal(build.t) : missionT);
       metEl.textContent = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
       const state = lit > 0.99 ? 'Sunlight' : lit < 0.01 ? 'Eclipse' : 'Terminator';
       lightEl.textContent = state;

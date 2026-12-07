@@ -595,7 +595,10 @@
   scene.add(sun, sun.target);
   const earthshine = new THREE.HemisphereLight(0x000000, 0x5d7fa8, 0.5);
   scene.add(earthshine);
-  scene.add(new THREE.AmbientLight(0x9fb3cc, 0.03));
+  // Night fill: in Earth's shadow real hardware is lit only by its own lights and
+  // starlight; a soft cool fill keeps shapes readable while it still reads as night.
+  const nightFill = new THREE.AmbientLight(0x8fa6c8, 0.03);
+  scene.add(nightFill);
 
   // ---------- Earth (procedural) ----------
   // Smooth periodic 3D noise, built once on the CPU (64^3 bytes, a few ms) and
@@ -757,7 +760,7 @@
         float ndl = dot(N, sunDir);
         float day = smoothstep(-0.08, 0.18, ndl);
         float diffuse = max(ndl, 0.0);
-        vec3 col = surf * (diffuse * 1.5 + 0.004);
+        vec3 col = surf * (diffuse * 1.5 + 0.03);   // a faint night side, as the eye sees it under starlight
         vec3 Hh = normalize(sunDir + V);
         float spec = pow(max(dot(N, Hh), 0.0), 90.0) * (1.0 - landMask) * (1.0 - cloud) * step(0.0, ndl);
         col += vec3(1.0, 0.93, 0.8) * spec * 2.2;
@@ -1150,6 +1153,11 @@
     const plume = m(new THREE.ConeGeometry(1.0, 9, 16, 1, true).translate(0, -4.5, 0).rotateX(P), plumeMat.clone(), body);
     plume.position.y = 2.5;
     for (const [x, z] of [[1.35, 1.35], [-1.35, 1.35], [1.35, -1.35], [-1.35, -1.35]]) m(new THREE.BoxGeometry(0.3, 0.3, 0.3), steelMat, body).position.set(x, 1.0, z);
+    const navs = [[0xff3b30, -1], [0x34c759, 1]].map(([c, sx]) => {      // port red, starboard green, blinking
+      const n = m(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: c, toneMapped: false }), body);
+      n.position.set(sx * 1.35, 1.35, 1.35);
+      return n;
+    });
     const link = L => new THREE.CylinderGeometry(0.14, 0.14, L, 12).translate(0, L / 2, 0);
     const a1 = m(link(AL1), armMat, g), a2 = m(link(AL2), armMat, g);
     const j0 = m(new THREE.SphereGeometry(0.26, 12, 8), armMat, g), j1 = m(new THREE.SphereGeometry(0.24, 12, 8), armMat, g);
@@ -1167,7 +1175,7 @@
     tag.center.set(0.5, -0.4);
     tag.renderOrder = 10;
     g.add(tag);
-    return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null, tag, tagCanvas, tagTex, tagKg: -1, panels };
+    return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null, tag, tagCanvas, tagTex, tagKg: -1, panels, navs };
   }
   // Capture-and-bolt mechanism shown at each joint while it is berthed:
   // six hooked latches swing over the mating flange and pull it in, then
@@ -1669,6 +1677,7 @@
       tugM = new THREE.Matrix4().compose(tugS.p, tugS.q, new THREE.Vector3(1, 1, 1));
       T.body.position.copy(tugS.p); T.body.quaternion.copy(tugS.q);
       T.plume.visible = tugS.seg.kind === 'burn' && tugS.active;
+      T.navs.forEach(n => { n.visible = (performance.now() % 1500) < 250; });
       T.plume.material.opacity = 0.8;
       fuel = tugS.fuel;
       if (tugS.active) tugLabel = tugS.seg.label;
@@ -1970,6 +1979,7 @@
     sun.position.copy(sunDir).multiplyScalar(design.shadowDist);
     sunSprite.position.copy(sunDir).multiplyScalar(1.5e8);
     earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
+    nightFill.intensity = 0.03 + 0.5 * (1 - lit);
 
     // camera
     const ce = Math.cos(view.el);

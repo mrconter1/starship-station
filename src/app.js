@@ -870,7 +870,20 @@
   });
 
   // ---------- UI ----------
-  let warp = 30, cutaway = false;
+  let warp = 30, cutaway = false, paused = false, driftT = 0;
+  const btnPause = document.getElementById('btn-pause');
+  function setPaused(p) {
+    paused = p;
+    btnPause.setAttribute('aria-pressed', String(p));
+    btnPause.textContent = p ? 'Play' : 'Pause';
+    srEl.textContent = p ? 'Paused' : 'Playing';
+  }
+  btnPause.addEventListener('click', () => setPaused(!paused));
+  window.addEventListener('keydown', e => {
+    if (e.key !== ' ' || e.target.closest('button, input, a')) return;   // Space on a focused button keeps its own meaning
+    e.preventDefault();
+    setPaused(!paused);
+  });
   const warpBtns = [...document.querySelectorAll('[data-warp]')];
   function setWarp(w) { warp = w; warpBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.warp === w))); }
   warpBtns.forEach(b => b.addEventListener('click', () => setWarp(+b.dataset.warp)));
@@ -1873,7 +1886,7 @@
 
   function frame(now) {
     const rawMs = Math.max(0, now - last);
-    const dt = Math.min(0.1, rawMs / 1000);
+    const dt = paused ? 0 : Math.min(0.1, rawMs / 1000);   // paused: everything holds still
     last = now;
     if (bakeSteps.length) { adapt.start = now; adapt.frames = 0; }
     else if (++adapt.frames && now - adapt.start > 1000) {
@@ -1895,7 +1908,8 @@
     simT += dt * warp;
 
     // slow microgravity drift of the astronaut (real time, not warped)
-    const ts = now / 1000;
+    driftT += dt;
+    const ts = driftT;
     if (design === DESIGNS.none) view.az += dt * 0.03;   // slow drift behind the menu
     if (build.on) buildFrame(dt);
     if (ringSpin && (!build.on || build.t >= build.tl.total)) {   // spin is shown in real time, independent of the orbit time warp

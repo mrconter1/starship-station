@@ -15,6 +15,8 @@
   --warn: #9a5b00;
   --btn-bg: rgba(20, 30, 45, 0.06);
   --btn-on: rgba(31, 95, 191, 0.16);
+  --scroll-thumb: rgba(20, 30, 45, 0.4);
+  --scroll-thumb-hover: rgba(20, 30, 45, 0.45);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -27,6 +29,8 @@
     --warn: #f0b35a;
     --btn-bg: rgba(255, 255, 255, 0.06);
     --btn-on: rgba(127, 176, 255, 0.22);
+    --scroll-thumb: rgba(180, 200, 230, 0.42);
+    --scroll-thumb-hover: rgba(180, 200, 230, 0.5);
   }
 }
 :root[data-theme="dark"] {
@@ -39,6 +43,8 @@
   --warn: #f0b35a;
   --btn-bg: rgba(255, 255, 255, 0.06);
   --btn-on: rgba(127, 176, 255, 0.22);
+  --scroll-thumb: rgba(180, 200, 230, 0.42);
+  --scroll-thumb-hover: rgba(180, 200, 230, 0.5);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--text);
@@ -86,6 +92,14 @@ canvas#scene:active { cursor: grabbing; }
 .tile .name { font-size: 18px; font-weight: 600; }
 .tile .facts { font-size: 13px; color: var(--muted); }
 body.menu-open #info, body.menu-open #controls, body.menu-open #hint { display: none; }
+/* thin, theme-coloured scrollbars (data panel, menu) */
+#info, #menu { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+#info::-webkit-scrollbar, #menu::-webkit-scrollbar { width: 8px; height: 8px; }
+#info::-webkit-scrollbar-track, #menu::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+#info::-webkit-scrollbar-thumb, #menu::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 8px;
+  border: 2px solid transparent; background-clip: padding-box; }
+#info::-webkit-scrollbar-thumb:hover, #menu::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: padding-box; }
+#info { scrollbar-gutter: stable; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>

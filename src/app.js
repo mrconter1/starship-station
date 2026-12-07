@@ -930,8 +930,20 @@
     document.body.classList.remove('menu-open');
     selectDesign(key);
   }
-  tiles.forEach(t => t.addEventListener('click', () => closeMenuWith(t.dataset.design)));
-  document.getElementById('btn-designs').addEventListener('click', openMenu);
+  // The address follows the page: #module or #ring while a design is open, no
+  // hash on the menu. Reload lands on the same page; Back returns to the menu.
+  function routeFromHash() {
+    const key = location.hash.slice(1);
+    if (DESIGNS[key] && key !== 'none') { if (design !== DESIGNS[key] || !menu.hidden) closeMenuWith(key); }
+    else if (menu.hidden || !design) openMenu();
+  }
+  tiles.forEach(t => t.addEventListener('click', () => { location.hash = t.dataset.design; }));
+  document.getElementById('btn-designs').addEventListener('click', () => {
+    history.pushState(null, '', location.pathname + location.search);   // drop the hash
+    openMenu();
+  });
+  window.addEventListener('hashchange', routeFromHash);
+  window.addEventListener('popstate', routeFromHash);
 
   // ---------- simulation ----------
   let simT = PERIOD * 0.08;  // start shortly after orbital sunrise
@@ -1066,8 +1078,7 @@
   }
   // compile every shader off the main thread where the browser allows it, then start
   let fadeStart = 0;
-  const deepLink = location.hash.slice(1);
-  if (DESIGNS[deepLink] && deepLink !== 'none') closeMenuWith(deepLink); else openMenu();
+  routeFromHash();
   statusLine.textContent = 'Preparing Earth...';
   Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(bg, bgCamera),
     surfaceBake.compile(), cloudBake.compile()])

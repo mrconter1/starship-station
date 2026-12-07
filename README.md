@@ -39,7 +39,14 @@ to the address to skip it; `#ring2` for design 3):
    atmosphere), hull panels of 8 x 16.7 m flat-packed in Starships (176
    around x 6 per section), about 24,500 t and 272 launches for the first
    section, no radiation shielding yet. Sections 1/2/4 buttons; Ride along
-   stands you on the floor. (No construction playback yet.)
+   stands you on the floor. **Construction** plays the whole build: waves of
+   10 Starships parked off the open ends, 20 assembly tugs (two per ship)
+   flying every part into place - hub, spoke lift shafts, the floor ring by
+   ring, the interior (prefab blocks in three sizes that fit a Starship bay:
+   6 m, 12 m and 16 m long, the largest with panoramic windows, stacked into
+   two- and three-storey compartments, about 470 per section), the ceiling,
+   the end walls - then pressurising and a 24 h spin-up. One section: 37
+   waves, about 160 h of work, day 38 at one wave a day.
 
 **Construction** (either design, or add `/build` to the address, e.g.
 `#ring/build`) plays the assembly, planned in real seconds with simple physics

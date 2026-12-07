@@ -631,61 +631,136 @@
       g.globalAlpha = 1;
     }, ru, rv);
   }
+  // Prefab blocks for the interior: three sizes that fit a Starship bay
+  // (cross-section inside the 8 m envelope, at most 16 m long), stackable into
+  // two- and three-storey compartments. The large one has panoramic windows.
+  const BLOCKS = {
+    S: { size: [6, 5, 5], mass: 6, label: 'small block' },
+    M: { size: [12, 5.5, 5.5], mass: 12, label: 'medium block' },
+    L: { size: [16, 5.5, 5.5], mass: 16, label: 'large block, panoramic windows' },
+  };
+  function windowTexture(kind) {
+    return canvasTexture(256, 256, (g, w, h) => {
+      g.fillStyle = '#e8e3d8'; g.fillRect(0, 0, w, h);
+      const glass = (x, y, ww, hh) => {
+        const gr = g.createLinearGradient(x, y, x + ww, y + hh);
+        gr.addColorStop(0, '#24425e'); gr.addColorStop(1, '#9cc0da');
+        g.fillStyle = gr; g.fillRect(x, y, ww, hh);
+        g.strokeStyle = '#6b6f75'; g.lineWidth = 4; g.strokeRect(x, y, ww, hh);
+      };
+      if (kind === 'L') {                       // floor-to-ceiling glass, slim mullions
+        glass(8, 14, 240, 228);
+        g.fillStyle = '#6b6f75';
+        for (let x = 8; x <= 248; x += 48) g.fillRect(x - 2, 14, 4, 228);
+        g.fillRect(8, 126, 240, 4);
+      } else if (kind === 'M') {
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) glass(14 + c * 60, 18 + r * 78, 44, 52);
+      } else {
+        glass(28, 40, 76, 64); glass(152, 40, 76, 64);
+        g.fillStyle = '#7a5a3a'; g.fillRect(106, 140, 44, 116);   // a door
+      }
+    }, 1, 1);
+  }
   function buildDrum(n) {
     const d = drumGeom(n);
     const group = new THREE.Group(), spin = new THREE.Group();
     group.add(spin);
-    const segs = d.panelsAround, rings = d.panelRings * n;
-    const cyl = (r, cast, material) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.len, segs, 1, true).rotateX(P / 2), material);
-      m.castShadow = cast; m.receiveShadow = true; spin.add(m); return m;
-    };
-    // outer hull: panelled outside, ground inside (the floor)
-    cyl(d.R, true, mat({ map: drumTexture('#9aa1aa', '#d9dce0', segs, rings), roughness: 0.7, metalness: 0.2, side: THREE.FrontSide }));
-    cyl(d.R - 0.05, false, mat({ map: drumTexture('#5b6b4c', '#6f8a55', segs / 4, rings / 2), roughness: 0.95, metalness: 0,
-      side: THREE.BackSide, emissive: new THREE.Color(0x3e5530) }));
-    // ceiling: structure seen from the axis, light panels seen from the floor
-    cyl(d.rc, true, mat({ map: drumTexture('#aab1ba', '#c7ccd2', segs, rings), roughness: 0.6, metalness: 0.3, side: THREE.BackSide }));
-    cyl(d.rc + 0.05, false, mat({ color: 0xf4f1e8, emissive: new THREE.Color(0xbfc8d8), emissiveIntensity: 0.55, roughness: 0.9, side: THREE.FrontSide }));
-    // end walls, and see-through bulkheads between 100 m sections
-    const wallMat = mat({ map: drumTexture('#9aa1aa', '#d4d8dd', segs, 2), roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
-    const bulkMat = mat({ color: 0xb8bec6, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
-    for (let k = 0; k <= n; k++) {
-      const end = k === 0 || k === n;
-      const ring = new THREE.Mesh(new THREE.RingGeometry(d.rc, d.R, segs, 1), end ? wallMat : bulkMat);
-      ring.position.z = -d.len / 2 + k * DR.section_length_m;
-      ring.receiveShadow = true; ring.castShadow = end;
-      spin.add(ring);
+    const dA = 2 * P / d.panelsAround, plen = DR.section_length_m / d.panelRings;
+    const ceilAround = Math.round(2 * P * d.rc / DR.panel_width_m), dAc = 2 * P / ceilAround;
+    // a curved hull panel centred at angle -pi/2; an instance turns it into place
+    const panelGeo = (r, arc) => new THREE.CylinderGeometry(r, r, plen, 3, 1, true, -arc / 2, arc).rotateX(P / 2);
+    const at = (angle, z, r = 0) => new THREE.Matrix4().makeRotationZ(angle + P / 2).setPosition(0, 0, z);
+    const parts = {};                         // type -> { meshes: [InstancedMesh], place: [Matrix4], ... }
+    function part(type, geos, mats, place, extra) {
+      const meshes = geos.map((g, i) => {
+        const im = new THREE.InstancedMesh(g, mats[i], Math.max(1, place.length));
+        place.forEach((m4, k) => im.setMatrixAt(k, m4));
+        im.count = place.length;
+        im.castShadow = i === 0; im.receiveShadow = true;
+        im.computeBoundingSphere();
+        spin.add(im);
+        return im;
+      });
+      parts[type] = { meshes, place, geo: geos[0], mat: mats[0], ...extra };
     }
-    // hub on the axis and pressurised spokes (lift shafts) at both ends
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(DR.hub_radius_m, DR.hub_radius_m, d.len + 60, 48).rotateX(P / 2),
-      mat({ map: domeTex, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
-    hub.castShadow = hub.receiveShadow = true; spin.add(hub);
-    const spokeMatD = mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
-    const spokeLen = d.rc - DR.hub_radius_m;
-    for (const zEnd of [-1, 1]) for (let j = 0; j < DR.spokes_per_end; j++) {
+    // hub: 16 m segments along the axis, built from the middle outwards
+    const hubLen = d.len + 60, nHub = Math.ceil(hubLen / 16), hubSeg = hubLen / nHub;
+    const hubOrder = [...Array(nHub).keys()].sort((a, b) => Math.abs(a - (nHub - 1) / 2) - Math.abs(b - (nHub - 1) / 2));
+    part('hub', [new THREE.CylinderGeometry(DR.hub_radius_m, DR.hub_radius_m, hubSeg - 0.2, 40).rotateX(P / 2)],
+      [mat({ map: domeTex, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })],
+      hubOrder.map(i => new THREE.Matrix4().makeTranslation(0, 0, -hubLen / 2 + (i + 0.5) * hubSeg)),
+      { mass: 40, label: 'hub segment', approach: () => new THREE.Vector3(0, 0, 1), radius: DR.hub_radius_m });
+    // spokes (lift shafts): innermost segments first on every spoke
+    const spokeLen = d.rc - DR.hub_radius_m, nSpk = Math.ceil(spokeLen / 14.5), spkSeg = spokeLen / nSpk;
+    const spokePlace = [];
+    for (let s2 = 0; s2 < nSpk; s2++) for (const zEnd of [-1, 1]) for (let j = 0; j < DR.spokes_per_end; j++) {
       const a = (j + 0.5) * 2 * P / DR.spokes_per_end;
-      const s = new THREE.Mesh(new THREE.CylinderGeometry(DR.spoke_radius_m, DR.spoke_radius_m, spokeLen, 24), spokeMatD);
-      s.position.set(Math.cos(a) * (DR.hub_radius_m + spokeLen / 2), Math.sin(a) * (DR.hub_radius_m + spokeLen / 2), zEnd * (d.len / 2 - 6));
-      s.rotation.z = a - P / 2;
-      s.castShadow = s.receiveShadow = true;
-      spin.add(s);
+      spokePlace.push(new THREE.Matrix4().makeTranslation(0, 0, zEnd * (d.len / 2 - 6))
+        .multiply(new THREE.Matrix4().makeRotationZ(a - P / 2)).multiply(new THREE.Matrix4().makeTranslation(0, DR.hub_radius_m + (s2 + 0.5) * spkSeg, 0)));
     }
-    // a little town on the floor for scale: low buildings along streets
-    const bld = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
-      mat({ color: 0xe9e4da, roughness: 0.85, emissive: new THREE.Color(0x6a665c) }), 140 * n);
-    const rnd = seeded(77), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
-    let nb = 0;
-    for (let i = 0; i < 140 * n; i++) {
-      const th = rnd() * 2 * P, z = (rnd() - 0.5) * (d.len - 20);
-      if (Math.abs(Math.sin(th * 30)) < 0.25 || Math.abs(z) < 14) continue;   // cross streets, and a main street round the middle
-      sc.set(5 + rnd() * 9, 3 + rnd() * 6, 5 + rnd() * 9);
-      pos.set(Math.cos(th) * d.R, Math.sin(th) * d.R, z);
-      q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pos.clone().setZ(0).normalize().negate());   // up = toward the axis
-      bld.setMatrixAt(nb++, m4.compose(pos, q, sc));
+    part('spoke', [new THREE.CylinderGeometry(DR.spoke_radius_m, DR.spoke_radius_m, spkSeg - 0.15, 20)],
+      [mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })], spokePlace,
+      { mass: 3, label: 'spoke segment', approach: m4 => new THREE.Vector3(0, 0, Math.sign(new THREE.Vector3().setFromMatrixPosition(m4).z) || 1), radius: DR.spoke_radius_m });
+    // floor = outer hull: rings of panels from the middle of the drum outwards
+    const rowsZ = [...Array(d.panelRings * n).keys()].map(i => -d.len / 2 + (i + 0.5) * plen).sort((a, b) => Math.abs(a) - Math.abs(b));
+    const floorPlace = [];
+    for (const z of rowsZ) for (let k = 0; k < d.panelsAround; k++) floorPlace.push(at(k * dA, z));
+    const radialOut = m4 => { const p3 = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(m4).multiply(new THREE.Matrix4().makeTranslation(0, -1, 0))); p3.z = 0; return p3.normalize(); };
+    part('floor', [panelGeo(d.R, dA), panelGeo(d.R - 0.05, dA)],
+      [mat({ map: drumTexture('#9aa1aa', '#d9dce0', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.FrontSide }),
+       mat({ map: drumTexture('#5b6b4c', '#6f8a55', 1, 1), roughness: 0.95, metalness: 0, side: THREE.BackSide, emissive: new THREE.Color(0x3e5530) })],
+      floorPlace, { mass: 10.8, label: 'floor panel', approach: m4 => radialOut(m4), radius: 1, centerR: d.R });
+    // interior: streets of prefab blocks, lower storeys first
+    const rnd = seeded(77), blockLots = { S: [], M: [], L: [] };
+    const lotArc = 24 / d.R, nLots = Math.floor(2 * P / lotArc);
+    for (let sec = 0; sec < n; sec++) {
+      const zc = -d.len / 2 + (sec + 0.5) * DR.section_length_m;
+      for (const off of [-41, -31, -21, 21, 31, 41]) for (let lot = 0; lot < nLots; lot++) {
+        if (rnd() < 0.25) continue;                                   // a park
+        const r0 = rnd(), type = r0 < 0.3 ? 'L' : r0 < 0.7 ? 'M' : 'S';
+        const levels = 1 + Math.floor(rnd() * (type === 'L' ? 2 : 3));
+        const th = (lot + 0.5) * lotArc;
+        const c = Math.cos(th), s = Math.sin(th);
+        for (let lv = 0; lv < levels; lv++) {
+          const hgt = BLOCKS[type].size[1];
+          const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(-s, c, 0), new THREE.Vector3(-c, -s, 0), new THREE.Vector3(0, 0, 1));
+          const m4 = basis.setPosition(c * (d.R - lv * hgt), s * (d.R - lv * hgt), zc + off);
+          blockLots[type].push({ m4, lv, th });
+        }
+      }
     }
-    bld.count = nb; bld.castShadow = bld.receiveShadow = true; bld.computeBoundingSphere();
-    spin.add(bld);
+    for (const type of ['S', 'M', 'L']) {
+      const [lx, ly, lz] = BLOCKS[type].size;
+      const lots = blockLots[type].sort((a, b) => a.lv - b.lv || a.th - b.th);
+      const wMat = mat({ map: windowTexture(type), roughness: 0.55, metalness: 0.1, emissive: new THREE.Color(type === 'L' ? 0x3a3020 : 0x2a2620) });
+      part('block' + type, [new THREE.BoxGeometry(lx, ly, lz).translate(0, ly / 2, 0)], [wMat], lots.map(l => l.m4),
+        { mass: BLOCKS[type].mass, label: BLOCKS[type].label, approach: m4 => radialOut(m4).negate(), radius: ly });
+    }
+    // ceiling: structure seen from the axis, light panels seen from the floor
+    const ceilPlace = [];
+    for (const z of rowsZ) for (let k = 0; k < ceilAround; k++) ceilPlace.push(at(k * dAc, z));
+    part('ceiling', [panelGeo(d.rc, dAc), panelGeo(d.rc + 0.05, dAc)],
+      [mat({ map: drumTexture('#aab1ba', '#c7ccd2', 1, 1), roughness: 0.6, metalness: 0.3, side: THREE.BackSide }),
+       mat({ color: 0xf4f1e8, emissive: new THREE.Color(0xbfc8d8), emissiveIntensity: 0.55, roughness: 0.9, side: THREE.FrontSide })],
+      ceilPlace, { mass: 9.7, label: 'ceiling panel', approach: m4 => radialOut(m4).negate(), radius: 1 });
+    // end walls: annular panels at both ends
+    const endPlace = [];
+    for (const zEnd of [-1, 1]) for (let k = 0; k < d.panelsAround; k++) {
+      endPlace.push(new THREE.Matrix4().makeRotationZ(k * dA).setPosition(0, 0, zEnd * d.len / 2));
+    }
+    part('end', [new THREE.RingGeometry(d.rc, d.R, 2, 1, -dA / 2, dA)],
+      [mat({ map: drumTexture('#9aa1aa', '#d4d8dd', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide })],
+      endPlace, { mass: 9.8, label: 'end wall panel', approach: m4 => new THREE.Vector3(0, 0, Math.sign(new THREE.Vector3().setFromMatrixPosition(m4).z) || 1), radius: 1,
+        centerR: (d.rc + d.R) / 2 });
+    // see-through bulkheads between 100 m sections (installed with the end walls)
+    const bulk = new THREE.Group();
+    const bulkMat = mat({ color: 0xb8bec6, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
+    for (let k = 1; k < n; k++) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(d.rc, d.R, d.panelsAround, 1), bulkMat);
+      ring.position.z = -d.len / 2 + k * DR.section_length_m;
+      bulk.add(ring);
+    }
+    spin.add(bulk);
     // one person standing on the floor next to where the ride-along camera stands
     const person = makeHuman('stand');
     const holder = new THREE.Group();
@@ -694,7 +769,8 @@
     holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-Math.cos(th0), -Math.sin(th0), 0));
     holder.add(person);
     spin.add(holder);
-    return { group, spin, drum: d };
+    const order = ['hub', 'spoke', 'floor', 'blockS', 'blockM', 'blockL', 'ceiling', 'end'];
+    return { group, spin, drum: d, parts, order, bulk, person: holder };
   }
 
   // ---------- lights ----------
@@ -1051,7 +1127,7 @@
     statusText = design.status;
     if (!bakeSteps.length) statusLine.textContent = statusText;
     btnEnv.hidden = key !== 'module';
-    btnBuild.hidden = key === 'none' || !!DESIGNS[key].drum;
+    btnBuild.hidden = key === 'none';
     if (key !== 'module') { envelope.visible = false; btnEnv.setAttribute('aria-pressed', 'false'); }
     spinGroup.hidden = !DESIGNS[key].rg && !DESIGNS[key].drum;
     spinGroup.querySelectorAll('[data-rpm]').forEach(b => { b.hidden = !!DESIGNS[key].drum; });
@@ -1762,6 +1838,8 @@
     return { p: r.p, q: r.q, fuel: sg.f0 + (sg.f1 - sg.f0) * u, seg: sg, u, active: t <= sg.t1 };
   }
   function setupBuild(key) {
+    if (DESIGNS[key] && DESIGNS[key].drum) { setupDrumBuild(); return; }
+    build.drum = false;
     const built = builtCache[key];
     const host = built.group;
     if (!build.parts || build.parts.host !== host) {
@@ -1819,6 +1897,7 @@
     return sum;
   }
   function stateAt(t) {
+    if (build.drum) return drumStateAt(t);
     const tl = build.tl, B = build.parts, built = builtCache[build.key];
     const count = arr => { let n = 0; while (n < arr.length && arr[n] <= t) n++; return n; };
     if (!!builtCache[build.key].rg) {
@@ -1985,6 +2064,243 @@
     return `${head} · ${phase} · ${fmtT(tl.cal(t))}${fuelTxt}`;
   }
 
+  // ---------- construction of the gravity drum ----------
+  // Ten Starships at a time park around the open ends of the drum; each brings
+  // two assembly tugs' worth of work. Parts are flown from the bays to their
+  // places: hub, spokes, the floor ring by ring, the prefab blocks (lowest
+  // storeys first), the ceiling, the end walls; then the habitat is
+  // pressurised and the drum spun up. One wave of ten launches per day.
+  const DSHIPS = 10, DTUGS_PER = 2;
+  const DARRIVE = 1800, DDOORS = 300, DGRAB = 240, DFINAL = 200, DBERTH = 300, DLEAVE = 900;
+  const PRESSURISE = 6 * 3600, DSPINUP = 24 * 3600;
+  function buildSimpleTug() {
+    const g = new THREE.Group();
+    const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o; };
+    add(new THREE.BoxGeometry(2.6, 2.6, 2.6), goldMat, 0, 0, 0);
+    add(new THREE.BoxGeometry(3.2, 0.06, 1.8), pvMat, 2.9, 0.4, 0);
+    add(new THREE.BoxGeometry(3.2, 0.06, 1.8), pvMat, -2.9, 0.4, 0);
+    add(new THREE.CylinderGeometry(0.14, 0.14, 3.2, 8), armMat, 0, -2.9, 0);    // arm reaching to the part
+    const nav = [add(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3b30, toneMapped: false }), -1.35, 1.35, 1.35),
+      add(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: 0x34c759, toneMapped: false }), 1.35, 1.35, 1.35)];
+    return { g, nav };
+  }
+  function buildMergedShip() {                 // one Starship in a handful of draw calls
+    const S1 = buildShip();
+    const keep = [...S1.doors.map(dd => dd.pivot), S1.plume];
+    keep.forEach(o => S1.ship.remove(o));
+    mergeByMaterial(S1.ship, false);
+    keep.forEach(o => S1.ship.add(o));
+    S1.ship.matrixAutoUpdate = false;
+    return S1;
+  }
+  function makeDrumTimeline(built) {
+    const d = built.drum, endZ = d.len / 2;
+    const centerOf = { hub: new THREE.Vector3(), spoke: new THREE.Vector3(), floor: new THREE.Vector3(0, -d.R, 0),
+      ceiling: new THREE.Vector3(0, -d.rc, 0), end: new THREE.Vector3((d.rc + d.R) / 2, 0, 0),
+      blockS: new THREE.Vector3(0, BLOCKS.S.size[1] / 2, 0), blockM: new THREE.Vector3(0, BLOCKS.M.size[1] / 2, 0), blockL: new THREE.Vector3(0, BLOCKS.L.size[1] / 2, 0) };
+    const items = [];
+    for (const type of built.order) {
+      const pt = built.parts[type];
+      pt.place.forEach((m4, i) => {
+        const tq = new THREE.Quaternion().setFromRotationMatrix(m4);
+        const tc = centerOf[type].clone().applyMatrix4(m4);
+        items.push({ type, i, m4, tq, tc, appr: pt.approach(m4).normalize(), mass: pt.mass, placedAt: Infinity });
+      });
+    }
+    // pack items into launches (90 t, at most 12 parts), in build order
+    const launches = [];
+    let cur = null;
+    for (const it of items) {
+      if (!cur || cur.mass + it.mass > DR.launch_payload_t || cur.items.length >= 12) { cur = { mass: 0, items: [] }; launches.push(cur); }
+      cur.items.push(it); cur.mass += it.mass;
+    }
+    // berths: ten parking spots off the two open ends, spread round the drum
+    const berths = [...Array(DSHIPS).keys()].map(b => {
+      const a = (b + 0.5) * 2 * P / DSHIPS, zs = b % 2 ? 1 : -1;
+      const rad = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+      const y = new THREE.Vector3(0, 0, -zs), zd = rad.clone().negate(), x = new THREE.Vector3().crossVectors(y, zd);
+      const pose = new THREE.Matrix4().makeBasis(x, y, zd).setPosition(rad.clone().multiplyScalar(d.R * 0.62).setZ(zs * (endZ + 100)));
+      const bay = new THREE.Vector3(0, BAY_Y, 0).applyMatrix4(pose);
+      const tugHome = [0, 1].map(k => bay.clone().addScaledVector(zd, 14).addScaledVector(x, k ? 9 : -9));
+      return { a, zs, rad, pose, bay, tugHome, q: new THREE.Quaternion().setFromRotationMatrix(pose) };
+    });
+    const tugs = [...Array(DSHIPS * DTUGS_PER).keys()].map(k => ({ berth: Math.floor(k / DTUGS_PER), jobs: [] }));
+    const waves = [];
+    let clock = 0;
+    const holds = [], bps = [{ t: 0, c: 0 }];
+    const calOf = t => {
+      let k = bps.length - 1;
+      while (k > 0 && bps[k].t > t) k--;
+      const a = bps[k], b = bps[k + 1];
+      if (a.hold && b) return a.c + (b.c - a.c) * clamp01((t - a.t) / (b.t - a.t));
+      return a.c + (t - a.t);
+    };
+    for (let w = 0; w * DSHIPS < launches.length; w++) {
+      const due = w * build.cadence * 86400, now = calOf(clock);
+      if (due - now > 900) {
+        bps.push({ t: clock, c: now, hold: true }); holds.push({ t0: clock, t1: clock + 900, days: (due - now) / 86400 });
+        clock += 900; bps.push({ t: clock, c: due });
+      }
+      const wave = { w, t0: clock, ships: [] };
+      let end = clock;
+      for (let b = 0; b < DSHIPS && w * DSHIPS + b < launches.length; b++) {
+        const L = launches[w * DSHIPS + b], B = berths[b];
+        const sh = { b, t0: clock + b * 120 };
+        sh.tDocked = sh.t0 + DARRIVE; sh.tOpen = sh.tDocked + DDOORS;
+        const free = [sh.tOpen, sh.tOpen];
+        let lastLeave = sh.tOpen;
+        L.items.forEach((it, k) => {
+          const tk = k % DTUGS_PER, tug = tugs[b * DTUGS_PER + tk];
+          const approach = it.tc.clone().addScaledVector(it.appr, 16);
+          const dist = B.bay.distanceTo(approach);
+          const j = { it, b, tGrab: Math.max(free[tk], sh.tOpen) };
+          j.tLeave = j.tGrab + DGRAB;
+          j.tArrive = j.tLeave + 120 + dist / 0.45;
+          j.tPlaced = j.tArrive + DFINAL + DBERTH;
+          j.tFree = j.tPlaced + 60 + dist / 0.9;
+          j.from = B.bay.clone(); j.approach = approach;
+          j.home = B.tugHome[tk];
+          it.placedAt = j.tPlaced;
+          tug.jobs.push(j);
+          free[tk] = j.tFree;
+          lastLeave = Math.max(lastLeave, j.tLeave);
+          end = Math.max(end, j.tFree);
+        });
+        sh.tClose = lastLeave + 120; sh.tGone = sh.tClose + DDOORS + DLEAVE;
+        end = Math.max(end, sh.tGone);
+        wave.ships.push(sh);
+      }
+      wave.t1 = end;
+      waves.push(wave);
+      clock = end;
+    }
+    const tPress = clock, tSpin = clock + PRESSURISE, total = tSpin + DSPINUP;
+    const placed = {};
+    for (const type of built.order) placed[type] = items.filter(it => it.type === type).map(it => it.placedAt).sort((a, b) => a - b);
+    return { items, launches, berths, tugs, waves, holds, cal: calOf, tPress, tSpin, total, placed, costEv: [] };
+  }
+  function setupDrumBuild() {
+    const built = builtCache.drum;
+    if (!built.buildRoot) {
+      const root = new THREE.Group();
+      built.ships = [...Array(DSHIPS).keys()].map(() => { const S1 = buildMergedShip(); root.add(S1.ship); return S1; });
+      built.tugs = [...Array(DSHIPS * DTUGS_PER).keys()].map(() => { const T = buildSimpleTug(); root.add(T.g); return T; });
+      built.carried = built.tugs.map(() => { const m = new THREE.Mesh(built.parts.floor.geo, built.parts.floor.mat); m.matrixAutoUpdate = false; m.visible = false; root.add(m); return m; });
+      built.group.add(root);
+      built.buildRoot = root;
+    }
+    built.buildRoot.visible = true;
+    const tl = makeDrumTimeline(built);
+    // instances in placement order, so a count reveals what exists at time t
+    for (const type of built.order) {
+      const pt = built.parts[type];
+      const ordered = tl.items.filter(it => it.type === type).sort((a, b) => a.placedAt - b.placedAt);
+      pt.meshes.forEach(im => { ordered.forEach((it, k) => im.setMatrixAt(k, it.m4)); im.instanceMatrix.needsUpdate = true; });
+    }
+    build.key = 'drum'; build.drum = true; build.tl = tl;
+    slider.max = String(Math.ceil(tl.total / 10));
+  }
+  function bezier(a, c, b, u) {
+    const v = 1 - u;
+    return new THREE.Vector3().copy(a).multiplyScalar(v * v).addScaledVector(c, 2 * v * u).addScaledVector(b, u * u);
+  }
+  function drumStateAt(t) {
+    const tl = build.tl, built = builtCache.drum, d = built.drum;
+    const count = arr => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= t) lo = m + 1; else hi = m; } return lo; };
+    const counts = {};
+    for (const type of built.order) { counts[type] = count(tl.placed[type]); built.parts[type].meshes.forEach(im => { im.count = counts[type]; }); }
+    built.bulk.visible = counts.end >= tl.placed.end.length;
+    built.person.visible = t >= tl.tPress;
+    if (t < tl.tSpin) ringSpin.rotation.z = spinAngle = 0;
+    else if (t < tl.total) { const u = (t - tl.tSpin) / DSPINUP, w = DRUM.spin_rpm * 2 * P / 60; ringSpin.rotation.z = spinAngle = w * DSPINUP * u * u / 2; }
+    // which wave
+    let wave = null;
+    for (const wv of tl.waves) if (t >= wv.t0 && t < wv.t1) { wave = wv; break; }
+    // Starships
+    built.ships.forEach(S1 => { S1.ship.visible = false; });
+    let shipsActive = 0;
+    if (wave) for (const sh of wave.ships) {
+      if (t < sh.t0 || t >= sh.tGone) continue;
+      const B = tl.berths[sh.b], S1 = built.ships[sh.b];
+      const p = new THREE.Vector3().setFromMatrixPosition(B.pose);
+      let plume = 0;
+      if (t < sh.t0 + DARRIVE) { const u = (t - sh.t0) / DARRIVE; p.addScaledVector(B.rad.clone().multiplyScalar(0.4).setZ(B.zs).normalize(), 900 * (1 - u) ** 2); plume = u < 0.75 ? 0.5 : 0; }
+      if (t > sh.tClose + DDOORS) { const u = clamp01((t - sh.tClose - DDOORS) / DLEAVE); p.addScaledVector(new THREE.Vector3(0, 0, B.zs), 600 * u * u); plume = u > 0.2 ? 0.9 : 0.3; }
+      S1.ship.matrix.copy(B.pose).setPosition(p);
+      S1.ship.visible = true;
+      S1.plume.material.opacity = 0.85 * plume; S1.plume.visible = plume > 0.01;
+      const open = clamp01((t - sh.tDocked) / DDOORS) * (1 - clamp01((t - sh.tClose) / DDOORS));
+      S1.doors.forEach(dd => { dd.pivot.rotation.y = dd.side * 2.0 * ease(open); });
+      shipsActive++;
+    }
+    // tugs and the parts they carry
+    let busy = 0;
+    const blink = (performance.now() % 1500) < 250;
+    tl.tugs.forEach((tug, k) => {
+      const T = built.tugs[k], C = built.carried[k];
+      T.nav.forEach(n2 => { n2.visible = blink; });
+      C.visible = false;
+      const jobs = tug.jobs;
+      let lo = 0, hi = jobs.length - 1, jIdx = -1;
+      while (lo <= hi) { const m = (lo + hi) >> 1; if (jobs[m].tGrab <= t) { jIdx = m; lo = m + 1; } else hi = m - 1; }
+      const B = tl.berths[tug.berth];
+      let pos, look;
+      const j = jIdx >= 0 ? jobs[jIdx] : null;
+      if (!j || t >= j.tFree) {                        // parked by its berth
+        pos = B.tugHome[k % DTUGS_PER]; look = B.bay;
+      } else if (t >= j.tPlaced) {                     // flying back for the next part
+        const u = ease((t - j.tPlaced) / (j.tFree - j.tPlaced));
+        const back = j.approach.clone().addScaledVector(j.it.appr, 6);
+        pos = bezier(back, new THREE.Vector3().addVectors(back, j.home).multiplyScalar(0.5).setZ(j.home.z), j.home, u);
+        look = j.home; busy++;
+      } else {                                          // carrying the part
+        busy++;
+        const it = j.it, pt = built.parts[it.type];
+        let c, q;
+        const qBay = B.q;
+        if (t < j.tLeave) { c = j.from.clone(); q = qBay; }
+        else if (t < j.tArrive) {
+          const u = ease((t - j.tLeave) / (j.tArrive - j.tLeave));
+          const ctrl = j.approach.clone().setZ(j.from.z);                 // out through the open end, then in
+          c = bezier(j.from, ctrl, j.approach, u);
+          q = new THREE.Quaternion().slerpQuaternions(qBay, it.tq, u);
+        } else {
+          const u = ease(clamp01((t - j.tArrive) / DFINAL));
+          c = new THREE.Vector3().lerpVectors(j.approach, it.tc, u); q = it.tq;
+        }
+        const centerLocal = new THREE.Vector3().copy(it.tc).sub(new THREE.Vector3().setFromMatrixPosition(it.m4)).applyQuaternion(it.tq.clone().invert());
+        const origin = c.clone().sub(centerLocal.applyQuaternion(q));
+        C.geometry = pt.geo; C.material = pt.mat;
+        C.matrix.compose(origin, q, new THREE.Vector3(1, 1, 1));
+        C.visible = true;
+        pos = c.clone().addScaledVector(it.appr, (pt.radius || 1) + 4);
+        look = c;
+      }
+      T.g.position.copy(pos);
+      T.g.up.set(0, 0, 1);
+      T.g.lookAt(look);
+      T.g.rotateX(-P / 2);                             // its arm (-y) points at what it is looking at
+    });
+    // label
+    const N = type => tl.placed[type].length;
+    const blocks = counts.blockS + counts.blockM + counts.blockL, nBlocks = N('blockS') + N('blockM') + N('blockL');
+    let phase;
+    if (t >= tl.total) phase = 'complete: 1.0 g at 2 rpm';
+    else if (t >= tl.tSpin) phase = 'spinning up to 2 rpm';
+    else if (t >= tl.tPress) phase = `pressurising the habitat to ${DRUM.atmosphere_kpa} kPa`;
+    else if (counts.hub < N('hub')) phase = `hub ${counts.hub}/${N('hub')}`;
+    else if (counts.spoke < N('spoke')) phase = `spokes ${counts.spoke}/${N('spoke')}`;
+    else if (counts.floor < N('floor')) phase = `floor panels ${counts.floor}/${N('floor')}`;
+    else if (blocks < nBlocks) phase = `interior blocks ${blocks}/${nBlocks}`;
+    else if (counts.ceiling < N('ceiling')) phase = `ceiling panels ${counts.ceiling}/${N('ceiling')}`;
+    else phase = `end walls ${counts.end}/${N('end')}`;
+    const hold = tl.holds.find(h => t >= h.t0 && t < h.t1);
+    const head = wave ? `Wave ${wave.w + 1} of ${tl.waves.length} · ${shipsActive} Starships · ${busy} of ${tl.tugs.length} tugs working`
+      : hold ? `Waiting ${hold.days.toFixed(1)} days for the next wave` : 'Gravity drum';
+    build.fuel = null;
+    return `${head} · ${phase} · ${fmtT(tl.cal(t))}`;
+  }
+
   // construction UI -------------------------------------------------------
   const btnBuild = document.getElementById('btn-build');
   const buildbar = document.getElementById('buildbar');
@@ -1997,8 +2313,8 @@
   let fuelShown = null, costShown = '';
   const bbCost = document.getElementById('bb-cost');
   const bbCostVal = bbCost.querySelector('.fuel-val'), bbCostFill = bbCost.querySelector('.fuel-fill');
-  let designKey = null, dragging = false, lastLaunchSaid = '';
-  const BUILD_VIEW = { ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
+  let designKey = null, dragging = false, lastLaunchSaid = '', drumFrame = 0;
+  const BUILD_VIEW = { drum: { r: 1300, az: 0.55, el: 0.35 }, ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
   const cadBtns = [...document.querySelectorAll('[data-cadence]')];
   function setCadence(days) {
@@ -2039,7 +2355,12 @@
       build.on = false; build.playing = false;
       const built = builtCache[build.key];
       if (build.parts) build.parts.root.visible = false;
-      if (!!builtCache[build.key].rg) {
+      if (build.drum) {                          // the finished drum again: every part in place
+        for (const type of built.order) built.parts[type].meshes.forEach(im => { im.count = built.parts[type].place.length; });
+        built.bulk.visible = true; built.person.visible = true;
+        if (built.buildRoot) built.buildRoot.visible = false;
+        build.drum = false;
+      } else if (!!builtCache[build.key].rg) {
         built.modInsts.forEach(m => { m.count = built.place.length - (built.tipTemplate ? RING.spokes : 0); });
         built.tipInsts.forEach(m => { m.count = RING.spokes; });
         built.nodeInst.count = built.nodePlace.length;
@@ -2068,7 +2389,8 @@
     const label = stateAt(build.t);
     const spent = costAt(build.tl, build.t, costScenario), totalCost = costAt(build.tl, Infinity, costScenario);
     const costTxt = `${money(spent)} of ${money(totalCost)}`;
-    if (costTxt !== costShown) { costShown = costTxt; bbCostVal.textContent = costTxt; bbCostFill.style.width = `${(100 * spent / totalCost).toFixed(1)}%`; }
+    bbCost.hidden = !(totalCost > 0);
+    if (totalCost > 0 && costTxt !== costShown) { costShown = costTxt; bbCostVal.textContent = costTxt; bbCostFill.style.width = `${(100 * spent / totalCost).toFixed(1)}%`; }
     const kg = build.fuel == null ? null : Math.round(build.fuel);
     if (kg !== fuelShown) {
       fuelShown = kg;
@@ -2087,7 +2409,7 @@
       const said = label.split(' · ').slice(0, 2).join(', ');
       if (said !== lastLaunchSaid) { lastLaunchSaid = said; srEl.textContent = said; }
     }
-    shadowDirty = true;
+    shadowDirty = build.drum ? (++drumFrame % 3 === 0) : true;
   }
 
   // ---------- simulation ----------

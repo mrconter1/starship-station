@@ -27,18 +27,28 @@
 
   // ---------- renderer, scene, camera ----------
   const canvas = document.getElementById('scene');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const MAX_PR = Math.min(window.devicePixelRatio || 1, 1.5);
+  let pixelRatio = MAX_PR;
+  renderer.setPixelRatio(pixelRatio);
+  renderer.autoClear = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false; // re-rendered only when the Sun has moved
   renderer.localClippingEnabled = true;
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
+  // Two passes instead of a logarithmic depth buffer: the far scene (Earth, sky)
+  // with its own depth range, then the station on a cleared depth buffer.
+  // The station is always in front of the Earth, so this is exact and keeps
+  // early depth testing on.
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 4e8);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 6000);
+  const bg = new THREE.Scene();
+  const bgCamera = new THREE.PerspectiveCamera(45, 1, 1e4, 4e8);
 
   // ---------- procedural textures ----------
   function canvasTexture(w, h, draw, ru, rv) {
@@ -231,13 +241,40 @@
     s.position.set(0, (ri - 0.04) * Math.sin(a), (ri - 0.04) * Math.cos(a));
     s.rotation.x = P / 2 - a;
   }
-  const interiorLights = [];
-  for (const x of [-4.5, 0, 4.5]) {
-    const l = new THREE.PointLight(0xfff3e0, 0, 12, 2);
-    l.position.set(x, 0, -0.5);
-    station.add(l);
-    interiorLights.push(l);
-  }
+  const interiorLight = new THREE.PointLight(0xfff3e0, 0, 16, 1.2);
+  interiorLight.position.set(0, 0.5, -0.8);
+  scene.add(interiorLight);
+
+  // ---------- merge the ~120 station parts into one mesh per material ----------
+  (function mergeByMaterial(group) {
+    group.updateMatrixWorld(true);
+    const buckets = new Map();
+    group.traverse(o => {
+      if (!o.isMesh) return;
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      g.applyMatrix4(o.matrixWorld);
+      if (!buckets.has(o.material)) buckets.set(o.material, []);
+      buckets.get(o.material).push(g);
+      o.geometry.dispose();
+    });
+    group.clear();
+    for (const [material, geos] of buckets) {
+      const merged = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'uv']) {
+        const size = geos[0].attributes[name].itemSize;
+        const arr = new Float32Array(geos.reduce((n, g) => n + g.attributes[name].array.length, 0));
+        let off = 0;
+        for (const g of geos) { arr.set(g.attributes[name].array, off); off += g.attributes[name].array.length; }
+        merged.setAttribute(name, new THREE.BufferAttribute(arr, size));
+      }
+      geos.forEach(g => g.dispose());
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      group.add(mesh);
+    }
+  })(station);
 
   // ---------- Starship V3 payload envelope ghost ----------
   const env = S.launch_vehicle;
@@ -271,87 +308,160 @@
   scene.add(new THREE.AmbientLight(0x9fb3cc, 0.03));
 
   // ---------- Earth (procedural) ----------
-  const NOISE = `
-    vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
-    vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
-    vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
-    vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
-    float snoise(vec3 v){
-      const vec2 C=vec2(1.0/6.0,1.0/3.0); const vec4 D=vec4(0.0,0.5,1.0,2.0);
-      vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
-      vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.0-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
-      vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
-      i=mod289(i);
-      vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
-      float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx;
-      vec4 j=p-49.0*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.0*x_);
-      vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.0-abs(x)-abs(y);
-      vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
-      vec4 s0=floor(b0)*2.0+1.0; vec4 s1=floor(b1)*2.0+1.0; vec4 sh=-step(h,vec4(0.0));
-      vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
-      vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
-      vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
-      p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
-      vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0); m=m*m;
-      return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+  // Smooth periodic 3D noise, built once on the CPU (64^3 bytes, a few ms) and
+  // sampled with hardware trilinear filtering. Far cheaper to compile and run
+  // than analytic simplex noise, which stalled the Direct3D shader compiler.
+  const noiseTex = (() => {
+    const N = 64, n3 = N * N * N, rnd = seeded(1234);
+    let a = new Float32Array(n3), b = new Float32Array(n3);
+    for (let i = 0; i < n3; i++) a[i] = rnd();
+    const idx = (x, y, z) => ((z + N) % N) * N * N + ((y + N) % N) * N + ((x + N) % N);
+    for (let pass = 0; pass < 2; pass++) {           // separable [1 2 1] blur, wraps around
+      for (const [dx, dy, dz] of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+        for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+          b[idx(x, y, z)] = 0.25 * a[idx(x - dx, y - dy, z - dz)] + 0.5 * a[idx(x, y, z)] + 0.25 * a[idx(x + dx, y + dy, z + dz)];
+        }
+        [a, b] = [b, a];
+      }
     }
-    float fbm(vec3 p, int oct){ float a=0.5, s=0.0; for(int i=0;i<10;i++){ if(i>=oct) break; s+=a*snoise(p); p=p*2.03+vec3(1.7,9.2,3.1); a*=0.5; } return s; }
+    let mean = 0, varr = 0;
+    for (let i = 0; i < n3; i++) mean += a[i];
+    mean /= n3;
+    for (let i = 0; i < n3; i++) varr += (a[i] - mean) ** 2;
+    const k = 0.16 / Math.sqrt(varr / n3);           // std 0.32 once mapped to [-1, 1]
+    const data = new Uint8Array(n3);
+    for (let i = 0; i < n3; i++) data[i] = Math.max(0, Math.min(255, Math.round((0.5 + (a[i] - mean) * k) * 255)));
+    const t = new THREE.Data3DTexture(data, N, N, N);
+    t.format = THREE.RedFormat;
+    t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+    return t;
+  })();
+  const NOISE = `
+    uniform sampler3D noiseTex;
+    float snoise(vec3 p){ return texture(noiseTex, p * 0.03125).r * 2.0 - 1.0; }
+    const mat3 ROT = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+    float fbm(vec3 p, int oct){ float a=0.5, s=0.0; for(int i=0;i<8;i++){ if(i>=oct) break; s+=a*snoise(p); p=ROT*p*2.03+vec3(1.7,9.2,3.1); a*=0.5; } return s; }
   `;
+  // The noise above runs only once, at startup, to bake the planet into two cube
+  // maps. Every frame after that the Earth costs two texture reads per pixel.
+  const BAKE_VERT = `varying vec3 vDir;
+    void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  const SURFACE_BAKE = `varying vec3 vDir;
+    ${NOISE}
+    void main(){
+      vec3 p = normalize(vDir);
+      float lat = asin(clamp(p.y, -1.0, 1.0));
+      float alat = abs(lat);
+      float c = fbm(p * 1.6, 5) + 0.28 * fbm(p * 7.0 + 3.0, 6) + 0.08 * fbm(p * 40.0, 4);
+      float landMask = smoothstep(0.105, 0.125, c);   // ~30 % land
+      float coast = 1.0 - smoothstep(0.0, 0.04, abs(c - 0.112));
+      float moist = fbm(p * 3.0 + 11.0, 5) * 1.4 + 0.5 - 0.55 * exp(-pow((alat - 0.42) / 0.14, 2.0));
+      vec3 forest = vec3(0.055, 0.105, 0.04);
+      vec3 grass  = vec3(0.13, 0.16, 0.07);
+      vec3 desert = vec3(0.47, 0.37, 0.23);
+      vec3 rock   = vec3(0.22, 0.19, 0.15);
+      vec3 land = mix(desert, grass, smoothstep(0.25, 0.55, moist));
+      land = mix(land, forest, smoothstep(0.6, 0.85, moist) * (1.0 - smoothstep(1.0, 1.2, alat)));
+      land = mix(land, rock, smoothstep(0.2, 0.3, c) * 0.6);
+      land *= 0.85 + 0.3 * fbm(p * 90.0, 3);
+      float ice = smoothstep(1.08, 1.2, alat + 0.08 * fbm(p * 8.0, 4));
+      land = mix(land, vec3(0.85, 0.88, 0.92), ice);
+      vec3 deep = vec3(0.008, 0.035, 0.11), shallow = vec3(0.02, 0.13, 0.2);
+      vec3 ocean = mix(deep, shallow, coast * 0.8);
+      ocean = mix(ocean, vec3(0.8, 0.85, 0.9), smoothstep(1.2, 1.32, alat));
+      vec3 surf = mix(ocean, land, landMask);
+      float city = smoothstep(0.56, 0.68, fbm(p * 140.0, 3) * 0.5 + 0.5) * smoothstep(0.5, 0.6, fbm(p * 18.0 + 7.0, 3) * 0.5 + 0.5);
+      city *= (1.0 - ice) * (1.0 - smoothstep(0.9, 1.1, alat));
+      // rgb: albedo stored as sqrt for 8-bit precision in the dark oceans
+      // a: 0 = sea, 0.5 = land, above 0.5 = land with city lights
+      gl_FragColor = vec4(sqrt(clamp(surf, 0.0, 1.0)), landMask * (0.5 + 0.5 * city));
+    }`;
+  const CLOUD_BAKE = `varying vec3 vDir;
+    ${NOISE}
+    void main(){
+      vec3 p = normalize(vDir);
+      float lat = asin(clamp(p.y, -1.0, 1.0));
+      vec3 q = p * 3.2;
+      float cl = fbm(q + 0.6 * vec3(fbm(q * 1.7, 3), fbm(q * 1.7 + 5.0, 3), 0.0), 6);
+      cl += 0.25 * fbm(p * 26.0, 4);
+      float band = 0.05 * cos(lat * 6.0);
+      float cloud = smoothstep(0.0 - band, 0.2 - band, cl) * 0.92;
+      gl_FragColor = vec4(cloud, cloud, cloud, 1.0);
+    }`;
+  // Baked progressively: one horizontal band of one cube face per frame, so the
+  // page never freezes. The Earth fades in when both maps are complete.
+  const BANDS = 2;
+  function cubeBaker(fragmentShader, size) {
+    const rt = new THREE.WebGLCubeRenderTarget(size, {
+      generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+    rt.texture.anisotropy = maxAniso;
+    const s = new THREE.Scene();
+    const geo = new THREE.SphereGeometry(1, 96, 48);
+    const m = new THREE.ShaderMaterial({ vertexShader: BAKE_VERT, fragmentShader, side: THREE.BackSide,
+      uniforms: { noiseTex: { value: noiseTex } } });
+    s.add(new THREE.Mesh(geo, m));
+    const cam = new THREE.CubeCamera(0.1, 10, rt);
+    cam.coordinateSystem = renderer.coordinateSystem;
+    cam.updateCoordinateSystem();
+    cam.updateMatrixWorld(true);
+    const steps = [];
+    for (let face = 0; face < 6; face++) for (let band = 0; band < BANDS; band++) {
+      steps.push(() => {
+        const last = face === 5 && band === BANDS - 1;
+        const h = size / BANDS;
+        rt.scissor.set(0, band * h, size, h);
+        rt.scissorTest = true;
+        rt.texture.generateMipmaps = last;
+        renderer.setRenderTarget(rt, face);
+        renderer.render(s, cam.children[face]);
+        renderer.setRenderTarget(null);
+        if (last) { rt.scissorTest = false; geo.dispose(); m.dispose(); }
+      });
+    }
+    return { texture: rt.texture, steps, compile: () => renderer.compileAsync(s, cam.children[0]) };
+  }
+  const cubeMax = renderer.capabilities.maxCubemapSize;
+  const surfaceBake = cubeBaker(SURFACE_BAKE, Math.min(1536, cubeMax));
+  const cloudBake = cubeBaker(CLOUD_BAKE, Math.min(1024, cubeMax));
+  const bakeSteps = [...surfaceBake.steps, ...cloudBake.steps];
+  const surfaceMap = surfaceBake.texture, cloudMap = cloudBake.texture;
+  const tBake = performance.now();
+  let bakeMs = 0;
+
   const earthUniforms = {
     sunDir: { value: new THREE.Vector3(1, 0, 0) },
-    time: { value: 0 },
+    ready: { value: 0 },
+    cloudSpin: { value: 0 },
+    surfaceMap: { value: surfaceMap },
+    cloudMap: { value: cloudMap },
   };
   const earthMat = new THREE.ShaderMaterial({
     uniforms: earthUniforms,
     vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
       varying vec3 vDir; varying vec3 vN; varying vec3 vW;
       void main(){
-        vDir = normalize(position);
+        vDir = position;
         vN = normalize(mat3(modelMatrix) * normal);
         vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;
         gl_Position = projectionMatrix * viewMatrix * w;
-        #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform vec3 sunDir; uniform float time;
+      uniform vec3 sunDir; uniform float cloudSpin; uniform float ready;
+      uniform samplerCube surfaceMap; uniform samplerCube cloudMap;
       varying vec3 vDir; varying vec3 vN; varying vec3 vW;
-      ${NOISE}
       void main(){
-        #include <logdepthbuf_fragment>
         vec3 p = normalize(vDir);
-        float lat = asin(clamp(p.y, -1.0, 1.0));
-        float alat = abs(lat);
-        // continents
-        float c = fbm(p * 1.6, 5) + 0.28 * fbm(p * 7.0 + 3.0, 6) + 0.08 * fbm(p * 40.0, 4);
-        float landMask = smoothstep(0.035, 0.06, c);
-        float coast = 1.0 - smoothstep(0.0, 0.035, abs(c - 0.04));
-        // land colour: moisture vs latitude (deserts near 25 deg, ice at the poles)
-        float moist = fbm(p * 3.0 + 11.0, 5) * 0.6 + 0.5 - 0.55 * exp(-pow((alat - 0.42) / 0.14, 2.0));
-        vec3 forest = vec3(0.055, 0.105, 0.04);
-        vec3 grass  = vec3(0.13, 0.16, 0.07);
-        vec3 desert = vec3(0.47, 0.37, 0.23);
-        vec3 rock   = vec3(0.22, 0.19, 0.15);
-        vec3 land = mix(desert, grass, smoothstep(0.25, 0.55, moist));
-        land = mix(land, forest, smoothstep(0.6, 0.85, moist) * (1.0 - smoothstep(1.0, 1.2, alat)));
-        land = mix(land, rock, smoothstep(0.18, 0.32, c) * 0.6);
-        land *= 0.85 + 0.3 * fbm(p * 90.0, 3);
-        float ice = smoothstep(1.08, 1.2, alat + 0.08 * fbm(p * 8.0, 4));
-        land = mix(land, vec3(0.85, 0.88, 0.92), ice);
-        vec3 deep = vec3(0.008, 0.035, 0.11), shallow = vec3(0.02, 0.13, 0.2);
-        vec3 ocean = mix(deep, shallow, coast * 0.8);
-        ocean = mix(ocean, vec3(0.8, 0.85, 0.9), smoothstep(1.2, 1.32, alat));
-        vec3 surf = mix(ocean, land, landMask);
-        // clouds
-        vec3 q = p * 3.2 + vec3(time * 0.00004, 0.0, time * 0.00002);
-        float cl = fbm(q + 0.6 * vec3(fbm(q * 1.7, 3), fbm(q * 1.7 + 5.0, 3), 0.0), 6);
-        cl += 0.25 * fbm(p * 26.0 + time * 0.0001, 4);
-        float band = 0.12 * cos(lat * 6.0);
-        float cloud = smoothstep(0.08 - band, 0.5 - band, cl) * 0.92;
-        // lighting
+        // cube render targets are mirrored in x when sampled
+        vec4 sm = textureCube(surfaceMap, vec3(-p.x, p.y, p.z));
+        vec3 surf = mix(vec3(0.012, 0.05, 0.13), sm.rgb * sm.rgb, ready);
+        float landMask = smoothstep(0.15, 0.45, sm.a) * ready;
+        float city = clamp(sm.a * 2.0 - 1.0, 0.0, 1.0) * ready;
+        float cs = cos(cloudSpin), sn = sin(cloudSpin);
+        vec3 pc = vec3(cs * p.x - sn * p.z, p.y, sn * p.x + cs * p.z);
+        float cloud = textureCube(cloudMap, vec3(-pc.x, pc.y, pc.z)).r * ready;
         vec3 N = normalize(vN);
         vec3 V = normalize(cameraPosition - vW);
         float ndl = dot(N, sunDir);
@@ -362,14 +472,9 @@
         float spec = pow(max(dot(N, Hh), 0.0), 90.0) * (1.0 - landMask) * (1.0 - cloud) * step(0.0, ndl);
         col += vec3(1.0, 0.93, 0.8) * spec * 2.2;
         col = mix(col, vec3(0.92, 0.94, 0.97) * (diffuse * 0.95 + 0.002), cloud);
-        // twilight band
         float twi = exp(-pow(ndl / 0.08, 2.0));
         col += vec3(0.5, 0.18, 0.05) * twi * 0.12 * (1.0 - cloud * 0.5);
-        // night lights on temperate land
-        float city = smoothstep(0.55, 0.9, fbm(p * 140.0, 3) * 0.5 + 0.5) * smoothstep(0.35, 0.75, fbm(p * 18.0 + 7.0, 3) * 0.5 + 0.5);
-        city *= landMask * (1.0 - ice) * (1.0 - smoothstep(0.9, 1.1, alat)) * (1.0 - cloud * 0.8);
-        col += vec3(1.0, 0.62, 0.28) * city * (1.0 - day) * 0.9;
-        // aerial perspective toward the limb
+        col += vec3(1.0, 0.62, 0.28) * city * (1.0 - cloud * 0.8) * (1.0 - day) * 0.9;
         float fres = pow(1.0 - max(dot(N, V), 0.0), 6.0);
         col = mix(col, vec3(0.25, 0.45, 0.85) * (day * 0.7), fres * 0.55 * day);
         col += vec3(0.02, 0.05, 0.13) * day * diffuse;
@@ -382,21 +487,15 @@
     uniforms: { sunDir: earthUniforms.sunDir },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
     vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
       varying vec3 vN; varying vec3 vW;
       void main(){
         vN = normalize(mat3(modelMatrix) * normal);
         vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;
         gl_Position = projectionMatrix * viewMatrix * w;
-        #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
       uniform vec3 sunDir; varying vec3 vN; varying vec3 vW;
       void main(){
-        #include <logdepthbuf_fragment>
         vec3 N = normalize(vN); vec3 V = normalize(cameraPosition - vW);
         float rim = pow(1.0 - max(dot(N, V), 0.0), 8.0);
         float lit = smoothstep(-0.25, 0.35, dot(N, sunDir));
@@ -408,11 +507,11 @@
   });
   const earthPivot = new THREE.Group();
   earthPivot.position.set(0, -A, 0);
-  scene.add(earthPivot);
+  bg.add(earthPivot);
   const earth = new THREE.Group();
   earthPivot.add(earth);
-  earth.add(new THREE.Mesh(new THREE.SphereGeometry(RE, 384, 192), earthMat));
-  const atmo = new THREE.Mesh(new THREE.SphereGeometry(RE + 90e3, 256, 128), atmoMat);
+  earth.add(new THREE.Mesh(new THREE.SphereGeometry(RE, 192, 96), earthMat));
+  const atmo = new THREE.Mesh(new THREE.SphereGeometry(RE + 90e3, 128, 64), atmoMat);
   earthPivot.add(atmo); // the glow does not spin with the ground
   const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(
     THREE.MathUtils.degToRad(S.orbit.inclination_deg), 0.9, 0.35));
@@ -430,7 +529,7 @@
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    scene.add(new THREE.Points(g, new THREE.PointsMaterial({
+    bg.add(new THREE.Points(g, new THREE.PointsMaterial({
       size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false, toneMapped: false })));
   }
   const sunTex = canvasTexture(256, 256, (g, w) => {
@@ -446,7 +545,7 @@
   const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
     map: sunTex, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
   sunSprite.scale.setScalar(1.1e7);
-  scene.add(sunSprite);
+  bg.add(sunSprite);
 
   // ---------- camera controls (orbit around the station) ----------
   const view = { r: 34, az: 0.55, el: 0.28 };
@@ -491,7 +590,8 @@
     cutaway = !cutaway;
     btnCut.setAttribute('aria-pressed', String(cutaway));
     for (const m of stationMats) m.clippingPlanes = cutaway ? [clipPlane] : [];
-    interiorLights.forEach(l => l.intensity = cutaway ? 6 : 0);
+    interiorLight.intensity = cutaway ? 30 : 0;
+    shadowDirty = true;
     if (cutaway && view.r > 40) view.r = 26;
   });
   const btnEnv = document.getElementById('btn-envelope');
@@ -530,20 +630,56 @@
   const qOrbit = new THREE.Quaternion();
   const earthC = earthPivot.position;
   let last = performance.now(), lastHud = 0, lastState = '';
+  let shadowDirty = true;
+  const shadowSun = new THREE.Vector3();
+  const SHADOW_STEP = Math.cos(THREE.MathUtils.degToRad(0.3));
+  // Adaptive resolution. Each second, look at the mean frame time. If it is slow,
+  // try a lower pixel ratio, and keep it only if frames actually got faster:
+  // a browser frame cap (Chrome caps at 30 fps on battery) looks slow but does
+  // not improve at lower resolution, so the sharp image is restored.
+  const adapt = { start: 0, frames: 0, trial: null, lockedUntil: 0 };
+  const perf = { fps: 0, pixelRatio };
+  window.__stationPerf = perf;
 
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
+    camera.aspect = bgCamera.aspect = w / h;
     camera.updateProjectionMatrix();
+    bgCamera.updateProjectionMatrix();
   }
   window.addEventListener('resize', resize);
   resize();
 
   function frame(now) {
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const rawMs = Math.max(0, now - last);
+    const dt = Math.min(0.1, rawMs / 1000);
     last = now;
+    if (bakeSteps.length) { adapt.start = now; adapt.frames = 0; }
+    else if (++adapt.frames && now - adapt.start > 1000) {
+      const ms = (now - adapt.start) / adapt.frames;
+      adapt.start = now; adapt.frames = 0;
+      perf.fps = Math.round(1000 / ms);
+      const setPR = pr => { pixelRatio = pr; renderer.setPixelRatio(pr); resize(); };
+      if (adapt.trial) {
+        if (ms > adapt.trial.ms * 0.88) { setPR(adapt.trial.pr); adapt.lockedUntil = now + 30000; } // no real gain: undo
+        adapt.trial = null;
+      } else if (ms > 24 && pixelRatio > 0.75 && now > adapt.lockedUntil) {
+        adapt.trial = { ms, pr: pixelRatio };
+        setPR(Math.max(0.75, pixelRatio - 0.25));
+      } else if (ms < 18 && pixelRatio < MAX_PR) {
+        setPR(Math.min(MAX_PR, pixelRatio + 0.1));
+      }
+      perf.pixelRatio = pixelRatio;
+    }
     simT += dt * warp;
+
+    if (bakeSteps.length) {
+      bakeSteps.shift()();
+      if (!bakeSteps.length) { bakeMs = perf.bakeMs = Math.round(performance.now() - tBake); fadeStart = now; statusLine.textContent = statusText; }
+    } else if (earthUniforms.ready.value < 1) {
+      earthUniforms.ready.value = Math.min(1, (now - fadeStart) / 800);
+    }
 
     // inertial things turn at -omega about the orbit normal in the station frame
     const ang = -OMEGA * simT + P * 0.62;
@@ -551,7 +687,7 @@
     earth.quaternion.copy(qOrbit).multiply(tilt);
     sunDir.copy(sunDir0).applyQuaternion(qOrbit);
     earthUniforms.sunDir.value.copy(sunDir);
-    earthUniforms.time.value = simT;
+    earthUniforms.cloudSpin.value = simT * 2e-5; // clouds drift slowly against the ground
 
     // eclipse: does the ray toward the Sun hit the Earth?
     const sc = sunDir.dot(earthC);
@@ -566,6 +702,16 @@
     const ce = Math.cos(view.el);
     camera.position.set(view.r * ce * Math.sin(view.az), view.r * Math.sin(view.el), view.r * ce * Math.cos(view.az));
     camera.lookAt(0, 0, 0);
+    const near = THREE.MathUtils.clamp(view.r * 0.004, 0.05, 10);
+    if (near !== camera.near) { camera.near = near; camera.far = view.r + 200; camera.updateProjectionMatrix(); }
+    bgCamera.position.copy(camera.position);
+    bgCamera.quaternion.copy(camera.quaternion);
+
+    if (shadowDirty || sunDir.dot(shadowSun) < SHADOW_STEP) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowSun.copy(sunDir);
+      shadowDirty = false;
+    }
 
     if (now - lastHud > 250) {
       lastHud = now;
@@ -576,8 +722,19 @@
       lightEl.className = state === 'Sunlight' ? 'ok' : 'warn';
       if (state !== lastState) { srEl.textContent = `Station is in ${state.toLowerCase()}`; lastState = state; }
     }
+    renderer.clear();
+    renderer.render(bg, bgCamera);
+    renderer.clearDepth();
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  // compile every shader off the main thread where the browser allows it, then start
+  const statusLine = document.getElementById('status-line');
+  const statusText = statusLine.textContent;
+  let fadeStart = 0;
+  statusLine.textContent = 'Preparing Earth...';
+  Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(bg, bgCamera),
+    surfaceBake.compile(), cloudBake.compile()])
+    .catch(() => {})
+    .then(() => { last = performance.now(); requestAnimationFrame(frame); });
 })();

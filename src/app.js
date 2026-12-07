@@ -586,6 +586,7 @@
   }
 
   // ---------- lights ----------
+  const SUN_WHITE = new THREE.Color(0xfff5e8), SUN_RED = new THREE.Color(0xff6a2a);
   const sun = new THREE.DirectionalLight(0xfff5e8, 3.4);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -1885,7 +1886,7 @@
   let simT = PERIOD * 0.08;  // start shortly after orbital sunrise
   const simT0 = simT;
   const ORBIT_WARP_MAX = 300;   // one orbit takes at least ~18 s on screen
-  let missionT = 0;
+  let missionT = 0, twilight = false;
   const sunDir0 = new THREE.Vector3(Math.cos(BETA), 0, Math.sin(BETA));
   const zAxis = new THREE.Vector3(0, 0, 1);
   const sunDir = new THREE.Vector3();
@@ -1940,7 +1941,7 @@
     // launches, which spun the Sun round ~15 times and strobed the lighting.
     // Their rate is also capped, so at high speed day and night still last
     // a few seconds each instead of flickering.
-    simT += dt * Math.min(warp, ORBIT_WARP_MAX);
+    simT += dt * Math.min(warp, ORBIT_WARP_MAX) * (twilight ? 0.25 : 1);   // linger over sunset and sunrise
     missionT += dt * warp;                      // the true mission clock, uncapped
 
     // slow microgravity drift of the astronaut (real time, not warped)
@@ -1974,12 +1975,21 @@
     // eclipse: does the ray toward the Sun hit the Earth?
     const sc = sunDir.dot(earthC);
     const miss = Math.sqrt(Math.max(0, earthC.lengthSq() - sc * sc));
-    const lit = sc <= 0 ? 1 : THREE.MathUtils.smoothstep(miss, RE - 12e3, RE + 12e3);
+    // Orbital sunset/sunrise: the light reaching the station skims the
+    // atmosphere first, so it dims gradually (refraction lets a little through
+    // even just below the limb) and reddens before it goes.
+    const h = sc <= 0 ? 1e9 : miss - RE;             // height of the sunlight ray's closest pass above the surface
+    // (widened beyond the physical ~100 km band so the change plays over a few
+    // seconds on screen instead of a single frame at high speed)
+    const lit = THREE.MathUtils.smoothstep(h, -60e3, 260e3);
+    const clear = THREE.MathUtils.smoothstep(h, 20e3, 400e3);
     sun.intensity = 3.4 * lit;
+    sun.color.copy(SUN_WHITE).lerp(SUN_RED, 1 - clear);
+    twilight = clear < 0.999 && sc > 0 && h > -150e3;
     sun.position.copy(sunDir).multiplyScalar(design.shadowDist);
     sunSprite.position.copy(sunDir).multiplyScalar(1.5e8);
     earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
-    nightFill.intensity = 0.03 + 0.5 * (1 - lit);
+    nightFill.intensity = 0.03 + 0.5 * (1 - lit) * (1 - lit);   // eases in as the last light goes
 
     // camera
     const ce = Math.cos(view.el);

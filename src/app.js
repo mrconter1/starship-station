@@ -1073,7 +1073,7 @@
     g.add(body);
     const m = (geo, mt, parent) => { const o = new THREE.Mesh(geo, mt); parent.add(o); return o; };
     m(new THREE.BoxGeometry(2.6, 2.6, 2.6), goldMat, body);
-    for (const sx of [-1, 1]) m(new THREE.BoxGeometry(3.2, 0.06, 1.8), pvMat, body).position.set(sx * 3.0, 0.4, 0);
+    const panels = [-1, 1].map(sx => { const pm = m(new THREE.BoxGeometry(3.2, 0.06, 1.8), pvMat, body); pm.position.set(sx * 2.9, 0.4, 0); pm.userData.sx = sx; return pm; });
     m(new THREE.ConeGeometry(0.6, 1.2, 16, 1, true), steelMat, body).position.y = 1.9;
     const plume = m(new THREE.ConeGeometry(1.0, 9, 16, 1, true).translate(0, -4.5, 0).rotateX(P), plumeMat.clone(), body);
     plume.position.y = 2.5;
@@ -1095,7 +1095,7 @@
     tag.center.set(0.5, -0.4);
     tag.renderOrder = 10;
     g.add(tag);
-    return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null, tag, tagCanvas, tagTex, tagKg: -1 };
+    return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null, tag, tagCanvas, tagTex, tagKg: -1, panels };
   }
   const _Y = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
   function setLink(mesh, from, to, len) {
@@ -1104,9 +1104,9 @@
     mesh.scale.set(1, Math.max(0.01, _a.length() / len), 1);
     mesh.quaternion.setFromUnitVectors(_Y, _a.normalize());
   }
-  function poseArm(T, tugM, grab) {        // grab: world point, or null for the folded arm
+  function poseArm(T, tugM, grab, stowF = 1) {   // grab: world point, or null for the folded arm (stowF 0 = stowed tight)
     const base = new THREE.Vector3(0, -1.45, 0).applyMatrix4(tugM);
-    const target = grab ? grab.clone() : new THREE.Vector3(1.1, -2.6, 0.9).applyMatrix4(tugM);
+    const target = grab ? grab.clone() : new THREE.Vector3().lerpVectors(new THREE.Vector3(0.5, -1.7, 0.9), new THREE.Vector3(1.1, -2.6, 0.9), stowF).applyMatrix4(tugM);
     const dir = new THREE.Vector3().subVectors(target, base);
     const d = THREE.MathUtils.clamp(dir.length(), 0.5, (AL1 + AL2) * 0.985);
     dir.normalize();
@@ -1341,6 +1341,7 @@
       return self.t;
     }
 
+    let deployT0 = 0, deployT1 = 0, stowLocal = null;
     if (key === 'module') {
       const it = newItem('single', built.moduleObj, new THREE.Matrix4(), null);
       const L = shipVisit('Station module', parked, [it]);
@@ -1357,8 +1358,19 @@
     shipLeave(L, L.tOpen + 1500);
     L.t1 = Math.max(tHub, L.tGone);
     clock = L.t1;
-    tug.t = clock;
-    const tugAppears = clock;                  // the tug rode up stowed on the hub
+    // the tug rode up folded on the side of the hub; it releases, unfolds and flies to its berth
+    stowLocal = new THREE.Matrix4().makeTranslation(-4, ro + 1.35, 0);
+    const stowM = new THREE.Matrix4().multiplyMatrices(built.place[0], stowLocal), sp = poseOf(stowM);
+    tug.p.copy(sp.p); tug.q.copy(sp.q); tug.p0.copy(sp.p); tug.q0.copy(sp.q);
+    tug.t = tHub;                              // starts as soon as the hub is in place, while the Starship leaves
+    const tugAppears = tHub;
+    wait(tug, 600, 'assembly tug releasing its launch latches from the hub');
+    deployT0 = tug.t;
+    wait(tug, 900, 'assembly tug unfolding its solar panels and robot arm');
+    deployT1 = tug.t;
+    rcsTo(tug, poseOf(new THREE.Matrix4().multiplyMatrices(built.place[0], new THREE.Matrix4().makeTranslation(-4, ro + 10, 0))).p, TUG.vRcs, 'assembly tug backing away from the hub');
+    goHome();
+    clock = Math.max(tug.t, clock);
     // 2-4: spoke segments
     for (let i = 0; i < built.segPlace.length; i += RING.spoke_segments_per_launch) {
       const n = Math.min(RING.spoke_segments_per_launch, built.segPlace.length - i), slots = slotsHex(n);
@@ -1420,7 +1432,8 @@
       const done = { mod: [], seg: [], node: [], single: [] };
       items.forEach(it => { if (isFinite(it.placedAt)) done[it.kind].push(it.placedAt); });
       Object.values(done).forEach(a => a.sort((x, y) => x - y));
-      return { launches, items, done, total, spin, tug, self, segPool, nodePool, holds, cal: calOf, tugAppears: built.rg ? tugAppears : Infinity };
+      return { launches, items, done, total, spin, tug, self, segPool, nodePool, holds, cal: calOf, tugAppears: built.rg ? tugAppears : Infinity,
+        deploy: built.rg ? { t0: deployT0, t1: deployT1, stowLocal } : null };
     }
   }
 
@@ -1529,6 +1542,8 @@
     T.g.visible = !!tugS;
     if (!tugS) T.arcLine.visible = false;
     let tugM = null, tugLabel = '', fuel = null;
+    const deployF = tl.deploy ? clamp01((t - tl.deploy.t0) / (tl.deploy.t1 - tl.deploy.t0)) : 1;
+    T.panels.forEach(pm => { const f = 0.12 + 0.88 * ease(deployF); pm.scale.x = f; pm.position.x = pm.userData.sx * (1.3 + 1.6 * f); });
     if (tugS) {
       tugM = new THREE.Matrix4().compose(tugS.p, tugS.q, new THREE.Vector3(1, 1, 1));
       T.body.position.copy(tugS.p); T.body.quaternion.copy(tugS.q);
@@ -1558,7 +1573,7 @@
       built.segMeshes.forEach(m => { m.visible = false; });
       built.nodeMeshes.forEach(m => { m.visible = false; });
     }
-    let grabPoint = null;
+    let grabPoint = null, hubW = null;
     for (const it of tl.items) {
       if (t < it.track[0].t || t >= it.placedAt && !!builtCache[build.key].rg) continue;
       let mode = it.track[0];
@@ -1573,8 +1588,16 @@
       else W = mode.m ? mode.m : new THREE.Matrix4();
       obj.visible = true;
       obj.matrix.copy(W);
+      if (it === tl.items[0]) hubW = W;
     }
     if (build.key === 'module' && t >= tl.total) built.moduleObj.matrix.identity();
+    if (!tugS && tl.deploy && hubW) {          // still stowed: riding on the side of the hub
+      const m4 = new THREE.Matrix4().multiplyMatrices(hubW, tl.deploy.stowLocal), pp = poseOf(m4);
+      T.g.visible = true; T.plume.visible = false; T.arcLine.visible = false;
+      T.body.position.copy(pp.p); T.body.quaternion.copy(pp.q);
+      T.tag.position.copy(pp.p);
+      poseArm(T, m4, null, 0);
+    }
     if (tugS) {
       const sg = tugS.seg;
       let grab = grabPoint;
@@ -1583,7 +1606,7 @@
         const folded = new THREE.Vector3(1.1, -2.6, 0.9).applyMatrix4(tugM);
         grab = folded.lerp(ahead, ease(clamp01(tugS.u * 1.6)));
       }
-      poseArm(T, tugM, grab);
+      poseArm(T, tugM, grab, ease(deployF));
       const arc = tugS.active ? tugS.seg.arc : null;   // dashed line: the orbital arc of the current transfer
       T.arcLine.visible = !!arc;
       if (arc && T.arcOf !== arc) {

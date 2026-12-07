@@ -113,16 +113,16 @@
     return m;
   }
   const M = {
-    solar: mat({ map: solarTex, roughness: 0.22, metalness: 0.35 }),
-    radiator: mat({ map: radiatorTex, roughness: 0.45, metalness: 0.0 }),
-    mmod: mat({ map: mmodTex, roughness: 0.92, metalness: 0.0 }),
-    dome: mat({ map: domeTex, roughness: 0.92, metalness: 0.0 }),
-    metal: mat({ color: 0x9ea4ab, roughness: 0.32, metalness: 0.85 }),
+    solar: mat({ map: solarTex, roughness: 0.22, metalness: 0.35, side: THREE.DoubleSide }),
+    radiator: mat({ map: radiatorTex, roughness: 0.45, metalness: 0.0, side: THREE.DoubleSide }),
+    mmod: mat({ map: mmodTex, roughness: 0.92, metalness: 0.0, side: THREE.DoubleSide }),
+    dome: mat({ map: domeTex, roughness: 0.92, metalness: 0.0, side: THREE.DoubleSide }),
+    metal: mat({ color: 0x9ea4ab, roughness: 0.32, metalness: 0.85, side: THREE.DoubleSide }),
     darkMetal: mat({ color: 0x3c4148, roughness: 0.5, metalness: 0.7 }),
     seam: mat({ color: 0xb9bec4, roughness: 0.4, metalness: 0.75 }),
     glass: mat({ color: 0xbfd3e6, roughness: 0.03, metalness: 0.0, transparent: true, opacity: 0.14, depthWrite: false }),
     well: mat({ color: 0x8d949c, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide }),
-    interior: mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.BackSide }),
+    interior: mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.DoubleSide }),
     frame: mat({ color: 0xaab1ba, roughness: 0.38, metalness: 0.7 }),
     hatch: mat({ color: 0x7d858f, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide }),
   };
@@ -159,7 +159,7 @@
   }
   M.mmod.alphaMap = holeMask(512, 2048, ro * P / 3, [0.5]);
   M.mmod.alphaTest = 0.5;
-  M.interiorWall = mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.BackSide,
+  M.interiorWall = mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.DoubleSide,
     alphaMap: holeMask(4096, 1024, 2 * P * ri, [0, 0.5, 1]), alphaTest: 0.5 });
 
   // ---------- merge many parts into one mesh per material ----------
@@ -502,7 +502,7 @@
     const nSeg = Math.ceil(rg.spokeLen / RING.spoke_segment_length_m), segLen = rg.spokeLen / nSeg;
     const segTube = new THREE.CylinderGeometry(RING.spoke_radius_m, RING.spoke_radius_m, segLen, 32, 1, true);
     const segJoint = new THREE.TorusGeometry(RING.spoke_radius_m + 0.02, 0.06, 8, 32).rotateX(P / 2).translate(0, -segLen / 2, 0);
-    const spokeMat = mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0 });
+    const spokeMat = mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
     const segPlace = [];
     for (let sI = 0; sI < nSeg; sI++) for (let j = 0; j < RING.spokes; j++) {
       segPlace.push(new THREE.Matrix4().makeRotationZ(rg.spokeAngle(j) - P / 2)

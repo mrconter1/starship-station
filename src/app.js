@@ -142,6 +142,21 @@
   // strip and the inner wall get an alpha mask with holes there, so the view
   // (and sunlight, via the shadow map) passes through the glass into the cabin.
   const WIN_R = 0.3, WIN_X = [-3, 0, 3];
+  function holeMaskAt(w, h, widthM, holes) {   // holes: [{ u, x, r }] in strip u and metres along the module
+    const t = canvasTexture(w, h, (g) => {
+      g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#000';
+      for (const { u, x, r } of holes) {
+        const v = 0.5 - x / L;
+        g.beginPath();
+        g.ellipse(u * w, (1 - v) * h, (r / widthM) * w, (r / L) * h, 0, 0, 2 * P);
+        g.fill();
+      }
+    }, 1, 1);
+    t.colorSpace = THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  }
   function holeMask(w, h, widthM, centersU) {
     const t = canvasTexture(w, h, (g) => {
       g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
@@ -161,6 +176,13 @@
   M.mmod.alphaTest = 0.5;
   M.interiorWall = mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.DoubleSide,
     alphaMap: holeMask(4096, 1024, 2 * P * ri, [0, 0.5, 1]), alphaTest: 0.5 });
+  // the roof hatch of the spoke-tip modules (design 3): a 0.9 m opening in the
+  // nadir (hub-facing) side, through the radiator strip and the inner wall
+  const ROOF_R = 0.9;
+  M.radiatorRoof = mat({ map: radiatorTex, roughness: 0.45, metalness: 0.0, side: THREE.DoubleSide,
+    alphaMap: holeMaskAt(512, 1024, ro * 2 * P / 3, [{ u: 0.5, x: 0, r: ROOF_R }]), alphaTest: 0.5 });
+  M.interiorWallRoof = mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.DoubleSide, alphaTest: 0.5,
+    alphaMap: holeMaskAt(4096, 1024, 2 * P * ri, [0, 0.5, 1].flatMap(u => WIN_X.map(x => ({ u, x, r: WIN_R }))).concat([{ u: 0.75, x: 0, r: ROOF_R }])) });
 
   // ---------- merge many parts into one mesh per material ----------
   function mergeByMaterial(group, castShadow = true) {
@@ -194,7 +216,7 @@
   }
 
   // ---------- one module at a given level of detail (seg = segments around the hull) ----------
-  function buildModule(seg, portTilt = 0) {
+  function buildModule(seg, portTilt = 0, roofPort = false) {
     const station = new THREE.Group();
     const add = (geo, material, parent = station) => addMesh(geo, material, parent);
     const s2 = Math.max(16, Math.round(seg * 2 / 3)), s3 = Math.max(16, Math.round(seg / 2));
@@ -204,7 +226,7 @@
     }
     const P = Math.PI;
     strip(P / 6, 2 * P / 3, M.solar);          // zenith 120 deg
-    strip(7 * P / 6, 2 * P / 3, M.radiator);   // nadir 120 deg
+    strip(7 * P / 6, 2 * P / 3, roofPort ? M.radiatorRoof : M.radiator);   // nadir 120 deg
     strip(-P / 6, P / 3, M.mmod);              // +z side
     strip(5 * P / 6, P / 3, M.mmod);           // -z side
 
@@ -295,13 +317,26 @@
     }
 
     // ---------- empty interior: bare pressure vessel wall, ring frames, stringers ----------
-    add(new THREE.CylinderGeometry(ri, ri, L, seg, 1, true).rotateZ(P / 2), M.interiorWall);
+    add(new THREE.CylinderGeometry(ri, ri, L, seg, 1, true).rotateZ(P / 2), roofPort ? M.interiorWallRoof : M.interiorWall);
     const nFrames = Math.round(L / H.frame_pitch_m);
     for (let i = 0; i <= nFrames; i++) {
-      add(new THREE.TorusGeometry(ri - 0.06, 0.06, seg >= 96 ? 8 : 6, seg).rotateY(P / 2), M.frame).position.x = -halfBarrel + i * H.frame_pitch_m;
+      const fx = -halfBarrel + i * H.frame_pitch_m;
+      if (roofPort && Math.abs(fx) < ROOF_R + 0.2) continue;   // the hatch collar carries these loads instead
+      add(new THREE.TorusGeometry(ri - 0.06, 0.06, seg >= 96 ? 8 : 6, seg).rotateY(P / 2), M.frame).position.x = fx;
+    }
+    if (roofPort) {                              // lined well through the wall, a collar and an open hatch
+      add(new THREE.CylinderGeometry(ROOF_R, ROOF_R, ro - ri + 0.1, s3, 1, true), M.well).position.y = -(ri + ro) / 2;
+      add(new THREE.TorusGeometry(ROOF_R + 0.08, 0.08, 8, s3).rotateX(P / 2), M.frame).position.y = -ri + 0.06;
+      const hinge = new THREE.Group();
+      hinge.position.set(-ROOF_R, -ri + 0.12, 0);
+      hinge.rotation.z = -1.75;                  // swung open into the cabin
+      station.add(hinge);
+      add(new THREE.CylinderGeometry(ROOF_R - 0.05, ROOF_R - 0.05, 0.08, s3).translate(ROOF_R - 0.05, 0, 0), M.hatch, hinge);
+      add(new THREE.BoxGeometry(0.5, 0.06, 0.06).translate(ROOF_R, 0.08, 0), M.metal, hinge);   // handle
     }
     for (let k = 0; k < 24; k++) {
       const a = (k + 0.5) * 2 * P / 24;           // half a step off, so none crosses a window
+      if (roofPort && Math.abs(a - 3 * P / 2) < 0.3) continue;
       const s = add(new THREE.BoxGeometry(L, 0.08, 0.04), M.frame);
       s.position.set(0, (ri - 0.04) * Math.sin(a), (ri - 0.04) * Math.cos(a));
       s.rotation.x = P / 2 - a;
@@ -471,20 +506,27 @@
       const m4 = new THREE.Matrix4().makeBasis(new THREE.Vector3(sn, -c, 0), new THREE.Vector3(c, sn, 0), new THREE.Vector3(0, 0, 1));
       place.push(m4.setPosition(rg.rc * c, rg.rc * sn, 0));
     }
-    const glow = [M.interior, M.interiorWall, M.frame, M.hatch, M.well];
-    const modInsts = [];
-    for (const mesh of template.children) {   // one instanced draw per material for all 25 modules
-      const material = mesh.material.clone();
-      if (glow.includes(mesh.material)) material.emissive = new THREE.Color(0x3a352c); // cabin lights, without 25 point lights
-      material.clipShadows = true;
-      stationMats.push(material);
-      const inst = new THREE.InstancedMesh(mesh.geometry, material, place.length);
-      place.forEach((m4, i) => inst.setMatrixAt(i, m4));
-      inst.castShadow = mesh.castShadow; inst.receiveShadow = true;
-      inst.computeBoundingSphere();
-      spin.add(inst);
-      modInsts.push(inst);
+    const glow = [M.interior, M.interiorWall, M.interiorWallRoof, M.frame, M.hatch, M.well];
+    function instancesOf(tpl, places) {        // one instanced draw per material
+      return tpl.children.map(mesh => {
+        const material = mesh.material.clone();
+        if (glow.includes(mesh.material)) material.emissive = new THREE.Color(0x3a352c); // cabin lights, without 25 point lights
+        material.clipShadows = true;
+        stationMats.push(material);
+        const inst = new THREE.InstancedMesh(mesh.geometry, material, Math.max(1, places.length));
+        places.forEach((m4, i) => inst.setMatrixAt(i, m4));
+        inst.count = places.length;
+        inst.castShadow = mesh.castShadow; inst.receiveShadow = true;
+        inst.computeBoundingSphere();
+        spin.add(inst);
+        return inst;
+      });
     }
+    // design 3's spoke-tip modules are a variant with a roof hatch where the spoke docks
+    const isTip = i => i > 0 && fill[i - 1].tipModule;
+    const tipTemplate = rg.tilted ? buildModule(48, rg.half, true) : null;
+    const modInsts = instancesOf(template, place.filter((m4, i) => !isTip(i)));
+    const tipInsts = tipTemplate ? instancesOf(tipTemplate, place.filter((m4, i) => isTip(i))) : [];
     // corner nodes (design 2 only), the four at the spoke tips first
     const nodeOrder = rg.tilted ? [] : [...Array(RING.spokes).keys()].map(a => a * perArc).concat(fill.filter(f => f.node >= 0).map(f => f.node));
     const nodeAt = k => new THREE.Matrix4().makeRotationZ(k * 2 * P / rg.N - P / 2)   // local +y radial (for the approach)
@@ -539,7 +581,7 @@
     person.position.set(1.0, Math.sqrt(ri * ri - z * z) - 0.93, z);
     crewHolder.add(person);
     spin.add(crewHolder);
-    return { rg, group, spin, template, place, fill, nodeOrder, modInsts, nodeInst, nodePlace, nodeGeo, nodeMat,
+    return { rg, group, spin, template, tipTemplate, tipInsts, place, fill, nodeOrder, modInsts, nodeInst, nodePlace, nodeGeo, nodeMat,
       segInsts, segPlace, segTube, segJoint, spokeMat, crewHolder, sidePorts };
   }
 
@@ -1439,8 +1481,9 @@
     // 7-30: ring modules, each followed by the node for its far end (from the rack)
     let rackTake = 0;
     built.fill.forEach((f, idx) => {
-      const it = newItem('mod', built.template, new THREE.Matrix4(), null);
+      const it = newItem('mod', f.tipModule ? built.tipTemplate : built.template, new THREE.Matrix4(), null);
       it.fillRef = f;
+      if (f.tipModule) it.set = 'tip';
       L = shipVisit(`Ring module ${idx + 1}`, docked, [it]);
       tug.t = Math.max(tug.t, L.tOpen);
       fetch(it, itemWorldInShip(it), true, 'the Starship bay');
@@ -1459,8 +1502,8 @@
 
     function finish(spin) {
       let total = clock + (spin ? spin.dur : 0);
-      const done = { mod: [], seg: [], node: [], single: [] };
-      items.forEach(it => { if (isFinite(it.placedAt)) done[it.kind].push(it.placedAt); });
+      const done = { mod: [], tip: [], seg: [], node: [], single: [] };
+      items.forEach(it => { if (isFinite(it.placedAt)) done[it.set || it.kind].push(it.placedAt); });
       Object.values(done).forEach(a => a.sort((x, y) => x - y));
       return { launches, items, done, total, spin, tug, self, segPool, nodePool, holds, cal: calOf, tugAppears: built.rg ? tugAppears : Infinity,
         deploy: built.rg ? { t0: deployT0, t1: deployT1, stowLocal } : null };
@@ -1507,6 +1550,7 @@
         }
         built.template.matrixAutoUpdate = false;
         root.add(built.template);
+        if (built.tipTemplate) { built.tipTemplate.matrixAutoUpdate = false; root.add(built.tipTemplate); }
       } else {
         built.moduleObj = moduleDesign.children[0];
         built.moduleObj.matrixAutoUpdate = false;
@@ -1533,12 +1577,13 @@
     const tl = build.tl, B = build.parts, built = builtCache[build.key];
     const count = arr => { let n = 0; while (n < arr.length && arr[n] <= t) n++; return n; };
     if (!!builtCache[build.key].rg) {
-      const nMod = count(tl.done.mod);
+      const nMod = count(tl.done.mod), nTip = count(tl.done.tip);
       built.modInsts.forEach(m => { m.count = nMod; });
+      built.tipInsts.forEach(m => { m.count = nTip; });
       built.nodeInst.count = count(tl.done.node);
       built.segInsts.forEach(m => { m.count = count(tl.done.seg); });
-      built.crewHolder.visible = nMod > 1 + built.fill.findIndex(f => f.k === 0);
-      if (built.sidePorts) built.sidePorts.visible = nMod >= 1 + RING.spokes;
+      built.crewHolder.visible = count([...tl.done.mod, ...tl.done.tip].sort((a, b) => a - b)) > 1 + built.fill.findIndex(f => f.k === 0);
+      if (built.sidePorts) built.sidePorts.visible = nTip >= RING.spokes;
       if (t < tl.spin.t0) ringSpin.rotation.z = spinAngle = 0;
       else if (t < tl.total) {             // spin-up by rim thrusters: rpm ramps linearly from 0
         const u = (t - tl.spin.t0) / tl.spin.dur, w = RING.spin_rpm[0] * 2 * P / 60;
@@ -1612,6 +1657,7 @@
     // items
     if (!!builtCache[build.key].rg) {
       built.template.visible = false;
+      if (built.tipTemplate) built.tipTemplate.visible = false;
       built.segMeshes.forEach(m => { m.visible = false; });
       built.nodeMeshes.forEach(m => { m.visible = false; });
     }
@@ -1748,12 +1794,14 @@
       const built = builtCache[build.key];
       if (build.parts) build.parts.root.visible = false;
       if (!!builtCache[build.key].rg) {
-        built.modInsts.forEach(m => { m.count = built.place.length; });
+        built.modInsts.forEach(m => { m.count = built.place.length - (built.tipTemplate ? RING.spokes : 0); });
+        built.tipInsts.forEach(m => { m.count = RING.spokes; });
         built.nodeInst.count = built.nodePlace.length;
         if (built.sidePorts) built.sidePorts.visible = true;
         built.segInsts.forEach(m => { m.count = built.segPlace.length; });
         built.crewHolder.visible = true;
         built.template.visible = false;
+        if (built.tipTemplate) built.tipTemplate.visible = false;
       } else {
         built.moduleObj.matrix.identity();
         crew.visible = true;

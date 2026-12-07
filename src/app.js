@@ -100,7 +100,7 @@
       g.beginPath(); g.moveTo(0, p); g.lineTo(w, p); g.stroke();
     }
     g.setLineDash([]); g.strokeStyle = 'rgba(120,110,95,0.6)'; g.lineWidth = 3; g.strokeRect(1, 1, w - 2, h - 2);
-  }, 1, 4);
+  }, 1, 5);   // 5 tiles over 13 m keeps the tile seams off the windows at -3, 0, 3
   const domeTex = mmodTex.clone(); domeTex.repeat.set(6, 1); domeTex.needsUpdate = true;
 
   // ---------- materials ----------
@@ -120,7 +120,8 @@
     metal: mat({ color: 0x9ea4ab, roughness: 0.32, metalness: 0.85 }),
     darkMetal: mat({ color: 0x3c4148, roughness: 0.5, metalness: 0.7 }),
     seam: mat({ color: 0xb9bec4, roughness: 0.4, metalness: 0.75 }),
-    glass: mat({ color: 0x06080c, roughness: 0.04, metalness: 0.9 }),
+    glass: mat({ color: 0xbfd3e6, roughness: 0.03, metalness: 0.0, transparent: true, opacity: 0.14, depthWrite: false }),
+    well: mat({ color: 0x8d949c, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide }),
     interior: mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.BackSide }),
     frame: mat({ color: 0xaab1ba, roughness: 0.38, metalness: 0.7 }),
     hatch: mat({ color: 0x7d858f, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide }),
@@ -154,7 +155,7 @@
     seam.position.set(0, (ro - 0.005) * Math.sin(th), (ro - 0.005) * Math.cos(th));
     seam.rotation.x = P / 2 - th;
   }
-  for (const x of [-halfBarrel, -halfBarrel / 2, 0, halfBarrel / 2, halfBarrel]) {
+  for (const x of [-halfBarrel, -4.5, -1.5, 1.5, 4.5, halfBarrel]) {   // clear of the windows at -3, 0, 3
     const band = add(new THREE.TorusGeometry(ro - 0.01, 0.028, 8, 128).rotateY(P / 2), M.seam);
     band.position.x = x;
   }
@@ -217,31 +218,56 @@
     }
   }
 
-  // ---------- windows on both side strips ----------
+  // ---------- windows: real openings through the hull and the inner wall ----------
+  // Placed between ring frames, at theta = 0 (+z) and theta = pi (-z). The hull
+  // strip and the inner wall get an alpha mask with holes there, so the view
+  // (and sunlight, via the shadow map) passes through the glass into the cabin.
+  const WIN_R = 0.3, WIN_X = [-3, 0, 3];
+  function holeMask(w, h, widthM, centersU) {
+    const t = canvasTexture(w, h, (g) => {
+      g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#000';
+      for (const u of centersU) for (const x of WIN_X) {
+        const v = 0.5 - x / L;                       // v runs from x = +L/2 (0) to -L/2 (1)
+        g.beginPath();
+        g.ellipse(u * w, (1 - v) * h, (WIN_R / widthM) * w, (WIN_R / L) * h, 0, 0, 2 * P);
+        g.fill();
+      }
+    }, 1, 1);
+    t.colorSpace = THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  }
+  M.mmod.alphaMap = holeMask(512, 2048, ro * P / 3, [0.5]);
+  M.mmod.alphaTest = 0.5;
+  M.interiorWall = mat({ color: 0xd5d9de, roughness: 0.8, metalness: 0.05, side: THREE.BackSide,
+    alphaMap: holeMask(4096, 1024, 2 * P * ri, [0, 0.5, 1]), alphaTest: 0.5 });
   for (const sgn of [1, -1]) {
-    for (const x of [-3.5, 0, 3.5]) {
+    for (const x of WIN_X) {
       const w = new THREE.Group();
-      w.position.set(x, 0, sgn * (ro + 0.004));
+      w.position.set(x, 0, sgn * ro);
       if (sgn < 0) w.rotation.y = P;
       station.add(w);
-      add(new THREE.CircleGeometry(0.24, 48), M.glass, w);
-      add(new THREE.RingGeometry(0.24, 0.31, 48), M.metal, w).position.z = 0.002;
+      add(new THREE.CircleGeometry(WIN_R, 48), M.glass, w).position.z = -0.12;      // pane sits in the wall
+      add(new THREE.RingGeometry(WIN_R, WIN_R + 0.07, 48), M.metal, w).position.z = 0.006;
+      add(new THREE.CylinderGeometry(WIN_R, WIN_R, ro - ri, 48, 1, true).rotateX(P / 2), M.well, w)
+        .position.z = -(ro - ri) / 2;                                                // window well
     }
   }
 
   // ---------- empty interior: bare pressure vessel wall, ring frames, stringers ----------
-  add(new THREE.CylinderGeometry(ri, ri, L, 96, 1, true).rotateZ(P / 2), M.interior);
+  add(new THREE.CylinderGeometry(ri, ri, L, 96, 1, true).rotateZ(P / 2), M.interiorWall);
   const nFrames = Math.round(L / H.frame_pitch_m);
   for (let i = 0; i <= nFrames; i++) {
     add(new THREE.TorusGeometry(ri - 0.06, 0.06, 8, 96).rotateY(P / 2), M.frame).position.x = -halfBarrel + i * H.frame_pitch_m;
   }
   for (let k = 0; k < 24; k++) {
-    const a = k * 2 * P / 24;
+    const a = (k + 0.5) * 2 * P / 24;           // half a step off, so none crosses a window
     const s = add(new THREE.BoxGeometry(L, 0.08, 0.04), M.frame);
     s.position.set(0, (ri - 0.04) * Math.sin(a), (ri - 0.04) * Math.cos(a));
     s.rotation.x = P / 2 - a;
   }
-  const interiorLight = new THREE.PointLight(0xfff3e0, 0, 16, 1.2);
+  const interiorLight = new THREE.PointLight(0xfff3e0, 12, 16, 1.2); // cabin lighting
   interiorLight.position.set(0, 0.5, -0.8);
   scene.add(interiorLight);
 
@@ -270,7 +296,7 @@
       geos.forEach(g => g.dispose());
       merged.computeBoundingSphere();
       const mesh = new THREE.Mesh(merged, material);
-      mesh.castShadow = castShadow; mesh.receiveShadow = true;
+      mesh.castShadow = castShadow && !material.transparent; mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
     }
@@ -331,7 +357,7 @@
     mergeByMaterial(parts, false);      // moving every frame, so it does not cast into the cached shadow map
     crew.add(parts);
   }
-  crew.position.set(1.2, 0.1, -1.3);
+  crew.position.set(0.3, 0, -1.0);
   scene.add(crew);
 
   // ---------- Starship V3 payload envelope ghost ----------
@@ -648,7 +674,7 @@
     cutaway = !cutaway;
     btnCut.setAttribute('aria-pressed', String(cutaway));
     for (const m of stationMats) m.clippingPlanes = cutaway ? [clipPlane] : [];
-    interiorLight.intensity = cutaway ? 30 : 0;
+    interiorLight.intensity = cutaway ? 30 : 12;
     shadowDirty = true;
     if (cutaway && view.r > 40) view.r = 26;
   });
@@ -735,8 +761,8 @@
 
     // slow microgravity drift of the astronaut (real time, not warped)
     const ts = now / 1000;
-    crew.position.set(1.2 + 0.25 * Math.sin(ts * 0.11), 0.1 + 0.12 * Math.sin(ts * 0.23 + 1.0), -1.3 + 0.1 * Math.sin(ts * 0.17));
-    crew.rotation.set(0.12 * Math.sin(ts * 0.13), 0.5 + 0.35 * Math.sin(ts * 0.07), 0.1 * Math.sin(ts * 0.19 + 2.0));
+    crew.position.set(0.3 + 0.25 * Math.sin(ts * 0.11), -0.1 + 0.1 * Math.sin(ts * 0.23 + 1.0), -1.0 + 0.1 * Math.sin(ts * 0.17));
+    crew.rotation.set(0.12 * Math.sin(ts * 0.13), 0.15 + 0.3 * Math.sin(ts * 0.07), 0.1 * Math.sin(ts * 0.19 + 2.0));
 
     if (bakeSteps.length) {
       bakeSteps.shift()();

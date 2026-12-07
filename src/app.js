@@ -1082,7 +1082,11 @@
     const a1 = m(link(AL1), armMat, g), a2 = m(link(AL2), armMat, g);
     const j0 = m(new THREE.SphereGeometry(0.26, 12, 8), armMat, g), j1 = m(new THREE.SphereGeometry(0.24, 12, 8), armMat, g);
     const grip = m(new THREE.BoxGeometry(0.6, 0.6, 0.45), goldMat, g);
-    return { g, body, plume, a1, a2, j0, j1, grip };
+    const arcLine = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(65 * 3), 3)),
+      new THREE.LineDashedMaterial({ color: 0x9fd0ff, dashSize: 2, gapSize: 1.5, transparent: true, opacity: 0.8 }));
+    arcLine.frustumCulled = false;
+    arcLine.visible = false;
+    return { g, body, plume, a1, a2, j0, j1, grip, arcLine, arcOf: null };
   }
   const _Y = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
   function setLink(mesh, from, to, len) {
@@ -1132,39 +1136,75 @@
     pushSeg(A, deg / slewRate(A), label, u => ({ p, q: new THREE.Quaternion().slerpQuaternions(q0, qq, ease(u)) }), slewCost(A, deg), 'slew');
     A.q.copy(q1);
   }
-  function rcsTo(A, p1, speed, label) {
+  // Relative motion near the station follows the Clohessy-Wiltshire (Hill)
+  // equations in the station's orbital frame: +x along the flight path,
+  // +y radial (up, away from Earth), +z orbit normal; n = orbital rate.
+  // Coasting objects drift on curved arcs; staying put away from the
+  // station's centre costs a little thrust all the time.
+  function cw(p0, v0, t) {
+    const n = OMEGA, s = Math.sin(n * t), c = Math.cos(n * t);
+    const r0 = p0.y, a0 = p0.x, c0 = p0.z, dr = v0.y, da = v0.x, dc = v0.z;
+    return {
+      p: new THREE.Vector3(
+        6 * (s - n * t) * r0 + a0 - (2 / n) * (1 - c) * dr + ((4 * s - 3 * n * t) / n) * da,
+        (4 - 3 * c) * r0 + (s / n) * dr + (2 / n) * (1 - c) * da,
+        c0 * c + (dc / n) * s),
+      v: new THREE.Vector3(
+        6 * n * (c - 1) * r0 - 2 * s * dr + (4 * c - 3) * da,
+        3 * n * s * r0 + c * dr + 2 * s * da,
+        -c0 * n * s + dc * c),
+    };
+  }
+  function cwStartVelocity(p0, p1, T) {      // velocity needed at p0 to coast to p1 in time T
+    const n = OMEGA, s = Math.sin(n * T), c = Math.cos(n * T);
+    const zero = cw(p0, new THREE.Vector3(), T).p;  // where we drift with no push
+    const er = p1.y - zero.y, ea = p1.x - zero.x;
+    const b11 = s / n, b12 = (2 / n) * (1 - c), b21 = -(2 / n) * (1 - c), b22 = (4 * s - 3 * n * T) / n;
+    const det = b11 * b22 - b12 * b21;
+    const dr = (er * b22 - b12 * ea) / det, da = (b11 * ea - b21 * er) / det;
+    const dc = (p1.z - p0.z * c) * n / s;
+    return new THREE.Vector3(da, dr, dc);
+  }
+  function rcsTo(A, p1, speed, label) {      // slow, actively controlled move on small thrusters
     const d = A.p.distanceTo(p1);
     if (d < 0.01) return;
-    const p0 = A.p.clone(), pp = p1.clone(), q = A.q.clone();
-    pushSeg(A, d / speed + 10, label, u => ({ p: new THREE.Vector3().lerpVectors(p0, pp, ease(u)), q }),
-      mass(A) * (1 - Math.exp(-2 * speed / VE)), 'rcs');
+    const p0 = A.p.clone(), pp = p1.clone(), q = A.q.clone(), dur = d / speed + 10;
+    const yAvg = Math.abs((p0.y + pp.y) / 2), zAvg = Math.abs((p0.z + pp.z) / 2);
+    const keep = dur * (3 * OMEGA * OMEGA * yAvg + OMEGA * OMEGA * zAvg + 2 * OMEGA * speed);   // fighting the drift
+    pushSeg(A, dur, label, u => ({ p: new THREE.Vector3().lerpVectors(p0, pp, ease(u)), q }),
+      mass(A) * (1 - Math.exp(-(2 * speed + keep) / VE)), 'rcs');
     A.p.copy(p1);
   }
-  function transfer(A, p1, label) {          // turn, burn, coast + flip, brake
-    const D = new THREE.Vector3().subVectors(p1, A.p), dist = D.length();
+  function transfer(A, p1, label) {          // two burns with an orbital-arc coast between them
+    const dist = A.p.distanceTo(p1);
     if (dist < 18) { rcsTo(A, p1, TUG.vRcs, label + ' (thrusters)'); return; }
-    D.normalize();
-    const minusY = new THREE.Vector3(0, -1, 0).applyQuaternion(A.q);
-    const qAcc = new THREE.Quaternion().setFromUnitVectors(minusY, D).multiply(A.q);
-    slewTo(A, qAcc, 'turning to burn');
-    const m = mass(A), acc = TUG.thrust / m, flipT = 180 / slewRate(A);
     const vmax = A.held > 0 ? TUG.vLoaded : TUG.vEmpty;
-    const vc = Math.min(vmax, dist / (flipT + 2 * vmax / acc));
-    const tb = vc / acc, sb = 0.5 * acc * tb * tb, coastT = (dist - 2 * sb) / vc;
-    const p0 = A.p.clone();
-    const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(qAcc);
-    const qBrake = new THREE.Quaternion().setFromAxisAngle(xAxis, P).multiply(qAcc);
-    const burnFuel = m * (1 - Math.exp(-vc / VE));
-    pushSeg(A, tb, label + ', burn', u => ({ p: p0.clone().addScaledVector(D, 0.5 * acc * (u * tb) ** 2), q: qAcc }), burnFuel, 'burn');
-    const flipFrac = Math.min(1, flipT / coastT);
-    pushSeg(A, coastT, label + ', coasting and flipping', u => ({
-      p: p0.clone().addScaledVector(D, sb + vc * u * coastT),
-      q: new THREE.Quaternion().slerpQuaternions(qAcc, qBrake, ease(clamp01(u / flipFrac))) }), slewCost(A, 180), 'coast');
-    pushSeg(A, tb, label + ', braking burn', u => {
-      const tt = u * tb;
-      return { p: p0.clone().addScaledVector(D, dist - sb + vc * tt - 0.5 * acc * tt * tt), q: qBrake };
-    }, burnFuel, 'burn');
-    A.p.copy(p1); A.q.copy(qBrake);
+    const qFor = (q, dir) => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0).applyQuaternion(q), dir).multiply(q);
+    let T = Math.max(dist / vmax, 90), dv1, dv2, q1, q2, slewT = 0;
+    for (let it = 0; it < 3; it++) {           // the coast must leave time to turn the stack between the burns
+      dv1 = cwStartVelocity(A.p, p1, T);
+      dv2 = cw(A.p, dv1, T).v.negate();
+      q1 = qFor(A.q, dv1.clone().normalize());
+      q2 = qFor(q1, dv2.clone().normalize());
+      slewT = THREE.MathUtils.radToDeg(q1.angleTo(q2)) / slewRate(A);
+      if (T >= slewT + 30) break;
+      T = slewT + 30;
+    }
+    const p0 = A.p.clone(), v0 = dv1.clone(), arc = { p0, v0, T };
+    slewTo(A, q1, 'turning to burn');
+    A.segs[A.segs.length - 1] && (A.segs[A.segs.length - 1].arc = arc);
+    const m = mass(A);
+    const f1 = m * (1 - Math.exp(-dv1.length() / VE)), f2 = m * (1 - Math.exp(-dv2.length() / VE));
+    const tb1 = dv1.length() * m / TUG.thrust, tb2 = dv2.length() * m / TUG.thrust;
+    pushSeg(A, tb1, label + `, burn ${(dv1.length() * 100).toFixed(0)} cm/s`, () => ({ p: p0, q: q1 }), f1, 'burn').arc = arc;
+    const turnFrac = Math.min(1, slewT / T);
+    pushSeg(A, T, label + ', coasting on an orbital arc', u => ({
+      p: cw(p0, v0, u * T).p,
+      q: new THREE.Quaternion().slerpQuaternions(q1, q2, ease(clamp01((u - (1 - turnFrac) * 0.5) / turnFrac))) }),
+      slewCost(A, THREE.MathUtils.radToDeg(q1.angleTo(q2))), 'coast').arc = arc;
+    const pe = p1.clone();
+    pushSeg(A, tb2, label + `, braking burn ${(dv2.length() * 100).toFixed(0)} cm/s`, () => ({ p: pe, q: q2 }), f2, 'burn').arc = arc;
+    A.p.copy(p1); A.q.copy(q2);
   }
   const poseOf = M4 => { const p = new THREE.Vector3(), q = new THREE.Quaternion(), s3 = new THREE.Vector3(); M4.decompose(p, q, s3); return { p, q }; };
   // where the tug holds each kind of item: modules and nodes from their +y side,
@@ -1381,7 +1421,7 @@
       const root = new THREE.Group();
       const S1 = buildShip(), T = buildTug();
       S1.ship.matrixAutoUpdate = false;
-      root.add(S1.ship, T.g);
+      root.add(S1.ship, T.g, T.arcLine);
       if (built.rg) {
         built.segMeshes = [];
         for (let i = 0; i < built.segPlace.length; i++) {
@@ -1461,6 +1501,7 @@
     // tug
     const T = B.tug, tugS = t >= tl.tugAppears ? actorAt(tl.tug, t) : null;
     T.g.visible = !!tugS;
+    if (!tugS) T.arcLine.visible = false;
     let tugM = null, tugLabel = '', fuel = null;
     if (tugS) {
       tugM = new THREE.Matrix4().compose(tugS.p, tugS.q, new THREE.Vector3(1, 1, 1));
@@ -1504,6 +1545,16 @@
         grab = folded.lerp(ahead, ease(clamp01(tugS.u * 1.6)));
       }
       poseArm(T, tugM, grab);
+      const arc = tugS.active ? tugS.seg.arc : null;   // dashed line: the orbital arc of the current transfer
+      T.arcLine.visible = !!arc;
+      if (arc && T.arcOf !== arc) {
+        T.arcOf = arc;
+        const pos = T.arcLine.geometry.attributes.position;
+        for (let i = 0; i <= 64; i++) { const q = cw(arc.p0, arc.v0, arc.T * i / 64).p; pos.setXYZ(i, q.x, q.y, q.z); }
+        pos.needsUpdate = true;
+        T.arcLine.geometry.computeBoundingSphere();
+        T.arcLine.computeLineDistances();
+      }
     }
     // label
     let phase = '';

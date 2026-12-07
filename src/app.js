@@ -437,8 +437,17 @@
     const template = buildModule(48);          // lighter mesh: 25 copies are drawn
     // instance order = assembly order: hub first, then ring modules 1..24
     const place = [new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0))];
-    for (let k = 0; k < RG.N; k++) {
-      const th = (k + 0.5) * 2 * P / RG.N, c = Math.cos(th), sn = Math.sin(th);
+    // The ring grows as four arcs, out from the spoke tips at both ends, so
+    // everything is always attached to the structure. A module added at an arc
+    // end brings the next corner node; the last module of each arc closes it.
+    const perArc = RG.N / RING.spokes, fill = [];
+    for (let s2 = 0; s2 < perArc; s2++) for (let a = 0; a < RING.spokes; a++) {
+      const left = s2 % 2 === 0, m = left ? s2 / 2 : perArc - 1 - (s2 - 1) / 2, k = a * perArc + m;
+      fill.push({ k, left, node: s2 === perArc - 1 ? -1 : (left ? k + 1 : k),
+        tip: left ? a * perArc : ((a + 1) * perArc) % RG.N });
+    }
+    for (const f of fill) {
+      const th = (f.k + 0.5) * 2 * P / RG.N, c = Math.cos(th), sn = Math.sin(th);
       const m4 = new THREE.Matrix4().makeBasis(new THREE.Vector3(sn, -c, 0), new THREE.Vector3(c, sn, 0), new THREE.Vector3(0, 0, 1));
       place.push(m4.setPosition(RG.rc * c, RG.rc * sn, 0));
     }
@@ -457,10 +466,10 @@
       modInsts.push(inst);
     }
     // corner nodes, the four at the spoke tips first
-    const tipEvery = RG.N / RING.spokes;
-    const nodeOrder = [...Array(RG.N).keys()].sort((a, b) => (a % tipEvery !== 0) - (b % tipEvery !== 0) || a - b);
-    const nodePlace = nodeOrder.map(k => new THREE.Matrix4().makeTranslation(
-      RG.rv * Math.cos(k * 2 * P / RG.N), RG.rv * Math.sin(k * 2 * P / RG.N), 0));
+    const nodeOrder = [...Array(RING.spokes).keys()].map(a => a * perArc).concat(fill.filter(f => f.node >= 0).map(f => f.node));
+    const nodeAt = k => new THREE.Matrix4().makeRotationZ(k * 2 * P / RG.N - P / 2)   // local +y radial (for the approach)
+      .setPosition(RG.rv * Math.cos(k * 2 * P / RG.N), RG.rv * Math.sin(k * 2 * P / RG.N), 0);
+    const nodePlace = nodeOrder.map(nodeAt);
     const nodeGeo = new THREE.SphereGeometry(RING.node_radius_m, 32, 16);
     const nodeMat = mat({ map: domeTex, roughness: 0.92, metalness: 0 });
     const nodeInst = new THREE.InstancedMesh(nodeGeo, nodeMat, RG.N);
@@ -496,7 +505,7 @@
     person.position.set(1.0, Math.sqrt(ri * ri - z * z) - 0.93, z);
     crewHolder.add(person);
     spin.add(crewHolder);
-    return { group, spin, template, place, modInsts, nodeInst, nodePlace, nodeGeo, nodeMat,
+    return { group, spin, template, place, fill, nodeOrder, modInsts, nodeInst, nodePlace, nodeGeo, nodeMat,
       segInsts, segPlace, segTube, segJoint, spokeMat, crewHolder };
   }
 
@@ -960,14 +969,21 @@
   window.addEventListener('popstate', routeFromHash);
 
   // ---------- construction playback ----------
-  // Every launch: a Starship climbs up from Earth and parks near the station,
-  // opens its payload doors, a free-flying tug reaches in with its robot arm,
-  // lifts the payload out, carries it over and docks it (or places each item of
-  // a bundle), then the tug returns and the ship leaves. The ring then spins up.
-  // State is a pure function of the timeline position, so scrubbing works both ways.
+  // Planned in real seconds with simple, honest physics, then played back
+  // faster. Each Starship makes a slow proximity approach and docks at the hub
+  // (the first one parks and the hub flies itself out). A free-flying assembly
+  // tug with a robot arm moves every part: it turns the whole stack before a
+  // burn, burns, coasts while it flips 180 degrees (a loaded stack turns
+  // slowly), brakes, then creeps in on small thrusters and berths. Propellant
+  // follows the rocket equation; the tug tops up from every Starship. The
+  // ring is finally spun up by thrusters on the rim. Everything is a pure
+  // function of time, so the slider scrubs both ways.
   const ease = u => u * u * (3 - 2 * u);
   const clamp01 = u => Math.min(1, Math.max(0, u));
-  const seg = (t, a, b) => clamp01((t - a) / (b - a));
+  const G0 = 9.80665;
+  const TUG = { dry: 6000, tank: 600, isp: 310, thrust: 1780, vEmpty: 0.8, vLoaded: 0.3, vRcs: 0.1, vFinal: 0.04,
+    slewEmpty: 3.0, slewLoaded: 0.5, reach: 5.0 };
+  const VE = TUG.isp * G0;
   const steelMat = new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.9, roughness: 0.3, side: THREE.DoubleSide });
   const tileMat = new THREE.MeshStandardMaterial({ color: 0x17181a, metalness: 0.2, roughness: 0.85 });
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xc9a227, metalness: 0.9, roughness: 0.35 });
@@ -980,24 +996,23 @@
     const ship = new THREE.Group(), R = 4.5;
     const m = (geo, mt, parent = ship) => { const o = new THREE.Mesh(geo, mt); parent.add(o); return o; };
     m(new THREE.CylinderGeometry(R, R, 30, 48), steelMat).position.y = 15;
-    m(new THREE.CylinderGeometry(R, R, 18, 48, 1, true, P / 2, P), steelMat).position.y = BAY_Y;   // lower half of the bay
-    m(new THREE.CircleGeometry(R, 48).rotateX(-P / 2), steelMat).position.y = 30.02;               // bay floor
-    m(new THREE.CircleGeometry(R, 48).rotateX(P / 2), steelMat).position.y = 47.98;                // bay ceiling
+    m(new THREE.CylinderGeometry(R, R, 18, 48, 1, true, P / 2, P), steelMat).position.y = BAY_Y;
+    m(new THREE.CircleGeometry(R, 48).rotateX(-P / 2), steelMat).position.y = 30.02;
+    m(new THREE.CircleGeometry(R, 48).rotateX(P / 2), steelMat).position.y = 47.98;
     const nose = [];
-    for (let i = 0; i <= 16; i++) nose.push(new THREE.Vector2(R * Math.sqrt(1 - (i / 16) ** 2) + 0.001, 48 + 9 * (1 - Math.cos(i / 16 * P / 2)) * 1.0));
+    for (let i = 0; i <= 16; i++) nose.push(new THREE.Vector2(R * Math.sqrt(1 - (i / 16) ** 2) + 0.001, 48 + 9 * (1 - Math.cos(i / 16 * P / 2))));
     m(new THREE.LatheGeometry(nose, 48), steelMat);
-    m(new THREE.CylinderGeometry(R + 0.03, R + 0.03, 48, 48, 1, true, P / 2 + 0.3, P - 0.6), tileMat).position.y = 24; // heat shield on the belly
+    m(new THREE.CylinderGeometry(R + 0.03, R + 0.03, 48, 48, 1, true, P / 2 + 0.3, P - 0.6), tileMat).position.y = 24;
     for (const sx of [-1, 1]) {
-      m(new THREE.BoxGeometry(3.6, 9, 0.25), tileMat).position.set(sx * (R + 1.7), 6, -1.2);       // aft flaps
-      m(new THREE.BoxGeometry(2.0, 5, 0.2), tileMat).position.set(sx * (R * 0.75 + 1.0), 51.5, -1.4); // forward flaps
+      m(new THREE.BoxGeometry(3.6, 9, 0.25), tileMat).position.set(sx * (R + 1.7), 6, -1.2);
+      m(new THREE.BoxGeometry(2.0, 5, 0.2), tileMat).position.set(sx * (R * 0.75 + 1.0), 51.5, -1.4);
     }
     for (let i = 0; i < 3; i++) {
       const a = i * 2 * P / 3;
       m(new THREE.ConeGeometry(1.1, 2.4, 24, 1, true), steelMat).position.set(1.6 * Math.cos(a), -1.1, 1.6 * Math.sin(a));
     }
-    const plume = m(new THREE.ConeGeometry(3.2, 26, 24, 1, true).translate(0, -13, 0).rotateX(P), plumeMat);
+    const plume = m(new THREE.ConeGeometry(3.2, 26, 24, 1, true).translate(0, -13, 0), plumeMat.clone());
     plume.position.y = -2.2;
-    plume.rotation.x = P;                 // widen away from the engines
     const doors = [];
     for (const side of [1, -1]) {
       const pivot = new THREE.Group();
@@ -1008,52 +1023,127 @@
     }
     return { ship, doors, plume };
   }
-  const L1 = 4.2, L2 = 4.2;
+  // assembly tug: thrust along local -y (it pushes the payload held below it),
+  // main engine exhaust out of the +y face, arm on the -y face
+  const AL1 = 2.6, AL2 = 2.6;
   function buildTug() {
     const g = new THREE.Group(), body = new THREE.Group();
     g.add(body);
     const m = (geo, mt, parent) => { const o = new THREE.Mesh(geo, mt); parent.add(o); return o; };
-    m(new THREE.BoxGeometry(2.4, 2.4, 2.0), goldMat, body);
-    for (const sx of [-1, 1]) m(new THREE.BoxGeometry(2.8, 1.5, 0.06), pvMat, body).position.set(sx * 2.7, 0, 0.4);
-    const link = L => new THREE.CylinderGeometry(0.16, 0.16, L, 12).translate(0, L / 2, 0);
-    const a1 = m(link(L1), armMat, g), a2 = m(link(L2), armMat, g);
-    const j0 = m(new THREE.SphereGeometry(0.3, 12, 8), armMat, g), j1 = m(new THREE.SphereGeometry(0.28, 12, 8), armMat, g);
-    const grip = m(new THREE.BoxGeometry(0.7, 0.7, 0.5), goldMat, g);
-    return { g, body, a1, a2, j0, j1, grip };
+    m(new THREE.BoxGeometry(2.6, 2.6, 2.6), goldMat, body);
+    for (const sx of [-1, 1]) m(new THREE.BoxGeometry(3.2, 0.06, 1.8), pvMat, body).position.set(sx * 3.0, 0.4, 0);
+    m(new THREE.ConeGeometry(0.6, 1.2, 16, 1, true), steelMat, body).position.y = 1.9;
+    const plume = m(new THREE.ConeGeometry(1.0, 9, 16, 1, true).translate(0, -4.5, 0).rotateX(P), plumeMat.clone(), body);
+    plume.position.y = 2.5;
+    for (const [x, z] of [[1.35, 1.35], [-1.35, 1.35], [1.35, -1.35], [-1.35, -1.35]]) m(new THREE.BoxGeometry(0.3, 0.3, 0.3), steelMat, body).position.set(x, 1.0, z);
+    const link = L => new THREE.CylinderGeometry(0.14, 0.14, L, 12).translate(0, L / 2, 0);
+    const a1 = m(link(AL1), armMat, g), a2 = m(link(AL2), armMat, g);
+    const j0 = m(new THREE.SphereGeometry(0.26, 12, 8), armMat, g), j1 = m(new THREE.SphereGeometry(0.24, 12, 8), armMat, g);
+    const grip = m(new THREE.BoxGeometry(0.6, 0.6, 0.45), goldMat, g);
+    return { g, body, plume, a1, a2, j0, j1, grip };
   }
-  const _Y = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
+  const _Y = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
   function setLink(mesh, from, to, len) {
     _a.subVectors(to, from);
     mesh.position.copy(from);
-    mesh.scale.set(1, _a.length() / len, 1);
+    mesh.scale.set(1, Math.max(0.01, _a.length() / len), 1);
     mesh.quaternion.setFromUnitVectors(_Y, _a.normalize());
   }
-  function poseTug(T, bodyPos, grab) {    // body position; grab = world point the gripper reaches (or null = folded)
-    T.body.position.copy(bodyPos);
-    const base = _b.copy(bodyPos).add(_p.set(0, 0, -1.1));
-    const target = grab ? _e.copy(grab) : _e.copy(base).add(_p.set(1.6, 0.4, -2.2));
-    const dir = _a.subVectors(target, base);
-    const d = THREE.MathUtils.clamp(dir.length(), 0.6, (L1 + L2) * 0.985);
+  function poseArm(T, tugM, grab) {        // grab: world point, or null for the folded arm
+    const base = new THREE.Vector3(0, -1.45, 0).applyMatrix4(tugM);
+    const target = grab ? grab.clone() : new THREE.Vector3(1.1, -2.6, 0.9).applyMatrix4(tugM);
+    const dir = new THREE.Vector3().subVectors(target, base);
+    const d = THREE.MathUtils.clamp(dir.length(), 0.5, (AL1 + AL2) * 0.985);
     dir.normalize();
-    const tgt = target.copy(base).addScaledVector(dir, d);
-    const along = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - along * along));
-    const pole = _p.set(1, 0.3, 0).addScaledVector(dir, -dir.dot(_p.set(1, 0.3, 0))).normalize();
-    const elbow = new THREE.Vector3().copy(base).addScaledVector(dir, along).addScaledVector(pole, h);
-    setLink(T.a1, base, elbow, L1);
-    setLink(T.a2, elbow, tgt, L2);
+    const tgt = base.clone().addScaledVector(dir, d);
+    const along = (AL1 * AL1 - AL2 * AL2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, AL1 * AL1 - along * along));
+    const side = new THREE.Vector3(1, 0, 0).transformDirection(tugM);
+    const pole = side.addScaledVector(dir, -dir.dot(side)).normalize();
+    const elbow = base.clone().addScaledVector(dir, along).addScaledVector(pole, h);
+    setLink(T.a1, base, elbow, AL1); setLink(T.a2, elbow, tgt, AL2);
     T.j0.position.copy(base); T.j1.position.copy(elbow); T.grip.position.copy(tgt);
   }
 
-  // timeline -------------------------------------------------------------
-  const PH = { arrive: 3, open: 1.5, reach: 2, extract: 1.5, transfer: 4, release: 2 };
+  // ---- planner ----------------------------------------------------------
+  // An actor (the tug, or a module flying itself) records time segments; each
+  // segment knows how to evaluate position, attitude and propellant at time t.
+  function makeActor(pos, quat, opts) {
+    return { t: 0, p: pos.clone(), q: quat.clone(), p0: pos.clone(), q0: quat.clone(), fuel: opts.fuel ?? 0, fuel0: opts.fuel ?? 0, dry: opts.dry, held: 0, segs: [], ...opts };
+  }
+  const mass = A => A.dry + A.fuel + A.held;
+  function pushSeg(A, dur, label, evalFn, fuelUse = 0, kind = 'hold') {
+    const s = { t0: A.t, t1: A.t + Math.max(dur, 0.001), label, eval: evalFn, f0: A.fuel, f1: A.fuel - fuelUse, kind };
+    A.segs.push(s); A.t = s.t1; A.fuel = s.f1;
+    return s;
+  }
+  function slewRate(A) { return A.held > 0 ? THREE.MathUtils.lerp(TUG.slewEmpty, TUG.slewLoaded, Math.min(1, A.held / 40000)) : TUG.slewEmpty; }
+  function slewCost(A, deg) { return 0.0004 * (mass(A) / 1000) * deg; }
+  function wait(A, dur, label, refuelTo) {
+    const p = A.p.clone(), q = A.q.clone();
+    const s = pushSeg(A, dur, label, () => ({ p, q }));
+    if (refuelTo != null) { s.f1 = refuelTo; A.fuel = refuelTo; }
+  }
+  function slewTo(A, q1, label) {
+    const deg = THREE.MathUtils.radToDeg(A.q.angleTo(q1));
+    if (deg < 0.5) { A.q.copy(q1); return; }
+    const p = A.p.clone(), q0 = A.q.clone(), qq = q1.clone();
+    pushSeg(A, deg / slewRate(A), label, u => ({ p, q: new THREE.Quaternion().slerpQuaternions(q0, qq, ease(u)) }), slewCost(A, deg), 'slew');
+    A.q.copy(q1);
+  }
+  function rcsTo(A, p1, speed, label) {
+    const d = A.p.distanceTo(p1);
+    if (d < 0.01) return;
+    const p0 = A.p.clone(), pp = p1.clone(), q = A.q.clone();
+    pushSeg(A, d / speed + 10, label, u => ({ p: new THREE.Vector3().lerpVectors(p0, pp, ease(u)), q }),
+      mass(A) * (1 - Math.exp(-2 * speed / VE)), 'rcs');
+    A.p.copy(p1);
+  }
+  function transfer(A, p1, label) {          // turn, burn, coast + flip, brake
+    const D = new THREE.Vector3().subVectors(p1, A.p), dist = D.length();
+    if (dist < 18) { rcsTo(A, p1, TUG.vRcs, label + ' (thrusters)'); return; }
+    D.normalize();
+    const minusY = new THREE.Vector3(0, -1, 0).applyQuaternion(A.q);
+    const qAcc = new THREE.Quaternion().setFromUnitVectors(minusY, D).multiply(A.q);
+    slewTo(A, qAcc, 'turning to burn');
+    const m = mass(A), acc = TUG.thrust / m, flipT = 180 / slewRate(A);
+    const vmax = A.held > 0 ? TUG.vLoaded : TUG.vEmpty;
+    const vc = Math.min(vmax, dist / (flipT + 2 * vmax / acc));
+    const tb = vc / acc, sb = 0.5 * acc * tb * tb, coastT = (dist - 2 * sb) / vc;
+    const p0 = A.p.clone();
+    const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(qAcc);
+    const qBrake = new THREE.Quaternion().setFromAxisAngle(xAxis, P).multiply(qAcc);
+    const burnFuel = m * (1 - Math.exp(-vc / VE));
+    pushSeg(A, tb, label + ', burn', u => ({ p: p0.clone().addScaledVector(D, 0.5 * acc * (u * tb) ** 2), q: qAcc }), burnFuel, 'burn');
+    const flipFrac = Math.min(1, flipT / coastT);
+    pushSeg(A, coastT, label + ', coasting and flipping', u => ({
+      p: p0.clone().addScaledVector(D, sb + vc * u * coastT),
+      q: new THREE.Quaternion().slerpQuaternions(qAcc, qBrake, ease(clamp01(u / flipFrac))) }), slewCost(A, 180), 'coast');
+    pushSeg(A, tb, label + ', braking burn', u => {
+      const tt = u * tb;
+      return { p: p0.clone().addScaledVector(D, dist - sb + vc * tt - 0.5 * acc * tt * tt), q: qBrake };
+    }, burnFuel, 'burn');
+    A.p.copy(p1); A.q.copy(qBrake);
+  }
+  const poseOf = M4 => { const p = new THREE.Vector3(), q = new THREE.Quaternion(), s3 = new THREE.Vector3(); M4.decompose(p, q, s3); return { p, q }; };
+  // where the tug holds each kind of item: modules and nodes from their +y side,
+  // spoke segments (14.5 m long, lying lengthwise in the bay) from their side (+x)
+  const GRAB_DIR = k => (k === 'seg' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
+  const GRAB_ROT = k => (k === 'seg' ? new THREE.Matrix4().makeRotationZ(-P / 2) : new THREE.Matrix4());
+  const RAD = k => ({ mod: 3.8, single: 3.8, seg: RING.spoke_radius_m, node: RING.node_radius_m })[k];
+  const holdM = (k, d) => new THREE.Matrix4().makeTranslation(GRAB_DIR(k).multiplyScalar(d)).multiply(GRAB_ROT(k));
+  const tugFrom = (M4, k, d) => new THREE.Matrix4().copy(M4).multiply(holdM(k, d));
+  const offsetY = (M4, d) => new THREE.Matrix4().copy(M4).multiply(new THREE.Matrix4().makeTranslation(0, d, 0));
+
   const SHIP_IN = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))
-    .setPosition(0, BAY_Y, 0);            // payload frame inside the bay: its x along the ship axis, its y toward the doors
-  function slotsHex(n) {                  // tubes along the bundle x axis, packed in the y-z plane
+    .setPosition(0, BAY_Y, 0);            // payload frame in the bay: its x along the ship, its +y out through the doors
+  function slotsHex(n) {
     const out = [new THREE.Vector3(0, 0, 0)];
     for (let i = 0; i < 6; i++) out.push(new THREE.Vector3(0, 2.15 * Math.sin(i * P / 3), 2.15 * Math.cos(i * P / 3)));
-    return out.slice(0, n).map(v => new THREE.Matrix4().makeRotationZ(-P / 2).setPosition(v));
+    // segments lie along the bay; their own +y (outward along the spoke) points out through the doors
+    // a segment's axis (its y) lies along the bay; its side (x) faces the doors, where the tug grips it
+    return out.slice(0, n).map(v => new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1)).setPosition(v));
   }
-  function slotsNodes(n) {                // 4 spheres per layer, layers along x
+  function slotsNodes(n) {
     const out = [];
     for (let i = 0; i < n; i++) {
       const layer = Math.floor(i / 4), q = i % 4;
@@ -1061,64 +1151,184 @@
     }
     return out;
   }
+  const ARRIVE = 2700, DOCK = 300, DOORS = 300, LEAVE = 900, GRAPPLE = 300, REFUEL = 900, BERTH = 600, SPINUP = 5400;
+
   function makeTimeline(key, built) {
-    const launches = [];
-    const parkRing = new THREE.Vector3(88, 42, 40), parkModule = new THREE.Vector3(18, 26, 10);
-    const park = key === 'ring' ? parkRing : parkModule;
-    const home = key === 'ring' ? new THREE.Vector3(14, 14, 18) : new THREE.Vector3(12, -12, 12);
-    const add = (label, kind, items, multi) => launches.push({ label, kind, items, multi });
+    const c = Math.SQRT1_2;
+    const docked = new THREE.Matrix4().makeBasis(new THREE.Vector3(-c, c, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(c, c, 0))
+      .setPosition(0, 0, -(totalLength / 2 + 57));                   // nose on the hub's lower port, doors facing a gap between spokes
+    const parked = new THREE.Matrix4().copy(docked).premultiply(new THREE.Matrix4().makeTranslation(-35, -25, -40));
+    const homeM = new THREE.Matrix4().makeRotationX(P).setPosition(0, 0, totalLength / 2 + 6);   // tug berth above the hub
+    const launches = [], items = [], segPool = [], nodePool = [], rackSlots = [];
+    const tug = makeActor(new THREE.Vector3().setFromMatrixPosition(homeM), new THREE.Quaternion().setFromRotationMatrix(homeM),
+      { dry: TUG.dry, fuel: TUG.tank });
+    const ships = [];
+    let clock = 0;
+    const KG = { mod: dryMass * 1000, single: dryMass * 1000, seg: RING.spoke_segment_mass_t * 1000, node: RING.node_mass_t * 1000 };
+    const newItem = (kind, obj, slot, launch) => {
+      const it = { kind, obj, slot, launch, track: [], placedAt: Infinity, target: null };
+      items.push(it); return it;
+    };
+    // a ship visit: arrive, dock, open; returns when the tug may start
+    function shipVisit(label, shipPose, contents) {
+      const L = { label, t0: clock, pose: shipPose, items: contents };
+      L.tDocked = L.t0 + ARRIVE + DOCK;
+      L.tOpen = L.tDocked + DOORS;
+      launches.push(L);
+      contents.forEach(it => { it.launch = L; it.track.push({ t: L.t0, mode: 'ship' }); });
+      return L;
+    }
+    function shipLeave(L, t) { L.tClose = t; L.tGone = t + DOORS + LEAVE; }
+    function itemWorldInShip(it) { return new THREE.Matrix4().multiplyMatrices(it.launch.pose, SHIP_IN).multiply(it.slot); }
+    // the tug fetches an item (from a ship bay or from where it sits) and installs it at `target`
+    function fetch(it, fromM, refuel, label) {
+      const d = RAD(it.kind) + TUG.reach;
+      const grabM = tugFrom(fromM, it.kind, d), pre = tugFrom(fromM, it.kind, d + 9);
+      const gp = poseOf(grabM), pp = poseOf(pre);
+      transfer(tug, pp.p, `tug flying to ${label}`);
+      slewTo(tug, gp.q, 'tug turning to line up');
+      rcsTo(tug, gp.p, TUG.vFinal, 'tug creeping in');
+      wait(tug, GRAPPLE, 'robot arm grappling');
+      tug.segs[tug.segs.length - 1].grabbing = it;
+      it.track.push({ t: tug.t, mode: 'tug' });
+      tug.held = KG[it.kind];
+      if (refuel) wait(tug, REFUEL, 'tug refuelling from the Starship', TUG.tank);
+      rcsTo(tug, poseOf(tugFrom(fromM, it.kind, d + 22)).p, TUG.vRcs, 'pulling it clear');
+    }
+    function install(it, target, label, finalKind = 'placed') {
+      const d = RAD(it.kind) + TUG.reach;
+      const tugAt = tugFrom(target, it.kind, d), app = tugFrom(target, it.kind, d + 14);
+      const ap = poseOf(app), tp = poseOf(tugAt);
+      const way = ap.p.clone().add(new THREE.Vector3(0, 0, 24));
+      transfer(tug, way, `carrying ${label}`);
+      slewTo(tug, tp.q, 'turning the stack to its docking attitude');
+      rcsTo(tug, ap.p, TUG.vRcs, 'descending on thrusters');
+      rcsTo(tug, tp.p, TUG.vFinal, 'final approach');
+      wait(tug, BERTH, finalKind === 'placed' ? 'berthing and bolting' : 'stowing on the rack');
+      it.track.push({ t: tug.t, mode: 'fixed', m: target.clone() });
+      if (finalKind === 'placed') it.placedAt = tug.t;
+      tug.held = 0;
+      rcsTo(tug, poseOf(tugFrom(target, it.kind, d + 10)).p, TUG.vRcs, 'backing off');
+    }
+    function goHome() {
+      const h = poseOf(homeM);
+      transfer(tug, h.p.clone().add(new THREE.Vector3(0, 0, 6)), 'tug returning');
+      slewTo(tug, h.q, 'tug turning');
+      rcsTo(tug, h.p, TUG.vRcs, 'tug parking');
+    }
+    // a module that flies itself out of the bay to its place (hub, single module)
+    let self = null;
+    function selfDeploy(it, target, L) {
+      const from = itemWorldInShip(it), fp = poseOf(from), tp = poseOf(target);
+      self = makeActor(fp.p, fp.q, { dry: KG[it.kind], fuel: 400, t: L.tOpen });
+      self.t = L.tOpen;
+      self.held = 1;                          // slow, heavy turning
+      rcsTo(self, poseOf(offsetY(from, 22)).p, TUG.vRcs, 'module backing out on its own thrusters');
+      transfer(self, tp.p.clone().add(new THREE.Vector3(0, 0, 30)), 'module flying itself to its place');
+      slewTo(self, tp.q, 'module turning');
+      rcsTo(self, tp.p, TUG.vRcs, 'module settling into place');
+      it.track.push({ t: self.t0 = L.tOpen, mode: 'self' });
+      it.track.push({ t: self.t, mode: 'fixed', m: target.clone() });
+      it.placedAt = self.t;
+      return self.t;
+    }
+
     if (key === 'module') {
-      add('Station module', 'single', [{ obj: built.moduleObj, slot: new THREE.Matrix4(), target: new THREE.Matrix4(), kind: 'single', idx: 0 }], false);
-    } else {
-      add('Hub module', 'mod', [{ obj: built.template, slot: new THREE.Matrix4(), target: built.place[0], kind: 'mod', idx: 0 }], false);
-      const per = RING.spoke_segments_per_launch;
-      for (let i = 0; i < built.segPlace.length; i += per) {
-        const n = Math.min(per, built.segPlace.length - i), slots = slotsHex(n);
-        add(`Spoke segments ${i + 1}-${i + n}`, 'seg', slots.map((sl, k) => ({ pool: 'seg', k, slot: sl, target: built.segPlace[i + k], kind: 'seg', idx: i + k })), true);
-      }
-      const perN = RING.nodes_per_launch;
-      for (let i = 0; i < built.nodePlace.length; i += perN) {
-        const n = Math.min(perN, built.nodePlace.length - i), slots = slotsNodes(n);
-        add(`Corner nodes ${i + 1}-${i + n}`, 'node', slots.map((sl, k) => ({ pool: 'node', k, slot: sl, target: built.nodePlace[i + k], kind: 'node', idx: i + k })), true);
-      }
-      for (let i = 1; i < built.place.length; i++) {
-        add(`Ring module ${i}`, 'mod', [{ obj: built.template, slot: new THREE.Matrix4(), target: built.place[i], kind: 'mod', idx: i }], false);
-      }
+      const it = newItem('single', built.moduleObj, new THREE.Matrix4(), null);
+      const L = shipVisit('Station module', parked, [it]);
+      const tEnd = selfDeploy(it, new THREE.Matrix4(), L);
+      shipLeave(L, L.tOpen + 1500);
+      clock = Math.max(tEnd, L.tGone);
+      launches.forEach(l => { l.t1 = Math.max(l.tGone, tEnd); });
+      return finish(null);
     }
-    let t = 0;
-    const done = { mod: [], seg: [], node: [], single: [] };
-    for (const L of launches) {
-      L.t0 = t;
-      L.tDock = PH.arrive + PH.open + PH.reach + PH.extract + PH.transfer;
-      L.dockDur = L.multi ? 1.2 + 0.35 * L.items.length : 2.5;
-      L.dur = L.tDock + L.dockDur + PH.release;
-      L.items.forEach((it, k) => {
-        it.t0 = L.multi ? L.tDock + k * 0.35 : L.tDock;
-        it.t1 = it.t0 + (L.multi ? 1.2 : 2.5);
-        done[it.kind].push(t + it.t1);
+    // 1: hub, flying itself out of a parked Starship
+    const hub = newItem('mod', built.template, new THREE.Matrix4(), null);
+    let L = shipVisit('Hub module', parked, [hub]);
+    const tHub = selfDeploy(hub, built.place[0], L);
+    shipLeave(L, L.tOpen + 1500);
+    L.t1 = Math.max(tHub, L.tGone);
+    clock = L.t1;
+    tug.t = clock;
+    const tugAppears = clock;                  // the tug rode up stowed on the hub
+    // 2-4: spoke segments
+    for (let i = 0; i < built.segPlace.length; i += RING.spoke_segments_per_launch) {
+      const n = Math.min(RING.spoke_segments_per_launch, built.segPlace.length - i), slots = slotsHex(n);
+      const its = slots.map((sl, k) => { const it = newItem('seg', null, sl, null); it.pool = segPool.length; segPool.push(it); it.target = built.segPlace[i + k]; return it; });
+      L = shipVisit(`Spoke segments ${i + 1}-${i + n}`, docked, its);
+      tug.t = Math.max(tug.t, L.tOpen);
+      its.forEach((it, k) => {
+        fetch(it, itemWorldInShip(it), k === 0, 'the Starship bay');
+        if (k === its.length - 1) shipLeave(L, tug.t);
+        install(it, it.target, `spoke segment ${i + k + 1}`);
       });
-      // staging point: above the target for a single payload, above the hub for a bundle
-      L.staging = L.multi ? new THREE.Vector3(0, 0, 22)
-        : new THREE.Vector3().setFromMatrixPosition(L.items[0].target).add(new THREE.Vector3(0, 0, key === 'ring' && L.items[0].idx === 0 ? 30 : 18));
-      t += L.dur;
+      goHome();
+      L.t1 = clock = tug.t;
     }
-    const spin = key === 'ring' ? { t0: t, dur: 10 } : null;
-    if (spin) t += spin.dur;
-    const shipPark = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)).setPosition(park);
-    return { launches, done, total: t, spin, shipPark, park, home };
+    // 5-6: corner nodes; the four at the spoke tips are installed, the rest go on a rack by the hub
+    for (let r = 0; r < RG.N - RING.spokes; r++) {
+      const a = r * 2 * P / (RG.N - RING.spokes) + P / (RG.N - RING.spokes);
+      rackSlots.push(new THREE.Matrix4().makeRotationZ(a - P / 2).setPosition(13 * Math.cos(a), 13 * Math.sin(a), totalLength / 2 + 3 + (r % 2) * 3.5));
+    }
+    let nodeIdx = 0, rackIdx = 0;
+    const nodeItems = [];
+    for (let i = 0; i < RG.N; i += RING.nodes_per_launch) {
+      const n = Math.min(RING.nodes_per_launch, RG.N - i), slots = slotsNodes(n);
+      const its = slots.map(sl => { const it = newItem('node', null, sl, null); it.pool = nodePool.length; nodePool.push(it); nodeItems.push(it); return it; });
+      L = shipVisit(`Corner nodes ${i + 1}-${i + n}`, docked, its);
+      tug.t = Math.max(tug.t, L.tOpen);
+      its.forEach((it, k) => {
+        fetch(it, itemWorldInShip(it), k === 0, 'the Starship bay');
+        if (k === its.length - 1) shipLeave(L, tug.t);
+        if (nodeIdx < RING.spokes) { it.target = built.nodePlace[nodeIdx]; install(it, it.target, `tip node ${nodeIdx + 1}`); nodeIdx++; }
+        else { it.rack = rackSlots[rackIdx++]; install(it, it.rack, 'a node to the rack', 'rack'); }
+      });
+      goHome();
+      L.t1 = clock = tug.t;
+    }
+    // 7-30: ring modules, each followed by the node for its far end (from the rack)
+    let rackTake = 0;
+    built.fill.forEach((f, idx) => {
+      const it = newItem('mod', built.template, new THREE.Matrix4(), null);
+      L = shipVisit(`Ring module ${idx + 1}`, docked, [it]);
+      tug.t = Math.max(tug.t, L.tOpen);
+      fetch(it, itemWorldInShip(it), true, 'the Starship bay');
+      shipLeave(L, tug.t);
+      install(it, built.place[idx + 1], `ring module ${idx + 1}`);
+      if (f.node >= 0) {
+        const nd = nodeItems[RING.spokes + rackTake++];
+        nd.target = built.nodePlace[RING.spokes + rackTake - 1];
+        fetch(nd, nd.rack, false, 'the node rack');
+        install(nd, nd.target, 'a corner node');
+      }
+      goHome();
+      L.t1 = clock = Math.max(tug.t, L.tGone);
+    });
+    return finish({ t0: clock, dur: SPINUP });
+
+    function finish(spin) {
+      let total = clock + (spin ? spin.dur : 0);
+      const done = { mod: [], seg: [], node: [], single: [] };
+      items.forEach(it => { if (isFinite(it.placedAt)) done[it.kind].push(it.placedAt); });
+      Object.values(done).forEach(a => a.sort((x, y) => x - y));
+      return { launches, items, done, total, spin, tug, self, segPool, nodePool, tugAppears: key === 'ring' ? tugAppears : Infinity };
+    }
   }
 
-  const build = { on: false, t: 0, playing: false, speed: 4, tl: null, key: null, parts: null, lastLabel: '' };
-  const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
-  const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
-  function lerpPose(out, A, B, u, lift = 0) {   // position eased with an optional arc, rotation slerped
-    const pa = new THREE.Vector3(), pb = new THREE.Vector3(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), sc = new THREE.Vector3();
-    A.decompose(pa, qa, sc); B.decompose(pb, qb, sc);
-    const e = ease(u);
-    _v.lerpVectors(pa, pb, e);
-    _v.z += lift * Math.sin(P * e);
-    _q1.slerpQuaternions(qa, qb, e);
-    return out.compose(_v, _q1, _s);
+  const build = { on: false, t: 0, playing: false, speed: 600, tl: null, key: null, parts: null, lastLabel: '' };
+  function segAt(A, t) {                    // the actor's segment at time t (binary search)
+    const s = A.segs;
+    if (!s.length || t < s[0].t0) return null;
+    let lo = 0, hi = s.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (s[mid].t0 <= t) lo = mid; else hi = mid - 1; }
+    return s[lo];
+  }
+  function actorAt(A, t) {
+    const sg = segAt(A, t);
+    if (!sg) return { p: A.p0, q: A.q0, fuel: A.fuel0, seg: { kind: 'hold', label: '' }, u: 0, active: false };
+    const u = clamp01((t - sg.t0) / (sg.t1 - sg.t0));
+    const r = sg.eval(u);
+    return { p: r.p, q: r.q, fuel: sg.f0 + (sg.f1 - sg.f0) * u, seg: sg, u, active: t <= sg.t1 };
   }
   function setupBuild(key) {
     const built = builtCache[key];
@@ -1127,19 +1337,19 @@
       if (build.parts) build.parts.root.removeFromParent();
       const root = new THREE.Group();
       const S1 = buildShip(), T = buildTug();
+      S1.ship.matrixAutoUpdate = false;
       root.add(S1.ship, T.g);
-      const bundle = new THREE.Group();     // payload frame; items hang in it at their slots
-      root.add(bundle);
-      const pools = { seg: [], node: [] };
       if (key === 'ring') {
-        for (let i = 0; i < RING.spoke_segments_per_launch; i++) {
+        built.segMeshes = [];
+        for (let i = 0; i < built.segPlace.length; i++) {
           const g = new THREE.Group();
           g.add(new THREE.Mesh(built.segTube, built.spokeMat), new THREE.Mesh(built.segJoint, M.metal));
-          g.matrixAutoUpdate = false; root.add(g); pools.seg.push(g);
+          g.matrixAutoUpdate = false; root.add(g); built.segMeshes.push(g);
         }
-        for (let i = 0; i < RING.nodes_per_launch; i++) {
+        built.nodeMeshes = [];
+        for (let i = 0; i < RG.N; i++) {
           const g = new THREE.Mesh(built.nodeGeo, built.nodeMat);
-          g.matrixAutoUpdate = false; root.add(g); pools.node.push(g);
+          g.matrixAutoUpdate = false; root.add(g); built.nodeMeshes.push(g);
         }
         built.template.matrixAutoUpdate = false;
         root.add(built.template);
@@ -1148,15 +1358,16 @@
         built.moduleObj.matrixAutoUpdate = false;
       }
       host.add(root);
-      build.parts = { host, root, ship: S1, tug: T, bundle, pools };
+      build.parts = { host, root, ship: S1, tug: T };
     }
     build.key = key;
     build.tl = makeTimeline(key, built);
-    slider.max = String(Math.round(build.tl.total * 10));
+    slider.max = String(Math.ceil(build.tl.total / 10));
   }
+  const fmtT = s => { s = Math.max(0, Math.floor(s)); const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+    return `day ${d + 1}, ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
   function stateAt(t) {
     const tl = build.tl, B = build.parts, built = builtCache[build.key];
-    // how much of the station exists at time t
     const count = arr => { let n = 0; while (n < arr.length && arr[n] <= t) n++; return n; };
     if (build.key === 'ring') {
       const nMod = count(tl.done.mod);
@@ -1165,84 +1376,103 @@
       built.segInsts.forEach(m => { m.count = count(tl.done.seg); });
       built.crewHolder.visible = nMod >= 2;
       if (t < tl.spin.t0) ringSpin.rotation.z = spinAngle = 0;
-      else if (t < tl.total) {             // spin-up: rpm ramps linearly from 0
+      else if (t < tl.total) {             // spin-up by rim thrusters: rpm ramps linearly from 0
         const u = (t - tl.spin.t0) / tl.spin.dur, w = RING.spin_rpm[0] * 2 * P / 60;
         ringSpin.rotation.z = spinAngle = w * tl.spin.dur * u * u / 2;
       }
     } else {
       crew.visible = count(tl.done.single) > 0;
     }
-    // which launch is active
+    // Starship of the current (or departing) visit
     let L = null;
-    for (const x of tl.launches) if (t >= x.t0 && t < x.t0 + x.dur) { L = x; break; }
-    const S1 = B.ship, T = B.tug;
-    B.root.visible = !!L;
-    if (build.key === 'ring') built.template.visible = false;
-    for (const p of [...B.pools.seg, ...B.pools.node]) p.visible = false;
-    if (build.key === 'module' && !L) built.moduleObj.matrix.identity();
-    if (!L) {
-      const label = tl.spin && t >= tl.spin.t0 && t < tl.total ? `Spin-up to ${RING.spin_rpm[0]} rpm`
-        : t >= tl.total ? 'Complete' : '';
-      return label;
+    for (const x of tl.launches) if (t >= x.t0 && t < x.tGone) { L = x; }
+    const S1 = B.ship;
+    S1.ship.visible = !!L;
+    let shipLabel = '';
+    if (L) {
+      const pose = L.pose.clone();
+      const p = new THREE.Vector3().setFromMatrixPosition(pose);
+      let plume = 0;
+      if (t < L.t0 + ARRIVE) {
+        const u = (t - L.t0) / ARRIVE;
+        p.addScaledVector(_p.set(0, -0.35, -1).normalize(), 900 * (1 - u) ** 2);
+        plume = u < 0.75 ? 0.35 + 0.35 * Math.max(0, Math.sin(t * 0.08)) : 0;     // braking pulses during the approach
+        shipLabel = 'Starship on final approach';
+      } else if (t < L.tDocked) shipLabel = L === tl.launches[0] ? 'Starship parking' : 'Starship docking at the hub';
+      if (L.tClose != null && t > L.tClose + DOORS) {
+        const u = clamp01((t - L.tClose - DOORS) / LEAVE);
+        p.addScaledVector(_p.set(0, -0.2, -1).normalize(), 600 * u * u);
+        plume = u > 0.25 ? 0.9 : 0.3;
+        shipLabel = 'Starship undocking and leaving';
+      }
+      S1.ship.matrix.copy(pose.setPosition(p));
+      S1.plume.material.opacity = 0.85 * plume;
+      S1.plume.visible = plume > 0.01;
+      const open = clamp01((t - L.tDocked) / DOORS) * (L.tClose != null ? 1 - clamp01((t - L.tClose) / DOORS) : 1);
+      S1.doors.forEach(d => { d.pivot.rotation.y = d.side * 2.0 * ease(open); });
+      if (!shipLabel && open > 0 && open < 1 && t < L.tOpen) shipLabel = 'opening payload doors';
+      if (!shipLabel && L.tClose != null && t >= L.tClose && t < L.tClose + DOORS) shipLabel = 'Starship closing its doors';
+      if (!shipLabel && t >= L.tOpen) shipLabel = 'Starship docked, doors open';
     }
-    const lt = t - L.t0;
-    const tA = PH.arrive, tO = tA + PH.open, tR = tO + PH.reach, tE = tR + PH.extract, tT = tE + PH.transfer;
-    const tD = L.tDock + L.dockDur, tEnd = L.dur;
-    // ship: climbs in from below (Earth side), parks, opens, closes, leaves
-    const inDir = _w.set(0.35, -0.85, -0.25).normalize();   // climbing up from the Earth side
-    const shipPos = _v.copy(tl.park);
-    let plume = 0;
-    if (lt < tA) { const u = lt / tA; shipPos.addScaledVector(inDir, 700 * (1 - u) ** 3); plume = 1 - u; }
-    const leaveU = seg(lt, tT - 1.5, tEnd);
-    if (leaveU > 0) { shipPos.addScaledVector(_p.set(1, 0.15, 0.35).normalize(), 420 * leaveU * leaveU); plume = Math.max(plume, leaveU > 0.05 ? 1 : 0); }
-    _m.copy(tl.shipPark).setPosition(shipPos);
-    S1.ship.matrixAutoUpdate = false; S1.ship.matrix.copy(_m);
-    S1.plume.material.opacity = 0.85 * plume;
-    S1.plume.visible = plume > 0.01;
-    const open = seg(lt, tA, tO) * (1 - seg(lt, tE + 0.5, tT - 1.5));
-    S1.doors.forEach(d => { d.pivot.rotation.y = d.side * 2.0 * ease(open); });
-    // payload frame (bundle) in world space
-    const inShip = _m2.multiplyMatrices(tl.shipPark, SHIP_IN);
-    const lifted = new THREE.Matrix4().copy(inShip).premultiply(new THREE.Matrix4().makeTranslation(0, 0, 13));
-    const staging = new THREE.Matrix4();
-    if (L.multi) staging.copy(lifted).setPosition(L.staging);
-    else staging.copy(L.items[0].target).setPosition(L.staging);
-    const bundleW = new THREE.Matrix4();
-    if (lt < tR) bundleW.multiplyMatrices(_m, SHIP_IN);
-    else if (lt < tE) lerpPose(bundleW, inShip, lifted, seg(lt, tR, tE));
-    else if (lt < tT) lerpPose(bundleW, lifted, staging, seg(lt, tE, tT), 25);
-    else if (!L.multi) lerpPose(bundleW, staging, L.items[0].target, seg(lt, tT, tD));
-    else bundleW.copy(staging);
+    // tug
+    const T = B.tug, tugS = t >= tl.tugAppears ? actorAt(tl.tug, t) : null;
+    T.g.visible = !!tugS;
+    let tugM = null, tugLabel = '', fuel = null;
+    if (tugS) {
+      tugM = new THREE.Matrix4().compose(tugS.p, tugS.q, new THREE.Vector3(1, 1, 1));
+      T.body.position.copy(tugS.p); T.body.quaternion.copy(tugS.q);
+      T.plume.visible = tugS.seg.kind === 'burn' && tugS.active;
+      T.plume.material.opacity = 0.8;
+      fuel = tugS.fuel;
+      if (tugS.active) tugLabel = tugS.seg.label;
+    }
+    // self-flying module
+    const selfS = tl.self && t >= tl.self.t0 ? actorAt(tl.self, t) : null;
     // items
-    for (const it of L.items) {
-      const obj = it.obj || B.pools[it.pool][it.k];
-      const placed = lt >= it.t1;
-      if (build.key === 'module') { obj.matrix.copy(placed ? it.target : _m2.multiplyMatrices(bundleW, it.slot)); continue; }
-      obj.visible = !placed;
-      if (placed) continue;
-      if (L.multi && lt >= it.t0) lerpPose(obj.matrix, _m2.multiplyMatrices(bundleW, it.slot), it.target, seg(lt, it.t0, it.t1), 6);
-      else obj.matrix.multiplyMatrices(bundleW, it.slot);
+    if (build.key === 'ring') {
+      built.template.visible = false;
+      built.segMeshes.forEach(m => { m.visible = false; });
+      built.nodeMeshes.forEach(m => { m.visible = false; });
     }
-    // tug: home -> above the payload -> carries it -> home
-    const grab = new THREE.Vector3().setFromMatrixPosition(bundleW).add(_p.set(0, 0, 4.1));
-    const hold = grab.clone().add(_p.set(0, 0, 6.8));
-    const holding = lt >= tR && lt < (L.multi ? tT + 0.4 : tD);
-    let bodyPos;
-    if (lt < tO) bodyPos = tl.home.clone();
-    else if (lt < tR) bodyPos = tl.home.clone().lerp(hold, ease(seg(lt, tO, tR)));
-    else if (holding) bodyPos = hold;
-    else {
-      const from = L.multi ? new THREE.Vector3(L.staging.x, L.staging.y, L.staging.z + 4.1 + 6.8)
-        : new THREE.Vector3().setFromMatrixPosition(L.items[0].target).add(_p.set(0, 0, 10.9));
-      const start = L.multi ? tT + 0.4 : tD;
-      bodyPos = from.lerp(tl.home, ease(seg(lt, start, start + PH.release)));
+    let grabPoint = null;
+    for (const it of tl.items) {
+      if (t < it.track[0].t || t >= it.placedAt && build.key === 'ring') continue;
+      let mode = it.track[0];
+      for (const tr of it.track) if (tr.t <= t) mode = tr;
+      const obj = it.obj || (it.kind === 'seg' ? built.segMeshes[it.pool] : built.nodeMeshes[it.pool]);
+      let W;
+      if (mode.mode === 'ship') W = new THREE.Matrix4().multiplyMatrices(S1.ship.matrix, SHIP_IN).multiply(it.slot);
+      else if (mode.mode === 'tug' && tugM) {
+        W = new THREE.Matrix4().copy(tugM).multiply(holdM(it.kind, RAD(it.kind) + TUG.reach).invert());
+        grabPoint = GRAB_DIR(it.kind).multiplyScalar(RAD(it.kind)).applyMatrix4(W);
+      } else if (mode.mode === 'self' && selfS) W = new THREE.Matrix4().compose(selfS.p, selfS.q, new THREE.Vector3(1, 1, 1));
+      else W = mode.m ? mode.m : new THREE.Matrix4();
+      obj.visible = true;
+      obj.matrix.copy(W);
     }
-    const reachU = seg(lt, tO + PH.reach * 0.6, tR);
-    poseTug(T, bodyPos, holding ? grab : (reachU > 0 && lt < tR ? grab : null));
-    const phase = lt < tA ? 'arriving' : lt < tO ? 'opening payload doors' : lt < tR ? 'tug reaching in'
-      : lt < tE ? 'lifting out' : lt < tT ? 'transferring' : lt < tD ? (L.multi ? 'placing' : 'docking') : 'tug returning';
-    const idx = tl.launches.indexOf(L) + 1;
-    return `Launch ${idx} of ${tl.launches.length} · ${L.label} · ${phase}`;
+    if (build.key === 'module' && t >= tl.total) built.moduleObj.matrix.identity();
+    if (tugS) {
+      const sg = tugS.seg;
+      let grab = grabPoint;
+      if (!grab && sg.grabbing && tugS.active) {  // arm reaching out while grappling
+        const ahead = new THREE.Vector3(0, -TUG.reach, 0).applyMatrix4(tugM);
+        const folded = new THREE.Vector3(1.1, -2.6, 0.9).applyMatrix4(tugM);
+        grab = folded.lerp(ahead, ease(clamp01(tugS.u * 1.6)));
+      }
+      poseArm(T, tugM, grab);
+    }
+    // label
+    let phase = '';
+    if (selfS && selfS.active) phase = selfS.seg.label;
+    else if (tugLabel) phase = tugLabel;
+    else if (shipLabel) phase = shipLabel;
+    else if (tl.spin && t >= tl.spin.t0 && t < tl.total) phase = `rim thrusters spinning the ring up to ${RING.spin_rpm[0]} rpm`;
+    else if (t >= tl.total) phase = 'complete';
+    const Lnow = tl.launches.filter(x => t >= x.t0).pop();
+    const idx = Lnow ? tl.launches.indexOf(Lnow) + 1 : 0;
+    const head = Lnow && t < tl.total && !(tl.spin && t >= tl.spin.t0) ? `Launch ${idx} of ${tl.launches.length} · ${Lnow.label}` : (t >= tl.total ? 'Station complete' : 'Spin-up');
+    const fuelTxt = fuel != null ? ` · tug propellant ${Math.round(fuel)} / ${TUG.tank} kg` : '';
+    return `${head} · ${phase} · ${fmtT(t)}${fuelTxt}`;
   }
 
   // construction UI -------------------------------------------------------
@@ -1254,17 +1484,17 @@
   const bbLabel = document.getElementById('bb-label');
   const speedBtns = [...document.querySelectorAll('[data-bspeed]')];
   let designKey = null, dragging = false, lastLaunchSaid = '';
-  const BUILD_VIEW = { ring: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
+  const BUILD_VIEW = { ring: { r: 330, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
   function setSpeed(v) { build.speed = v; speedBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.bspeed === v))); }
   speedBtns.forEach(b => b.addEventListener('click', () => setSpeed(+b.dataset.bspeed)));
-  setSpeed(4);
+  setSpeed(600);
   bbPlay.addEventListener('click', () => {
     if (!build.playing && build.t >= build.tl.total) build.t = 0;   // play again from the start
     build.playing = !build.playing;
     playLabel();
   });
-  slider.addEventListener('input', () => { build.t = +slider.value / 10; });
+  slider.addEventListener('input', () => { build.t = Math.min(build.tl.total, +slider.value * 10); });   // slider steps are 10 s
   slider.addEventListener('pointerdown', () => { dragging = true; });
   slider.addEventListener('pointerup', () => { dragging = false; });
   function setBuild(on, touchUrl = true) {
@@ -1307,7 +1537,7 @@
       if (build.t >= build.tl.total) { build.playing = false; playLabel(); }
     }
     const label = stateAt(build.t);
-    if (!dragging) slider.value = String(Math.round(build.t * 10));
+    if (!dragging) slider.value = String(Math.round(build.t / 10));
     if (label !== build.lastLabel) {
       build.lastLabel = label;
       bbLabel.textContent = label;

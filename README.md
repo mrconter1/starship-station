@@ -29,12 +29,22 @@ to the address to skip it):
    adaptation), 30 launches. **Ride along** turns the camera with the ring.
 
 **Construction** (either design, or add `/build` to the address, e.g.
-`#ring/build`) plays the assembly: each Starship climbs up from Earth, parks,
-opens its payload doors, a free-flying tug reaches in with its robot arm,
-lifts the payload out and docks it (or places each spoke segment and corner
-node of a bundle), the tug returns and the ship leaves. The ring is built hub
-first, then spokes, nodes and the 24 modules, and finally spins up to 2 rpm.
-Play/Pause, a timeline slider you can scrub both ways, and 1x/4x/16x speed.
+`#ring/build`) plays the assembly, planned in real seconds with simple physics
+and played back at 60x, 600x or 3000x:
+
+- each Starship makes a slow proximity approach (45 min) and docks at the
+  hub's lower port; the first one parks and the hub flies itself out
+- a free-flying assembly tug (6 t dry, 600 kg propellant, Isp 310 s, 1.8 kN)
+  with a robot arm moves every part: it turns the whole stack before a burn,
+  burns, coasts while flipping 180 degrees (a loaded stack turns at about
+  0.5 deg/s), brakes, creeps in on small thrusters and berths
+- propellant follows the rocket equation and is topped up from every Starship
+- the ring grows as four connected arcs out from the spoke tips; spare corner
+  nodes wait on a rack by the hub, and each module is followed by its node
+- rim thrusters finally spin the ring up to 2 rpm (1.5 h)
+
+About 105 hours of work over five days of mission time. The slider scrubs
+both ways; the label shows launch, phase, mission time and tug propellant.
 
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.
 **Cutaway** opens the hull to show the empty interior, **Starship bay fit**

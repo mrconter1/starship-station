@@ -47,8 +47,14 @@ and played back at 60x, 600x or 3000x:
 - the ring grows as four connected arcs out from the spoke tips; spare corner
   nodes wait on a rack by the hub, and each module is followed by its node
 - rim thrusters finally spin the ring up to 2 rpm (1.5 h)
+- the tug's transfers follow Clohessy-Wiltshire relative motion: two burns
+  with a coast along a curved orbital arc (drawn dashed); slow thruster
+  moves pay a station-keeping cost against orbital drift
+- launches fly on a calendar (every day, 3 days or week; default weekly):
+  design 3 takes about 27 weeks, design 2 about 29; each wait plays as a
+  short hold and the mission calendar jumps ahead
 
-About 105 hours of work over five days of mission time. The slider scrubs
+About 105 hours of active work (design 2). The slider scrubs
 both ways; the label shows launch, phase, mission time and tug propellant.
 
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.

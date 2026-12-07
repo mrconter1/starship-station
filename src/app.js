@@ -1245,7 +1245,15 @@
     const tug = makeActor(new THREE.Vector3().setFromMatrixPosition(homeM), new THREE.Quaternion().setFromRotationMatrix(homeM),
       { dry: TUG.dry, fuel: TUG.tank });
     const ships = [];
-    let clock = 0;
+    let clock = 0, launchNo = 0;
+    const HOLD = 900, holds = [], bps = [{ t: 0, c: 0 }];
+    function calOf(t) {                        // mission calendar time for a playback time
+      let k = bps.length - 1;
+      while (k > 0 && bps[k].t > t) k--;
+      const a = bps[k], b = bps[k + 1];
+      if (a.hold && b) return a.c + (b.c - a.c) * clamp01((t - a.t) / (b.t - a.t));
+      return a.c + (t - a.t);
+    }
     const KG = { mod: dryMass * 1000, single: dryMass * 1000, seg: RING.spoke_segment_mass_t * 1000, node: RING.node_mass_t * 1000 };
     const newItem = (kind, obj, slot, launch) => {
       const it = { kind, obj, slot, launch, track: [], placedAt: Infinity, target: null };
@@ -1253,6 +1261,15 @@
     };
     // a ship visit: arrive, dock, open; returns when the tug may start
     function shipVisit(label, shipPose, contents) {
+      // launches fly on a calendar (one every `cadence` days); the wait for the
+      // next one plays as a short hold, and the mission calendar jumps ahead
+      const due = launchNo++ * build.cadence * 86400, now = calOf(clock);
+      if (due - now > HOLD) {
+        bps.push({ t: clock, c: now, hold: true });
+        holds.push({ t0: clock, t1: clock + HOLD, days: (due - now) / 86400 });
+        clock += HOLD;
+        bps.push({ t: clock, c: due });
+      }
       const L = { label, t0: clock, pose: shipPose, items: contents };
       L.tDocked = L.t0 + ARRIVE + DOCK;
       L.tOpen = L.tDocked + DOORS;
@@ -1394,11 +1411,11 @@
       const done = { mod: [], seg: [], node: [], single: [] };
       items.forEach(it => { if (isFinite(it.placedAt)) done[it.kind].push(it.placedAt); });
       Object.values(done).forEach(a => a.sort((x, y) => x - y));
-      return { launches, items, done, total, spin, tug, self, segPool, nodePool, tugAppears: built.rg ? tugAppears : Infinity };
+      return { launches, items, done, total, spin, tug, self, segPool, nodePool, holds, cal: calOf, tugAppears: built.rg ? tugAppears : Infinity };
     }
   }
 
-  const build = { on: false, t: 0, playing: false, speed: 600, tl: null, key: null, parts: null, lastLabel: '' };
+  const build = { on: false, t: 0, playing: false, speed: 600, cadence: 7, tl: null, key: null, parts: null, lastLabel: '' };
   function segAt(A, t) {                    // the actor's segment at time t (binary search)
     const s = A.segs;
     if (!s.length || t < s[0].t0) return null;
@@ -1561,13 +1578,15 @@
     if (selfS && selfS.active) phase = selfS.seg.label;
     else if (tugLabel) phase = tugLabel;
     else if (shipLabel) phase = shipLabel;
+    const hold = tl.holds.find(h => t >= h.t0 && t < h.t1);
+    if (hold) phase = `waiting ${hold.days.toFixed(1)} days for the next Starship`;
     else if (tl.spin && t >= tl.spin.t0 && t < tl.total) phase = `rim thrusters spinning the ring up to ${RING.spin_rpm[0]} rpm`;
     else if (t >= tl.total) phase = 'complete';
     const Lnow = tl.launches.filter(x => t >= x.t0).pop();
     const idx = Lnow ? tl.launches.indexOf(Lnow) + 1 : 0;
     const head = Lnow && t < tl.total && !(tl.spin && t >= tl.spin.t0) ? `Launch ${idx} of ${tl.launches.length} · ${Lnow.label}` : (t >= tl.total ? 'Station complete' : 'Spin-up');
     const fuelTxt = fuel != null ? ` · tug propellant ${Math.round(fuel)} / ${TUG.tank} kg` : '';
-    return `${head} · ${phase} · ${fmtT(t)}${fuelTxt}`;
+    return `${head} · ${phase} · ${fmtT(tl.cal(t))}${fuelTxt}`;
   }
 
   // construction UI -------------------------------------------------------
@@ -1583,6 +1602,19 @@
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
   function setSpeed(v) { build.speed = v; speedBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.bspeed === v))); }
   speedBtns.forEach(b => b.addEventListener('click', () => setSpeed(+b.dataset.bspeed)));
+  const cadBtns = [...document.querySelectorAll('[data-cadence]')];
+  function setCadence(days) {
+    build.cadence = days;
+    cadBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.cadence === days)));
+    if (build.on) {                            // re-plan, keeping the same point of the build
+      const frac = build.t / build.tl.total;
+      build.tl = makeTimeline(build.key, builtCache[build.key]);
+      slider.max = String(Math.ceil(build.tl.total / 10));
+      build.t = frac * build.tl.total;
+    }
+  }
+  cadBtns.forEach(b => b.addEventListener('click', () => setCadence(+b.dataset.cadence)));
+  setCadence(7);
   setSpeed(600);
   bbPlay.addEventListener('click', () => {
     if (!build.playing && build.t >= build.tl.total) build.t = 0;   // play again from the start

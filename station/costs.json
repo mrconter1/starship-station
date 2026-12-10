@@ -56,5 +56,82 @@
     "https://techcrunch.com/2026/05/26/starships-path-to-reusability-looks-murky-after-spacexs-s-1/",
     "https://newspaceeconomy.ca/2026/02/10/the-economics-and-logistics-of-starship-operations-2026-status-and-future-outlook/",
     "https://satnews.com/2026/03/09/vast-secures-500m-in-series-a-and-debt-financing-to-accelerate-commercial-space-station-production/"
-  ]
+  ],
+  "operations": {
+    "lifetime_years": 30,
+    "tco_years": [
+      10,
+      30
+    ],
+    "people": {
+      "module": 4,
+      "ring_per_module": 4,
+      "drum_per_section": 610
+    },
+    "resupply_kg_per_person_year": {
+      "food (2.39 kg/day packaged)": 870,
+      "water and oxygen make-up": 300,
+      "nitrogen and leak make-up": 100,
+      "crew provisions, hygiene, clothing": 300,
+      "small spares and tools": 400
+    },
+    "drum_food_grown_share": 0.33,
+    "spares_share_of_hardware_mass_per_year": 0.005,
+    "seats_per_flight": 40,
+    "rotations_per_person_year": {
+      "module": 2,
+      "ring": 2,
+      "drum": 0.5
+    },
+    "min_crew_flights_per_year": 2,
+    "density_kg_m3": {
+      "quiet": 1e-12,
+      "mean": 2.5e-12,
+      "active": 1e-11
+    },
+    "midlife_refit_year": 15,
+    "midlife_refit_share": 0.4,
+    "scenarios": {
+      "goal": {
+        "supplies_usd_per_kg": 20,
+        "maintenance_share": 0.01,
+        "insurance_share": 0.005,
+        "ground_usd_per_year": 20000000,
+        "ground_usd_per_person_year": 50000
+      },
+      "cheap": {
+        "supplies_usd_per_kg": 50,
+        "maintenance_share": 0.02,
+        "insurance_share": 0.0075,
+        "ground_usd_per_year": 40000000,
+        "ground_usd_per_person_year": 100000
+      },
+      "realistic": {
+        "supplies_usd_per_kg": 300,
+        "maintenance_share": 0.03,
+        "insurance_share": 0.01,
+        "ground_usd_per_year": 150000000,
+        "ground_usd_per_person_year": 300000
+      }
+    },
+    "basis": {
+      "anchor": "The ISS costs NASA $3-4 B a year to operate (NASA OIG), about half of it crew and cargo transport (~$1.7 B), for a crew of about 7 and ~$100 B of hardware. That is ~2.5-3 % of hardware value a year before transport, which anchors the realistic maintenance share.",
+      "people": "Assumed crews: 4 in the single module (Haven-1 class stays, but with ~10x its volume), 4 per ring module (about 120 m3 each, long stays in gravity), and 610 residents per drum section from the city plan (station/city.json).",
+      "resupply": "Per person and year, from NASA's Life Support Baseline Values (BVAD): 2.39 kg of packaged food a day (870 kg), water and oxygen make-up with ISS-like 98 % water recovery and partial CO2 reduction (300 kg), nitrogen and leak make-up (100 kg), crew provisions (300 kg), small spares (400 kg): about 2 t. The drum grows a third of its food (city plan). Larger spares: 0.5 % of the hardware mass a year.",
+      "flights": "Cargo flights carry 100 t; crew rotate every 6 months on the rings and the module (at least 2 flights a year), every 2 years on the drum, 40 seats per crewed Starship (assumed). A year needs the larger of the cargo and crew flight counts, each at the scenario's launch price.",
+      "supplies": "Ground cost of the supplies themselves: $20/kg (goal, bulk food and goods), $50/kg (cheap), $300/kg (realistic, space-qualified packaging and spares).",
+      "reboost": "From the drag model in station/launch.json: altitude lost per year, then a Hohmann reboost with Starship methalox (Isp 380 s) priced as propellant delivered to orbit. Costed at mean solar activity; quiet and active Sun change it by 0.4x to 4x.",
+      "maintenance": "Spares, repairs and upgrades as a share of hardware value a year: 1 % goal, 2 % cheap, 3 % realistic (ISS anchor above).",
+      "ground": "Mission control and sustaining engineering: a fixed base plus a per-person share (medical, training, crew support). Realistic $150 M + $0.3 M per person a year, far below NASA's ISS ground costs because it is a commercial operation.",
+      "insurance": "In-orbit insurance for satellites runs about 0.5-1.5 % of insured value a year; applied to the hardware value.",
+      "refit": "Hull and structure are designed for 30 years (the ISS's oldest modules are past 25). Life support, power and avionics are replaced once, at year 15: 40 % of the hardware value, counted in the 30-year total."
+    },
+    "sources": [
+      "https://oig.nasa.gov/docs/IG-15-021.pdf",
+      "https://oig.nasa.gov/docs/MC-2018.pdf",
+      "https://oig.nasa.gov/docs/IG-20-005.pdf",
+      "https://ntrs.nasa.gov/api/citations/20210024855/downloads/BVAD_2.15.22-final.pdf",
+      "https://ntrs.nasa.gov/citations/20190027563"
+    ]
+  }
 }

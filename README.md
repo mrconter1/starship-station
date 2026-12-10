@@ -126,6 +126,30 @@ hub's launch) and adds each launch, its payload, tug refuels and the spin-up
 propellant as they happen, plus drag reboosts. Realistic totals: about
 $7.9 B (design 3), $8.8 B (design 2); cheap & abundant: about $2.2 B / $2.4 B; stated goals: about $1 B.
 
+**Long-term cost** (`station/costs.json`, `operations`, sources and basis
+inside): below the build cost the data panel shows a year of running the
+station, per scenario: resupply flights (about 2 t per person-year from
+NASA's life support baseline: 2.39 kg of packaged food a day, water and air
+make-up, provisions, small spares; plus 0.5 % of the hardware mass in
+spares; the drum grows a third of its food; crews rotate every 6 months on
+the rings, every 2 years on the drum, 40 seats per Starship), the supplies
+themselves, reboost propellant from the drag model (quiet to active Sun),
+maintenance (1-3 % of hardware value a year; the ISS costs $3-4 B a year),
+ground operations, insurance (0.5-1 %), a mid-life refit of life support,
+power and avionics at year 15 (40 % of hardware value), and the totals over
+10 and 30 years and per person-year. Crews assumed: 4 in the single module,
+4 per ring module (96), 610 per drum section (`station/city.json`).
+
+| Per year | Stated goals | Cheap & abundant | Realistic |
+|---|---|---|---|
+| Single module (4 people) | $41 M | $82 M | $342 M |
+| Ring, corner nodes (96) | $90 M | $209 M | $931 M |
+| Ring, tilted ports (96) | $89 M | $204 M | $904 M |
+| Drum, 1 section (610) | $310 M | $949 M | $6.71 B |
+
+Over 30 years (realistic): module $10.6 B, rings $37-39 B, drum section
+$397 B; per person-year $89 M, $13-14 M and $22 M.
+
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.
 **Cutaway** opens the hull to show the empty interior, **Starship bay fit**
 overlays the 8 m payload envelope.

@@ -1245,9 +1245,11 @@
     }
     const pr = prices();
     const rg = design.rg;
+    let opsHtml = '';
     if (design.drum) {                          // the drum: launches plus structure priced per kg
       const d = builtCache.drum.drum, perKg = DR.structure_usd_per_kg[costScenario];
       const tot = d.launches * pr.launch + d.mass * 1000 * perKg;
+      opsHtml = opsRows('drum', tot, d.mass * 1000 * perKg);
       rows += `
     <div class="sep"></div>
     <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
@@ -1272,6 +1274,8 @@
     if (nNode) parts.push([`Corner nodes × ${nNode}`, money(nNode * pr.node)]);
     if (rg) parts.push(['Assembly tug', money(pr.tug)], ['Spin-up propellant', money(COSTS.spinup_propellant_kg * pr.propKg)]);
     const total = nLaunch * pr.launch + nMod * pr.module + nSeg * pr.seg + nNode * pr.node + (rg ? pr.tug + COSTS.spinup_propellant_kg * pr.propKg : 0);
+    opsHtml = opsRows(design === DESIGNS.module ? 'module' : Object.keys(DESIGNS).find(k => DESIGNS[k] === design), total,
+      nMod * pr.module + nSeg * pr.seg + nNode * pr.node + (rg ? pr.tug : 0));
     rows += `
     <div class="sep"></div>
     <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
@@ -1279,7 +1283,7 @@
     ${parts.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}
     <dt><strong>Total (est.)</strong></dt><dd><strong>${money(total)}</strong></dd>`;
     }
-    document.getElementById('specs').innerHTML = rows + `
+    document.getElementById('specs').innerHTML = rows + opsHtml + `
     <div class="sep"></div>
     <dt>Altitude</dt><dd>${S.orbit.altitude_km} km</dd>
     <dt>Inclination</dt><dd>${S.orbit.inclination_deg}°</dd>
@@ -1294,6 +1298,52 @@
     metEl = document.getElementById('met');
     lightEl = document.getElementById('light');
     lastState = '';
+  }
+  // ---------- long-term cost: a year of operations and the total over 10 and 30 years (costs.json "operations") ----------
+  function opsOf(key, sc, buildUsd, hardwareUsd) {
+    const O = COSTS.operations, so = O.scenarios[sc], pr = prices(sc);
+    const kind = key === 'module' ? 'module' : key === 'drum' ? 'drum' : 'ring';
+    const dr = dragOfDesign(key);
+    const people = kind === 'module' ? O.people.module : kind === 'drum' ? O.people.drum_per_section * builtCache.drum.drum.n
+      : DESIGNS[key].rg.N * O.people.ring_per_module;
+    const per = O.resupply_kg_per_person_year, food = Object.entries(per).find(([k]) => k.startsWith('food'))[1];
+    const perPerson = Object.values(per).reduce((a, b) => a + b, 0) - (kind === 'drum' ? food * O.drum_food_grown_share : 0);
+    const cargoKg = people * perPerson + dr.mass * O.spares_share_of_hardware_mass_per_year;
+    const crewFlights = Math.max(O.min_crew_flights_per_year, Math.ceil(people * O.rotations_per_person_year[kind] / O.seats_per_flight));
+    const flights = Math.max(Math.ceil(cargoKg / COSTS.payload_per_launch_kg), crewFlights);
+    const reboostKg = rho => { const da = dragRate(dr.area, dr.mass, rho) * 365.25 * 86400, dv = SPEED * da / (2 * A);
+      return dr.mass * (1 - Math.exp(-dv / SHIP_VE)); };
+    const reb = { quiet: reboostKg(O.density_kg_m3.quiet), mean: reboostKg(O.density_kg_m3.mean), active: reboostKg(O.density_kg_m3.active) };
+    const lines = {
+      flights: flights * pr.launch,
+      supplies: cargoKg * so.supplies_usd_per_kg,
+      reboost: reb.mean * pr.methaloxKg,
+      maintenance: hardwareUsd * so.maintenance_share,
+      ground: so.ground_usd_per_year + so.ground_usd_per_person_year * people,
+      insurance: hardwareUsd * so.insurance_share,
+    };
+    const year = Object.values(lines).reduce((a, b) => a + b, 0);
+    const refit = hardwareUsd * O.midlife_refit_share;
+    const tco = yrs => buildUsd + yrs * year + (yrs > O.midlife_refit_year ? refit : 0);
+    return { people, cargoKg, flights, reb, lines, year, refit, tco10: tco(10), tco30: tco(30), perPersonYear: tco(30) / (people * 30) };
+  }
+  function opsRows(key, buildUsd, hardwareUsd) {
+    const o = opsOf(key, costScenario, buildUsd, hardwareUsd), L = o.lines;
+    return `
+    <div class="sep"></div>
+    <dt><strong>Running it</strong></dt><dd><small>${fmt(o.people, 0)} people, a year at a time</small></dd>
+    <dt>Resupply flights</dt><dd>${money(L.flights)} <small>(${o.flights} a year; ${fmt(o.cargoKg / 1000, 0)} t of supplies)</small></dd>
+    <dt>Supplies</dt><dd>${money(L.supplies)}</dd>
+    <dt>Reboost (drag)</dt><dd>${money(L.reboost)} <small>(${fmt(o.reb.mean / 1000, 1)} t methalox; ${fmt(o.reb.quiet / 1000, 1)}-${fmt(o.reb.active / 1000, 1)} t as the Sun varies)</small></dd>
+    <dt>Maintenance, spares</dt><dd>${money(L.maintenance)}</dd>
+    <dt>Ground operations</dt><dd>${money(L.ground)}</dd>
+    <dt>Insurance</dt><dd>${money(L.insurance)}</dd>
+    <dt><strong>Per year</strong></dt><dd><strong>${money(o.year)}</strong></dd>
+    <dt>Mid-life refit (year ${COSTS.operations.midlife_refit_year})</dt><dd>${money(o.refit)}</dd>
+    <dt>Build cost</dt><dd>${money(buildUsd)}</dd>
+    <dt>Total over 10 years</dt><dd>${money(o.tco10)}</dd>
+    <dt><strong>Total over 30 years</strong></dt><dd><strong>${money(o.tco30)}</strong></dd>
+    <dt>Per person-year</dt><dd>${money(o.perPersonYear)} <small>(30 years)</small></dd>`;
   }
   function designDragRow() {                 // altitude lost to drag, for the design on show
     const key = Object.keys(DESIGNS).find(k => DESIGNS[k] === design);
@@ -1724,7 +1774,7 @@
   }
   const nextWindowAfter = (pi, c) => pi.t0 + Math.ceil((c - pi.t0) / WIN_PERIOD) * WIN_PERIOD;
   // atmospheric drag: altitude lost per second = sqrt(mu a) rho Cd A/m
-  const dragRate = (areaM2, massKg) => Math.sqrt(MU * A) * LAUNCH.drag.density_kg_m3 * LAUNCH.drag.cd * areaM2 / massKg;
+  const dragRate = (areaM2, massKg, rho = LAUNCH.drag.density_kg_m3) => Math.sqrt(MU * A) * rho * LAUNCH.drag.cd * areaM2 / massKg;
   function dragOfDesign(key) {                 // frontal area along the flight direction (+x) and mass of the finished design
     if (key === 'module') return { area: (totalLength * 2 * H.outer_radius_m + P * H.outer_radius_m ** 2) / 2, mass: dryMass * 1000 };
     if (key === 'drum') { const d = builtCache.drum.drum; return { area: 2 * d.R * d.len, mass: d.mass * 1000 }; }

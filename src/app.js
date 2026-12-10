@@ -655,7 +655,7 @@
     return { span, rise, r, phi, arches, area, volume, airT: volume * rhoAir / 1000, arc: 2 * r * phi,
       tension: DR.atmosphere_kpa * 1000 * r, pt: ph => ({ z: span / 2 + r * Math.sin(ph), h: r * Math.cos(ph) - (r - rise) }) };
   }
-  const GREEN = new Set(['park', 'lawn', 'allot']);
+  const GREEN = new Set(['park', 'lawn', 'allot', 'housing']);   // housing land is mostly gardens and front yards
   // ---------- the procedural city (station/city.json, made by plan/make_city.py) ----------
   // Each 100 m section has its own strip: land use as drawing operations
   // (rectangles, paths with a width, ellipses) rasterised here on the same
@@ -878,6 +878,60 @@
     // trees: planted after spin-up (not flown by the tugs)
     add('tree', 60, perSec((sec, out) => strip(sec).trees.forEach(tr => out.push({ sec, z0w: secZ(sec), ...tr, nb: NB_OF(tr.x),
       base: groundAt(sec, tr.x, tr.z), mass: DC.tree_t }))));
+    // street furniture along the promenade and park paths, hedges or fences in front of houses,
+    // bushes in parks and front yards, flower beds on the squares (seeded, the same every time)
+    const promZ = x => CITY_W / 2 + (CT.promenade || []).reduce((v, [k, a, p]) => v + a * Math.sin(2 * P * k * x / CITY_L + p), 0);
+    const furn = [], grn = [];
+    for (let sec = 0; sec < n; sec++) {
+      const S = strip(sec), z0w = secZ(sec), rnd = seeded(sec * 131 + 7), L = cityLayout(sec);
+      const put = (list, it) => { if (it.z < 1 || it.z > CITY_W - 1) return; const x = wrapX(it.x);
+        list.push({ sec, z0w, nb: NB_OF(x), ...it, x, base: groundAt(sec, x, it.z), mass: 0.1 }); };
+      const free = (x, z) => { const k = L.cellAt(wrapX(x), z); return !L.blocked[k] && L.lvl[k] < 1000; };
+      for (let x = 5, i = 0; x < CITY_L; x += 24, i++) {
+        const zp = promZ(x), ang = Math.atan2(promZ(x + 1) - promZ(x - 1), 2);
+        for (const sd of [-1, 1]) {
+          put(furn, { kind: 'lamp', x, z: zp + sd * 7.6, rot: -ang + (sd > 0 ? P : 0) });
+          if (i % 2 === 0) { put(furn, { kind: 'bench', x: x + 9, z: zp + sd * 4.5, rot: -ang + (sd > 0 ? 0 : P) }); put(furn, { kind: 'bin', x: x + 10.6, z: zp + sd * 4.4, rot: 0 }); }
+        }
+      }
+      for (const op of S.ops) {
+        if (op.k === 'p' && op.n && / path$/.test(op.n) && !/Green lane/.test(op.n)) {        // park paths: a bench now and then
+          for (let q = 1; q < op.pts.length - 1; q += 3) {
+            const [ax, az] = op.pts[q], [bx, bz] = op.pts[q + 1], ang = Math.atan2(bz - az, bx - ax), sd = rnd() < 0.5 ? -1 : 1;
+            const x = ax - Math.sin(ang) * sd * 1.9, z = az + Math.cos(ang) * sd * 1.9;
+            if (free(x, z)) put(furn, { kind: 'bench', x, z, rot: -ang + (sd > 0 ? 0 : P) });
+          }
+        }
+        if (op.k === 'r' && op.t === 'park') {                                            // bushes in parks, near the edges
+          const nB = Math.floor((op.x1 - op.x0) * (op.z1 - op.z0) / 160);
+          for (let q = 0; q < nB; q++) {
+            const edge = rnd() < 0.7, x = op.x0 + 1.5 + rnd() * (op.x1 - op.x0 - 3);
+            const z = edge ? (rnd() < 0.5 ? op.z0 + 1.2 + rnd() * 2 : op.z1 - 1.2 - rnd() * 2) : op.z0 + 2 + rnd() * (op.z1 - op.z0 - 4);
+            if (free(x, z) && CITY_TYPES[L.grid[L.cellAt(wrapX(x), z)]] === 'park') put(grn, { kind: 'bush', x, z, rot: rnd() * 6.28, s: 0.7 + rnd() * 0.9 });
+          }
+        }
+        if (op.k === 'r' && op.t === 'plaza') {                                           // flower beds and benches on the squares
+          const cx = (op.x0 + op.x1) / 2, cz = (op.z0 + op.z1) / 2;
+          for (const sd of [-1, 1]) {
+            const x = cx + sd * (op.x1 - op.x0) * 0.3;
+            if (free(x, cz)) put(grn, { kind: 'flower', x, z: cz, rot: 0, len: 2.4 });
+            if (free(x, cz + 1.6)) put(furn, { kind: 'bench', x, z: cz + 1.6, rot: P });
+          }
+        }
+      }
+      for (const h of S.houses) {                                                         // the front line: a hedge or a fence, a gap at the door
+        const sn = Math.sin(h.rot), cs = Math.cos(h.rot), fd = h.d / 2 + 1.3, kind = rnd() < 0.6 ? 'hedge' : 'fence';
+        const fx = h.x - sn * fd, fz = h.z - cs * fd, half = (h.w + 0.6 - 1.4) / 4;
+        for (const sd of [-1, 1]) {
+          const ox = cs * sd * (0.7 + half), oz = -sn * sd * (0.7 + half);
+          if (free(fx + ox, fz + oz)) put(grn, { kind, x: fx + ox, z: fz + oz, rot: h.rot, len: half * 2 });
+        }
+        if (rnd() < 0.5) { const bx = h.x - sn * (h.d / 2 + 0.7) + cs * (rnd() - 0.5) * h.w * 0.6, bz = h.z - cs * (h.d / 2 + 0.7) - sn * (rnd() - 0.5) * h.w * 0.6;
+          if (free(bx, bz)) put(grn, rnd() < 0.5 ? { kind: 'bush', x: bx, z: bz, rot: rnd() * 6.28, s: 0.5 + rnd() * 0.5 } : { kind: 'flower', x: bx, z: bz, rot: h.rot, len: 1.6 }); }
+      }
+    }
+    add('furniture', 100, furn);
+    add('green', 100, grn);
     const order = [...(RIM ? ['berth'] : ['hub', 'spoke']), 'floor', 'window', 'paving', 'soil', 'water', 'mound', 'wall', 'step', 'ramp', 'hall', 'house', 'vault'];
     return (specCache[DKEY + n] = { T, order, panelsAround, panelRings, plen, dA, bays, rowsZ });
   }
@@ -961,7 +1015,14 @@
   ${green ? 'diffuseColor.rgb = mix(vec3(0.30, 0.22, 0.15), diffuseColor.rgb, uGreen);' : ''}
   float cn = texture2D(cityNoise, vCity * vec2(${(176 / period).toFixed(6)}, 0.125)).r * 0.55
            + texture2D(cityNoise, vCity * vec2(${(704 / period).toFixed(6)}, 0.5)).r * 0.45;
-  diffuseColor.rgb *= ${green ? '0.62 + 0.75 * cn' : '0.82 + 0.36 * cn'};`);
+  diffuseColor.rgb *= ${green ? '0.62 + 0.75 * cn' : '0.82 + 0.36 * cn'};
+  ${green ? `float fn = texture2D(cityNoise, vCity * vec2(0.83, 0.83)).r;
+  diffuseColor.rgb *= 0.86 + 0.28 * fn;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.1, 0.68), smoothstep(0.58, 0.82, cn) * 0.55 * uGreen);`
+  : `vec2 sl = fract(vCity / vec2(0.75, 0.75));
+  float jt = smoothstep(0.0, 0.045, min(min(sl.x, 1.0 - sl.x), min(sl.y, 1.0 - sl.y)));
+  diffuseColor.rgb *= 0.8 + 0.2 * jt;
+  diffuseColor.rgb *= 0.93 + 0.14 * texture2D(cityNoise, vCity * vec2(1.7, 1.7)).r;`}`);
     };
     return glow(m);
   }
@@ -1020,12 +1081,12 @@
     sky.addColorStop(0, 'rgba(214, 230, 242, 0.13)'); sky.addColorStop(0.5, 'rgba(190, 210, 228, 0.05)'); sky.addColorStop(1, 'rgba(214, 230, 242, 0.11)');
     g.fillStyle = sky; g.fillRect(0, 0, w, h);
     const bar = (x0, y0, x1, y1, half) => {                           // frame + gaskets, as a filled band
-      const wd = half ? 2 : 4, gk = 1;
+      const wd = half ? 1 : 2, gk = 1;
       const horiz = y0 === y1;
       const rect = (off, size, col) => { g.fillStyle = col; horiz ? g.fillRect(x0, y0 + off, x1 - x0, size) : g.fillRect(x0 + off, y0, size, y1 - y0); };
       const a0 = half && (horiz ? y0 > 0 : x0 > 0) ? -wd : half ? 0 : -wd / 2;
-      rect(a0 - gk, wd + 2 * gk, 'rgba(24, 26, 30, 0.9)');
-      rect(a0, wd, 'rgba(150, 156, 164, 0.95)');
+      rect(a0 - gk, wd + 2 * gk, 'rgba(18, 20, 23, 0.75)');
+      rect(a0, wd, 'rgba(70, 74, 80, 0.85)');
     };
     bar(0, 0, 0, h, true); bar(w, 0, w, h, true);          // gaskets on the cables
     bar(0, 0, w, 0, true); bar(0, h, w, h, true);          // cross joints, every 16 m
@@ -1066,6 +1127,92 @@
     return m;
   }
   function setCityLight(f) { bounceU.value = f; }
+  // ---------- natural details: wind in the foliage, roof tiles, a fade for far glass ----------
+  const windU = { value: 0 };                    // seconds; a gentle breeze from the ventilation
+  function foliageMat(rough = 0.85) {
+    const m = mat({ color: 0xffffff, vertexColors: true, roughness: rough, metalness: 0 });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uWind = windU;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uWind;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  float ph = instanceMatrix[3].x * 0.07 + instanceMatrix[3].y * 0.05 + instanceMatrix[3].z * 0.11;
+#else
+  float ph = 0.0;
+#endif
+  float sway = max(0.0, position.y - 1.8) * 0.014;
+  transformed.x += sin(uWind * 1.3 + ph) * sway;
+  transformed.z += cos(uWind * 0.9 + ph * 1.7) * sway * 0.6;`);
+    };
+    m.customProgramCacheKey = () => 'foliage';
+    return glow(m);
+  }
+  // a crown of several foliage clusters, lumpy (displaced by a hash of the position, so
+  // shared corners stay together) with ambient occlusion baked into the vertex colours
+  function crownGeo(kind) {
+    const rnd = seeded({ round: 11, conifer: 23, column: 37, bush: 51 }[kind]), geos = [];
+    if (kind === 'round') for (let i = 0; i < 7; i++) {
+      const a = i * 2.4 + rnd(), r = i ? 1.1 + rnd() * 0.7 : 0, sz = (i ? 1.2 : 1.6) + rnd() * 0.5;
+      geos.push(new THREE.IcosahedronGeometry(sz, 1).translate(Math.cos(a) * r, 4.8 + (i ? rnd() * 1.4 : 1.0), Math.sin(a) * r));
+    } else if (kind === 'conifer') for (let i = 0; i < 5; i++) {
+      geos.push(new THREE.ConeGeometry(2.2 * (1 - i / 5.5) + 0.25, 2.7, 10, 1).translate((rnd() - 0.5) * 0.2, 2.7 + i * 1.25, (rnd() - 0.5) * 0.2));
+    } else if (kind === 'column') for (let i = 0; i < 6; i++) {
+      geos.push(new THREE.IcosahedronGeometry(1.05 - i * 0.07, 1).scale(1, 1.3, 1).translate((rnd() - 0.5) * 0.45, 2.8 + i * 1.15, (rnd() - 0.5) * 0.45));
+    } else for (let i = 0; i < 4; i++) {
+      const a = i * 1.9 + rnd();
+      geos.push(new THREE.IcosahedronGeometry(0.55 + rnd() * 0.25, 1).translate(Math.cos(a) * 0.35 * (i > 0), 0.5 + rnd() * 0.25, Math.sin(a) * 0.35 * (i > 0)));
+    }
+    const g = mergeGeos(geos), pos = g.attributes.position, col = [], v = new THREE.Vector3();
+    let y0 = Infinity, y1 = -Infinity, rMax = 0;
+    for (let i = 0; i < pos.count; i++) { y0 = Math.min(y0, pos.getY(i)); y1 = Math.max(y1, pos.getY(i)); rMax = Math.max(rMax, Math.hypot(pos.getX(i), pos.getZ(i))); }
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const h = Math.sin(v.x * 12.9898 + v.y * 78.233 + v.z * 37.719) * 43758.5453, n = (h - Math.floor(h)) - 0.5;
+      const up = (v.y - y0) / (y1 - y0 || 1), out = Math.min(1, Math.hypot(v.x, v.z) / (rMax || 1));
+      v.x *= 1 + n * 0.2; v.z *= 1 + n * 0.2; v.y += n * 0.28;
+      pos.setXYZ(i, v.x, v.y, v.z);
+      const ao = Math.min(1.05, 0.42 + 0.38 * up + 0.3 * out + n * 0.12);
+      col.push(ao, ao * (0.97 + n * 0.08), ao);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return g;
+  }
+  const withWhite = g => { g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(g.attributes.position.count * 3).fill(1), 3)); return g; };
+  function tiledRoof(m) {                        // rows of roof tiles or standing seams, by height above the floor
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vRoofR;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vRoofR = length((instanceMatrix * vec4(transformed, 1.0)).xy);
+#else
+  vRoofR = length(transformed.xy);
+#endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vRoofR;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  float rr = fract(vRoofR * 3.4);
+  diffuseColor.rgb *= 0.78 + 0.22 * smoothstep(0.0, 0.3, rr);`);
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+tiles';
+    return m;
+  }
+  const fadeU = { near: { value: 1e6 }, far: { value: 2e6 } };   // walking: far glass and cables fade out (no moire grid)
+  function fadeFar(m) {
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.uniforms.uFadeNear = fadeU.near; sh.uniforms.uFadeFar = fadeU.far;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vFade;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\n  vFade = -mvPosition.z;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFade;\nuniform float uFadeNear, uFadeFar;')
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.a *= clamp(1.0 - (vFade - uFadeNear) / (uFadeFar - uFadeNear), 0.05, 1.0);');
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+fade';
+    m.transparent = true; m.depthWrite = false;
+    return m;
+  }
+
   // ---------- house facades: one texture atlas, chosen per house ----------
   // 7 columns (4 front layouts of door and windows, 2 garden sides, 1 plain
   // side wall) x 3 rows (render, timber boards, brick), light greys so the
@@ -1080,8 +1227,8 @@
       if (row === 1) { g.strokeStyle = 'rgba(80,60,40,0.35)'; g.lineWidth = 1; for (let x = x0 + 4; x < x0 + TW; x += 6) { g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + TH); g.stroke(); } }
       if (row === 2) { g.fillStyle = 'rgba(90,60,50,0.28)'; for (let y = y0; y < y0 + TH; y += 4) { g.fillRect(x0, y, TW, 1); for (let x = x0 + ((y / 4) % 2) * 6; x < x0 + TW; x += 12) g.fillRect(x, y, 1, 4); } }
       const glass = (x, y, ww, hh) => {               // in metres-ish units of the 128 x 64 tile (wall 3.6 m: 1 m = 17.8 px)
-        const gr = g.createLinearGradient(0, y0 + y, 0, y0 + y + hh);
-        gr.addColorStop(0, '#5b7890'); gr.addColorStop(1, '#2a3a48');
+        const gr = g.createLinearGradient(0, y0 + y, 0, y0 + y + hh);   // the sky reflected at the top, the room behind lower down
+        gr.addColorStop(0, '#a9c2d4'); gr.addColorStop(0.35, '#5b7890'); gr.addColorStop(1, '#22303c');
         g.fillStyle = gr; g.fillRect(x0 + x, y0 + y, ww, hh);
         g.strokeStyle = '#efeae2'; g.lineWidth = 2; g.strokeRect(x0 + x, y0 + y, ww, hh);
       };
@@ -1126,7 +1273,7 @@
     const d = drumGeom(n), sp = drumSpecs(n), R = d.R;
     const group = new THREE.Group(), spin = new THREE.Group();
     group.add(spin);
-    const parts = {};                         // type -> { meshes: [InstancedMesh], place: [Matrix4], places: per mesh, ... }
+    const parts = {}, built0 = {};            // type -> { meshes: [InstancedMesh], place: [Matrix4], places: per mesh, ... }
     function part(type, geos, mats, place, extra = {}) {
       const meshes = geos.map((g, i) => {
         const im = new THREE.InstancedMesh(g, mats[i], Math.max(1, place.length));
@@ -1179,8 +1326,8 @@
         { label: 'catch berth', approach: m4 => radialOut(m4), radius: 6, center: new THREE.Vector3(0, -3, 0), shadow: () => true });
     }
     // ground: tiles from the deck up to the terrain, tilted with its slope, coloured by land use
-    const LAND = { park: 0x5b8a3a, lawn: 0x679a41, allot: 0x6e6a34, housing: 0xb8b0a0, centre: 0xcac3b5, utility: 0x9c9b96,
-      path: 0xd9d2c3, plaza: 0xe3ddcf, service: 0x85868a, water: 0x2f5f7f, view: 0x5b8a3a };
+    const LAND = { park: 0x5b8a3a, lawn: 0x679a41, allot: 0x6e6a34, housing: 0x6c9446, centre: 0xcac3b5, utility: 0x9c9b96,
+      path: 0xcfc6b4, plaza: 0xddd5c4, service: 0x7f8084, water: 0x2f5f7f, view: 0x5b8a3a };
     const tileM = (t, sink = 0) => {
       const xc = (t.x0 + t.x1) / 2, zc = (t.z0 + t.z1) / 2, w = t.x1 - t.x0, dd = t.z1 - t.z0;
       const gx = (terrainAt(xc + 1, zc, t.sec) - terrainAt(xc - 1, zc, t.sec)) / 2, gz = (terrainAt(xc, zc + 1, t.sec) - terrainAt(xc, zc - 1, t.sec)) / 2;
@@ -1241,7 +1388,7 @@
         colors: [sp.T.hall.items.map((b, k) => vary(b.kind === 'utility' ? 0xb9bcc0 : 0xf1e6d2, k, 0.3))] });
     // houses: a body (and an L-wing), one of four roof shapes, facade from the atlas, colours from the plan
     const frontMat = atlasMat(0), backMat = atlasMat(1), sideMat = atlasMat(2);
-    const roofMat = glow(mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide }));
+    const roofMat = glow(tiledRoof(mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide })));
     const H = sp.T.house.items;
     const hFrame = h => at(h.x, h.z0w, h.z, h.base).multiply(new THREE.Matrix4().makeRotationY(h.rot));
     const body = h => scaled(hFrame(h).multiply(new THREE.Matrix4().makeTranslation(0, -0.4, 0)), h.w, h.h + 0.4, h.d);
@@ -1276,8 +1423,8 @@
     const glassGeo = new THREE.PlaneGeometry(1, L0).rotateX(-P / 2);
     const cableGeo = new THREE.CylinderGeometry(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DV.cable_diameter_m / 2 / DV.cable_spacing_m, L0 + 0.05, 6)
       .rotateX(P / 2).translate(-0.5, -0.12, 0);           // the main cable along the pane's long edge, just outside the glass (x is scaled by the bay width)
-    const glassMat = mat({ map: glassNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
-    part('vault', [cableGeo, glassGeo], [mat({ color: 0x2b2e33, roughness: 0.45, metalness: 0.3 }), glassMat],
+    const glassMat = fadeFar(mat({ map: glassNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false }));
+    part('vault', [cableGeo, glassGeo], [fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })), glassMat],
       sp.T.vault.items.map(vaultFrame),
       { label: 'vault panel', approach: up, radius: 2, center: new THREE.Vector3(), shadow: () => false });   // cast while walking (thin frames, too fine for the overview)
     parts.vault.meshes[1].customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: glassNetTex, alphaTest: 0.5 });  // only the frames cast
@@ -1294,18 +1441,39 @@
     parts.window.meshes[1].customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: floorNetTex, alphaTest: 0.5 });
     // trees: three kinds (round broadleaf, conifer, columnar), sizes and greens varied
     const TR = sp.T.tree.items;
-    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 3.2, 6).translate(0, 1.6, 0);
-    const crowns = { round: new THREE.IcosahedronGeometry(2.5, 1).scale(1, 1.15, 1).translate(0, 5.2, 0),
-      conifer: new THREE.ConeGeometry(2.1, 7.5, 8).translate(0, 5.6, 0), column: new THREE.IcosahedronGeometry(1, 1).scale(1.15, 4.2, 1.15).translate(0, 6.0, 0) };
+    const trunkGeo = withWhite(mergeGeos([new THREE.CylinderGeometry(0.13, 0.27, 3.8, 7).translate(0, 1.9, 0),
+      ...[0, 2.1, 4.2].map(a => new THREE.CylinderGeometry(0.045, 0.1, 2.0, 5).translate(0, 1.0, 0).rotateZ(0.8).rotateY(a).translate(0, 3.1, 0))]));
+    const crowns = { round: crownGeo('round'), conifer: crownGeo('conifer'), column: crownGeo('column') };
     const GREENS = { round: [0x3f6e2f, 0x4c7d34, 0x5a8a3a, 0x6b8f3d, 0x7a8f35], conifer: [0x2c4f2a, 0x35602a, 0x29452c], column: [0x4f7d34, 0x5d8a3a] };
     const treeM = (tr, k) => { const sc = tr.r / 2.5 * (0.85 + 0.3 * seeded(k + 7)());
       return scaled(at(tr.x, tr.z0w, tr.z, tr.base - 0.1).multiply(new THREE.Matrix4().makeRotationY(k * 2.4)), sc, sc, sc); };
     const tm = TR.map(treeM);
     part('tree', [trunkGeo, crowns.round, crowns.conifer, crowns.column],
-      [glow(mat({ color: 0x5b4636, roughness: 0.9 })), ...[0, 1, 2].map(() => glow(mat({ color: 0xffffff, roughness: 0.85, flatShading: true })))],
+      [foliageMat(0.95), foliageMat(), foliageMat(), foliageMat()],
       tm, { label: 'tree', shadow: i => i > 0, lod: true,
         places: [null, ...['round', 'conifer', 'column'].map(s => TR.map((tr, k) => (tr.s || 'round') === s ? tm[k] : ZERO))],
-        colors: [null, ...[0, 1, 2].map(() => TR.map((t, k) => { const g = GREENS[t.s || 'round']; return vary(g[k % g.length], k, 0.5); }))] });
+        colors: [TR.map(() => new THREE.Color(0x5b4636)), ...[0, 1, 2].map(() => TR.map((t, k) => { const g = GREENS[t.s || 'round']; return vary(g[k % g.length], k, 0.5); }))] });
+    // street furniture and garden greenery, put in place with the trees at the end
+    const FU = sp.T.furniture.items, GR = sp.T.green.items;
+    const fM = it => at(it.x, it.z0w, it.z, it.base).multiply(new THREE.Matrix4().makeRotationY(it.rot || 0));
+    const benchGeo = mergeGeos([new THREE.BoxGeometry(1.8, 0.07, 0.45).translate(0, 0.45, 0), new THREE.BoxGeometry(1.8, 0.4, 0.05).translate(0, 0.72, -0.21),
+      ...[-0.8, 0.8].flatMap(x => [new THREE.BoxGeometry(0.06, 0.45, 0.4).translate(x, 0.22, 0)])]);
+    const lampGeo = mergeGeos([new THREE.CylinderGeometry(0.05, 0.08, 4.2, 6).translate(0, 2.1, 0), new THREE.BoxGeometry(0.55, 0.12, 0.28).translate(0.18, 4.2, 0)]);
+    const binGeo = new THREE.CylinderGeometry(0.24, 0.22, 0.9, 10).translate(0, 0.45, 0);
+    const lampMat = glow(mat({ color: 0x3d4248, roughness: 0.5, metalness: 0.5, emissive: 0xffe2a8, emissiveIntensity: 0 }));
+    part('furniture', [benchGeo, lampGeo, binGeo], [glow(mat({ color: 0x8a6a4a, roughness: 0.8 })), lampMat, glow(mat({ color: 0x4a5a50, roughness: 0.6, metalness: 0.3 }))],
+      FU.map(fM), { label: 'street furniture', shadow: () => true, lod: true, finish: true,
+        places: [FU.map(it => it.kind === 'bench' ? fM(it) : ZERO), FU.map(it => it.kind === 'lamp' ? fM(it) : ZERO), FU.map(it => it.kind === 'bin' ? fM(it) : ZERO)] });
+    const gM = (it, kind) => it.kind !== kind ? ZERO : kind === 'bush' ? scaled(fM(it), it.s, it.s, it.s)
+      : scaled(fM(it), it.len, kind === 'hedge' ? 1.1 : kind === 'fence' ? 1.0 : 0.28, kind === 'fence' ? 0.05 : kind === 'hedge' ? 0.65 : 1.1);
+    const hedgeGeo = withWhite(new THREE.BoxGeometry(1, 1, 1, 4, 2, 1).translate(0, 0.5, 0));
+    part('green', [crownGeo('bush'), hedgeGeo, unitBox, unitBox], [foliageMat(), foliageMat(), glow(mat({ color: 0xffffff, roughness: 0.7 })), groundMat(true)],
+      GR.map(fM), { label: 'garden greenery', shadow: i => i < 3, lod: true, finish: true,
+        places: ['bush', 'hedge', 'fence', 'flower'].map(k => GR.map(it => gM(it, k))),
+        colors: [GR.map((it, k) => vary(0x4f7d34, k + 3, 0.7)), GR.map((it, k) => vary(0x3f6a2c, k + 5, 0.3)),
+          GR.map((it, k) => new THREE.Color([0xf4f2ec, 0xe8e2d4, 0x6d5a45][k % 3])),
+          GR.map((it, k) => new THREE.Color([0xd0413a, 0xe6b422, 0x8a4fb8, 0xe07aa8, 0xf0f0f0][k % 5]))] });
+    built0.lampMat = lampMat;
     // one person standing on the promenade next to where the ride-along camera stands
     const person = makeHuman('stand');
     const holder = new THREE.Group();
@@ -1315,7 +1483,7 @@
     holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-Math.cos(th0), -Math.sin(th0), 0));
     holder.add(person);
     spin.add(holder);
-    const built = { group, spin, drum: d, parts, order: sp.order, person: holder };
+    const built = Object.assign(built0, { group, spin, drum: d, parts, order: sp.order, person: holder });
     built.lod = buildLod(built, n, spin, floorFrame, DECK);
     return built;
   }
@@ -1345,7 +1513,7 @@
   const LOD_NEAR = [260, 330], LOD_MID = [1100, 1350];
   function buildLod(built, n, spin, floorFrame, DECK) {
     const R = built.drum.R, NB = CT.layout.neighbourhoods, chunks = [];
-    const LANDC = { park: '#5b8a3a', lawn: '#679a41', allot: '#7a7340', housing: '#b8b0a0', centre: '#cac3b5', utility: '#9c9b96',
+    const LANDC = { park: '#5b8a3a', lawn: '#679a41', allot: '#7a7340', housing: '#6c9446', centre: '#cac3b5', utility: '#9c9b96',
       path: '#d9d2c3', plaza: '#e3ddcf', service: '#85868a', water: '#2f5f7f', view: '#5b8a3a' };
     const root = new THREE.Group(); spin.add(root);
     const groundMatL = mat({ roughness: 0.95, metalness: 0 });
@@ -1435,7 +1603,7 @@
     for (const c of lod.chunks) {
       c.grp.visible = c.state > 0;
       c.clumps.visible = c.state === 1;
-      c.blocks.castShadow = c.state === 1;
+      c.blocks.castShadow = false;               // far and middle distance: no shadows (the near chunks cast)
     }
     if (!rewrite) return;
     const near = new Set(lod.chunks.filter(c => c.state === 0).map(c => c.id)), NB = CT.layout.neighbourhoods;
@@ -1937,7 +2105,11 @@
       walk.keys.clear();
     }
     walk.on = on;
-    if (builtCache[DKEY]) builtCache[DKEY].parts.vault.meshes.forEach(m => { m.castShadow = on; });
+    if (builtCache[DKEY]) builtCache[DKEY].parts.vault.meshes[1].castShadow = on;   // the pane frames cast thin shadows while walking
+    // inside the air: a faint haze, so the town fades as it curves up and away (about 20 % over a kilometre)
+    scene.fog = on ? new THREE.FogExp2(0x9fb4c6, 0.00042) : null;
+    fadeU.near.value = on ? 60 : 1e6; fadeU.far.value = on ? 520 : 2e6;
+    renderer.shadowMap.type = on ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     if (!on) walk.eye = null;
     btnWalk.setAttribute('aria-pressed', String(on));
     document.body.classList.toggle('walking', on);
@@ -3434,7 +3606,7 @@
     built.buildRoot.visible = true;
     lodEnable(built, false);                     // every instance during the build, in placement order
     const tl = makeDrumTimeline(built);
-    setPartOrder(built.parts.tree, built.parts.tree.place.map((_, k) => k));
+    for (const ty of ['tree', 'furniture', 'green']) setPartOrder(built.parts[ty], built.parts[ty].place.map((_, k) => k));
     // instances in placement order, so a count reveals what exists at time t
     for (const type of built.order) {
       const pt = built.parts[type];
@@ -3452,6 +3624,7 @@
     const count = arr => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= t) lo = m + 1; else hi = m; } return lo; };
     const counts = {};
     for (const type of [...built.order, 'tree']) { counts[type] = count(tl.placed[type]); built.parts[type].meshes.forEach(im => { im.count = counts[type]; }); }
+    for (const ty of ['furniture', 'green']) { const pt = built.parts[ty]; pt.meshes.forEach(im => { im.count = t >= tl.tPlant ? pt.place.length : 0; }); }
     built.person.visible = t >= tl.tPress;
     built.parts.soil.mat.userData.uGreen.value = clamp01((t - tl.tPlant) / (PLANT * 0.9));     // lawns sown with the trees
     { const w = DR.spin_rpm * 2 * P / 60, u = (t - tl.tSpin) / DSPINUP;
@@ -3531,7 +3704,7 @@
     // label
     const N = type => tl.placed[type].length;
     let phase;
-    if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, ${fmt(d.g, 1)} g at ${DR.spin_rpm} rpm`;
+    if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, ${fmt(d.g, 2)} g at ${DR.spin_rpm} rpm`;
     else if (t >= tl.tPlant) phase = `planting trees and sowing lawns ${counts.tree}/${N('tree')}`;
     else if (t >= tl.tSpin) phase = `spinning up to ${DR.spin_rpm} rpm`;
     else if (t >= tl.tPress) phase = `pressurising the vaults to ${DR.atmosphere_kpa} kPa`;
@@ -3817,6 +3990,9 @@
     earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
     nightFill.intensity = 0.03 + 0.5 * (1 - lit) * (1 - lit);   // eases in as the last light goes
     if (design.drum) setCityLight(0.03 + 0.19 * lit);      // light bounced off the sunlit drum; streets and windows at night
+    windU.value = driftT;
+    if (design.drum && builtCache[DKEY] && builtCache[DKEY].lampMat) builtCache[DKEY].lampMat.emissiveIntensity = 2.5 * (1 - lit);
+    if (scene.fog) scene.fog.color.setRGB(0.16 + 0.46 * lit, 0.19 + 0.52 * lit, 0.25 + 0.55 * lit);
 
     // camera
     const ce = Math.cos(view.el);

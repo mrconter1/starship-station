@@ -23,7 +23,7 @@
     },
     "realistic": {
       "label": "Realistic near-term",
-      "launch_usd": 70000000,
+      "launch_usd": 90000000,
       "module_usd": 200000000,
       "spoke_segment_usd": 15000000,
       "node_usd": 25000000,
@@ -34,13 +34,14 @@
   "spinup_propellant_kg": 6450,
   "payload_per_launch_kg": 100000,
   "basis": {
-    "launch": "Goal: Musk's 'under $10 million per flight, all in'. Realistic: current estimates of $82-100M per flight and $40-70M marginal cost for 2027-28; $70M used.",
-    "fuel_share": "Rule set by Rasmus: Starship fuel is one third of the transport cost. (Musk's own propellant figures are lower: about $0.9M per flight in 2019, 'below $500k' later.)",
-    "module": "Goal: Vast reports a bare hull for under $4-5M; outfitting (life support, power, avionics, thermal) assumed at ~5x the hull. Realistic: Vast quotes ~EUR 55M for a hull from traditional vendors; outfitted module assumed ~4x that. Both are estimates built on those anchors.",
+    "launch": "Goal: Musk's 'under $10 million per flight, all in'. Realistic: $90M, the first confirmed commercial Starship price (Voyager); analysts put current flights at $82-98M and a full stack at about $90M to build. Cheap: $20M, inside the $10-30M analysts give for a mature, reusable Starship at high cadence.",
+    "fuel_share": "Rule set by Rasmus: Starship fuel is one third of the transport cost. Checked 2026-12-10: physically a V3 stack burns more than 5,000 t of methalox, about 22 % methane at ~$0.40/kg and 78 % oxygen at ~$0.13/kg, about $1M per flight (Musk: $0.9M in 2019, 'below $500k' later). The rule puts fuel at $30M of a $90M flight; it only splits the launch price, so totals are not affected.",
+    "module": "Goal: Vast reports a bare pathfinder hull for under $4M; outfitting (life support, power, avionics, thermal) assumed at ~5x the hull. Realistic: Vast quotes ~EUR 55M for a hull from traditional vendors; outfitted module assumed ~4x that. Vast raised $500M (2026) to finish Haven-1 and scale Haven-2, consistent with hundreds of millions per crewed module. Both are estimates built on those anchors.",
     "spokes_nodes": "Scaled from the module figures by mass and complexity (assumption).",
     "tug": "No published unit price for servicing vehicles. Realistic: Northrop Grumman MEV/MRV-class services are priced in the tens of millions per job and DARPA's RSGS robotics programme cost about $420M; $150M used. Goal: $30M (assumption).",
-    "propellant_in_orbit": "Propellant delivered to orbit costs its ground price plus transport at launch cost / 100 t.",
-    "cheap": "Design to cost for cheap, frequent launches (estimates, not sourced figures): launch at $20M, inside the $10-20M range analysts give for a mature reusable Starship at high cadence; modules at $60M average: heavy stainless-steel hulls and industrial parts instead of lightweight aerospace hardware, 25 identical units on a production line (about 15% cheaper per doubling of output), lighter qualification with spares and fixes sent up on later flights, interiors fitted out in orbit; tug $60M. Pressure hull, joints and life support are still built and tested to full standard."
+    "propellant_in_orbit": "Propellant delivered to orbit costs its ground price plus transport at launch cost / 100 t. Tug propellant is storable (hydrazine class, ~$300/kg on the ground, an estimate); Starship methalox used for reboosts is priced at about $0.19/kg plus transport.",
+    "cheap": "Design to cost for cheap, frequent launches (estimates, not sourced figures): launch at $20M, inside the $10-20M range analysts give for a mature reusable Starship at high cadence; modules at $60M average: heavy stainless-steel hulls and industrial parts instead of lightweight aerospace hardware, 25 identical units on a production line (about 15% cheaper per doubling of output), lighter qualification with spares and fixes sent up on later flights, interiors fitted out in orbit; tug $60M. Pressure hull, joints and life support are still built and tested to full standard.",
+    "reboost": "Drag (station/launch.json): docked Starships reboost the station when it sinks below 398 km; that propellant is counted at the in-orbit methalox price."
   },
   "sources": [
     "https://en.wikipedia.org/wiki/SpaceX_Starship",
@@ -51,6 +52,9 @@
     "https://interestingengineering.com/videos/vast-built-this-space-station-hull-in-five-months-for-under-4-million",
     "https://finance.biggo.com/news/17bc950188f36b3f",
     "https://www.thepricer.org/how-much-does-the-spacex-robotic-servicing-satellite-cost/",
-    "https://www.teslarati.com/spacex-spacelogistics-next-generation-satellite-servicing-vehicle-launch"
+    "https://www.teslarati.com/spacex-spacelogistics-next-generation-satellite-servicing-vehicle-launch",
+    "https://techcrunch.com/2026/05/26/starships-path-to-reusability-looks-murky-after-spacexs-s-1/",
+    "https://newspaceeconomy.ca/2026/02/10/the-economics-and-logistics-of-starship-operations-2026-status-and-future-outlook/",
+    "https://satnews.com/2026/03/09/vast-secures-500m-in-series-a-and-debt-financing-to-accelerate-commercial-space-station-production/"
   ]
 }

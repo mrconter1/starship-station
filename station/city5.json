@@ -19744,22 +19744,22 @@
   }
  ],
  "vault": {
-  "span_m": 100,
-  "rise_m": 50.0,
-  "radius_m": 50.0,
-  "height_at_spoke_m": 23.7,
-  "height_at_houses_edge_m": 19.6,
-  "section_m2": 3927,
-  "volume_m3": 16038000.0,
-  "air_t": 10820.0,
+  "span_m": 200.0,
+  "rise_m": 100.0,
+  "radius_m": 100.0,
+  "height_at_spoke_m": 34.1,
+  "height_at_houses_edge_m": 28.0,
+  "section_m2": 15708,
+  "volume_m3": 62080000.0,
+  "air_t": 41900.0,
   "annulus20_volume_m3": 8306000.0,
   "annulus20_air_t": 5610.0,
-  "tension_MN_per_m": 2.83,
+  "tension_MN_per_m": 5.65,
   "hull_tension_MN_per_m": 37.91,
-  "cable_spacing_m": 8,
+  "cable_spacing_m": 2.5,
   "pane_m": [
-   4,
-   4
+   2.5,
+   16
   ],
   "glass_mm": 50,
   "shield_target_t_m2": 4.5

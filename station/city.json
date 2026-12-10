@@ -6769,7 +6769,7 @@
   }
  ],
  "vault": {
-  "span_m": 100,
+  "span_m": 100.0,
   "rise_m": 30.0,
   "radius_m": 56.7,
   "height_at_spoke_m": 9.0,
@@ -6781,10 +6781,10 @@
   "annulus20_air_t": 1820.0,
   "tension_MN_per_m": 3.2,
   "hull_tension_MN_per_m": 12.66,
-  "cable_spacing_m": 8,
+  "cable_spacing_m": 2.5,
   "pane_m": [
-   4,
-   4
+   2.5,
+   16
   ],
   "glass_mm": 50,
   "shield_target_t_m2": 4.5

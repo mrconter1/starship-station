@@ -251,7 +251,8 @@ green = areas['park'] + areas['lawn'] + areas['view']
 floor_home = sum(h['w'] * h['d'] for h in houses) / len(houses)
 
 # ---- the glass vault over the strip ----
-SPAN, RISE = W, float(DR['vault']['rise_m'])
+SPAN = float(DR['vault'].get('span_m', W))       # design 5: one vault over the whole drum (default sections)
+RISE = SPAN / 2 if DR['vault'].get('shape') == 'semicircle' else float(DR['vault']['rise_m'])
 VR = (SPAN / 2) ** 2 / (2 * RISE) + RISE / 2   # circle through both wall tops and the crown
 seg = VR * VR * math.acos((VR - RISE) / VR) - (VR - RISE) * math.sqrt(2 * VR * RISE - RISE * RISE)
 P = DR['atmosphere_kpa'] * 1000

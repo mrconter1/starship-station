@@ -633,16 +633,28 @@
   // design 5 (drum5.json + city5.json). useDrum() points the globals below at
   // one of them; only one drum is on screen at a time, and the caches are per drum.
   const DRUM_KITS = { drum: { DR: DRUM, CT: CITY }, drum5: { DR: DRUM5, CT: CITY5 } };
-  let DKEY = null, DR, DV, DC, CT, CITY_L, CITY_W, CITY_NB, VAULT_R, VAULT_RISE, VAULT_PHI, CITY_TYPES, SPOKES, SPIN_W;
+  let DKEY = null, DR, DV, DC, CT, CITY_L, CITY_W, CITY_NB, CITY_TYPES, SPOKES, SPIN_W;
   function useDrum(key) {
     if (key === DKEY) return;
     DKEY = key; ({ DR, CT } = DRUM_KITS[key]); DV = DR.vault; DC = DR.city;
     CITY_L = CT.strip.length_m; CITY_W = CT.strip.width_m; CITY_NB = CT.layout.neighbourhood_length_m;
-    VAULT_R = CT.vault.radius_m; VAULT_RISE = DV.rise_m; VAULT_PHI = Math.asin(Math.min(1, CITY_W / 2 / VAULT_R));
     CITY_TYPES = Object.keys(CT.types); SPOKES = DR.spokes_per_section_end; SPIN_W = DR.spin_rpm * 2 * Math.PI / 60;
   }
   useDrum('drum');
-  const vaultPt = phi => ({ z: CITY_W / 2 + VAULT_R * Math.sin(phi), h: VAULT_R * Math.cos(phi) - (VAULT_R - VAULT_RISE) });
+  // The glass vault: one arch per 100 m section (design 4), or one arch over the
+  // whole drum (design 5, "spans_drum"), as wide as the drum is long. A half
+  // circle has the smallest radius for its span, so the least cable tension.
+  function vaultOf(n) {
+    const span = DV.spans_drum ? n * DR.section_length_m : DR.section_length_m;
+    const rise = DV.shape === 'semicircle' ? span / 2 : DV.rise_m;
+    const r = (span / 2) ** 2 / (2 * rise) + rise / 2, phi = Math.asin(Math.min(1, span / 2 / r));
+    const area = r * r / 2 * (2 * phi - Math.sin(2 * phi));                     // the arch's cross-section above the floor
+    const hc = 4 * r * Math.sin(phi) ** 3 / (3 * (2 * phi - Math.sin(2 * phi))) - (r - rise);   // its centroid's height
+    const arches = DV.spans_drum ? 1 : n, R0 = DR.radius_m;
+    const volume = arches * area * 2 * P * (R0 - hc), rhoAir = DR.atmosphere_kpa * 1000 * 0.0291 / (8.314 * 293);
+    return { span, rise, r, phi, arches, area, volume, airT: volume * rhoAir / 1000, arc: 2 * r * phi,
+      tension: DR.atmosphere_kpa * 1000 * r, pt: ph => ({ z: span / 2 + r * Math.sin(ph), h: r * Math.cos(ph) - (r - rise) }) };
+  }
   const GREEN = new Set(['park', 'lawn', 'allot']);
   // the city on a 0.5 m grid (zones drawn in order, later ones win, as in
   // plan/make_city.py), merged into ground tiles at most 8 m long, plus a
@@ -738,13 +750,15 @@
     add('house', DC.houses_per_launch, perSec((sec, out) => CT.houses.forEach(h => out.push({ sec, z0w: secZ(sec), ...h,
       mass: h.w * h.d * DC.house_kg_per_m2_floor / 1000 }))));
     // the glass vault: one panel per cable bay (8 m) and row, from both edges up to the crown
-    const bays = Math.round(2 * P * R / DV.cable_spacing_m), dPhi = 2 * VAULT_PHI / DV.rows;
-    const rowsUp = [...Array(DV.rows).keys()].sort((a, b) => Math.abs(a - (DV.rows - 1) / 2) - Math.abs(b - (DV.rows - 1) / 2)).reverse();
+    // one pane per item: 2.5 m around the drum between two cables, up to 16 m along the arch
+    const VT = vaultOf(n), rows = Math.max(1, Math.round(VT.arc / DV.pane_m[1]));
+    const bays = Math.round(2 * P * R / DV.cable_spacing_m), dPhi = 2 * VT.phi / rows;
+    const rowsUp = [...Array(rows).keys()].sort((a, b) => Math.abs(a - (rows - 1) / 2) - Math.abs(b - (rows - 1) / 2)).reverse();
     const vault = [];
-    for (const row of rowsUp) for (let sec = 0; sec < n; sec++) for (let k = 0; k < bays; k++) {
-      const p0 = vaultPt(-VAULT_PHI + row * dPhi), p1 = vaultPt(-VAULT_PHI + (row + 1) * dPhi);
+    for (const row of rowsUp) for (let sec = 0; sec < VT.arches; sec++) for (let k = 0; k < bays; k++) {
+      const p0 = VT.pt(-VT.phi + row * dPhi), p1 = VT.pt(-VT.phi + (row + 1) * dPhi);
       const L = Math.hypot(p1.z - p0.z, p1.h - p0.h), hm = (p0.h + p1.h) / 2, w = 2 * P * (R - hm) / bays;
-      vault.push({ sec, a: (k + 0.5) * 2 * P / bays, zm: secZ(sec) + (p0.z + p1.z) / 2, hm, L, w,
+      vault.push({ sec, a: (k + 0.5) * 2 * P / bays, zm: -len / 2 + sec * VT.span + (p0.z + p1.z) / 2, hm, L, w,
         dz: (p1.z - p0.z) / L, dh: (p1.h - p0.h) / L, mass: w * L * (DV.glass_kg_m2 + DV.frames_kg_m2 + DV.cables_kg_m2) / 1000 });
     }
     add('vault', DV.panels_per_launch, vault);
@@ -774,7 +788,7 @@
     const launchBy = Object.fromEntries([...sp.order, 'tree'].map(t => [t, launchesOf(t)]));
     return {
       n, R, len, w, g: w * w * R / 9.80665, floorArea: 2 * P * R * len, sectionFloor: 2 * P * R * DR.section_length_m,
-      volume: n * CT.vault.volume_m3, airT: n * CT.vault.air_t, people: n * CT.population,
+      volume: vaultOf(n).volume, airT: vaultOf(n).airT, people: n * CT.population, vault: vaultOf(n),
       structure, city, soil, trees, vaultMass: sum('vault'), mass: structure + city + soil + trees,
       launches: Object.values(launchBy).reduce((a, b) => a + b, 0), launchBy,
       panelsAround: sp.panelsAround, panelRings: sp.panelRings, floorPanels: sp.T.floor.items.length,
@@ -881,11 +895,12 @@
     }
     return out;
   }
-  // One vault panel spans one 8 m cable bay and a tenth of the arch (about
-  // 12 m): 2 x 3 panes of 4 x 4 m glass, each in a slim frame with a dark
-  // gasket; the frames are opaque in the alpha, so they also cast thin
-  // shadows. Edges carry half a frame, the neighbouring panel the other half.
-  const glassNetTex = canvasTexture(512, 768, (g, w, h) => {
+  // One vault panel is one pane, 2.5 m around the drum by up to 16 m along the
+  // arch, cold-bent to the arch: its long edges sit on two main cables 2.5 m
+  // apart (the cable is drawn as its own mesh), its short ends meet the next
+  // pane in a slim frame with a dark gasket. The frames and gaskets are opaque
+  // in the alpha, so they cast thin shadows. Each edge carries half a joint.
+  const glassNetTex = canvasTexture(64, 512, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     const sky = g.createLinearGradient(0, 0, w, h);                  // faint tint and a soft reflection
     sky.addColorStop(0, 'rgba(214, 230, 242, 0.13)'); sky.addColorStop(0.5, 'rgba(190, 210, 228, 0.05)'); sky.addColorStop(1, 'rgba(214, 230, 242, 0.11)');
@@ -898,8 +913,8 @@
       rect(a0 - gk, wd + 2 * gk, 'rgba(24, 26, 30, 0.9)');
       rect(a0, wd, 'rgba(150, 156, 164, 0.95)');
     };
-    for (let i = 0; i <= 2; i++) bar(i * w / 2, 0, i * w / 2, h, i === 0 || i === 2);
-    for (let i = 0; i <= 3; i++) bar(0, i * h / 3, w, i * h / 3, i === 0 || i === 3);
+    bar(0, 0, 0, h, true); bar(w, 0, w, h, true);          // gaskets on the cables
+    bar(0, 0, w, 0, true); bar(0, h, w, h, true);          // cross joints, every 16 m
   }, 1, 1);
   const floorNetTex = canvasTexture(256, 512, (g, w, h) => {      // 8 m x 16.7 m: beams every 2 m around and 2.08 m along
     g.clearRect(0, 0, w, h);
@@ -1515,8 +1530,13 @@
     const extra = type === 'view' ? `: glass underfoot, 5 cm thick on steel beams; you look straight down into space and the Earth goes by every ${fmt(60 / DR.spin_rpm, 0)} seconds. At the edge you see the layers: 25 cm of growing medium, the 2 cm deck and the ${fmt(DR.hull.outer_kg_m2 / 1.5 / 16, 0)} cm hull` : '';
     return `${what}${extra}, neighbourhood ${nb}${builtCache[DKEY] && builtCache[DKEY].drum.n > 1 ? `, section ${walk.sec + 1}` : ''}`;
   }
-  function walkBlocked(x, z) {
-    if (z < 1.0 || z > CITY_W - 1.0) return true;           // the vault meets the floor here
+  function walkBlocked(x, z, sec = walk.sec) {
+    const n = builtCache[DKEY] ? builtCache[DKEY].drum.n : 1;
+    if (DV.spans_drum) {                                       // one vault over the whole drum: walk on into the next section
+      if (z < 0 && sec > 0) return walkBlocked(x, z + CITY_W, sec - 1);
+      if (z > CITY_W && sec < n - 1) return walkBlocked(x, z - CITY_W, sec + 1);
+    }
+    if ((z < 1.0 && (!DV.spans_drum || sec === 0)) || (z > CITY_W - 1.0 && (!DV.spans_drum || sec === n - 1))) return true;   // the vault meets the floor here
     const C = cityLayout();
     return C.blocked[C.cellAt(((x % CITY_L) + CITY_L) % CITY_L, z)] === 1;
   }
@@ -1591,6 +1611,7 @@
       if (!walkBlocked(walk.x + dx, walk.z + dz)) { walk.x += dx; walk.z += dz; }
       else if (!walkBlocked(walk.x + dx, walk.z)) walk.x += dx;          // slide along walls
       else if (!walkBlocked(walk.x, walk.z + dz)) walk.z += dz;
+      if (walk.z < 0) { walk.sec--; walk.z += CITY_W; } else if (walk.z > CITY_W) { walk.sec++; walk.z -= CITY_W; }
       walk.x = ((walk.x % CITY_L) + CITY_L) % CITY_L;
     }
     const now = performance.now(), place = walkPlace(walk.x, walk.z);
@@ -1655,7 +1676,7 @@
     <dt>Land use</dt><dd><small>${landUse()}</small></dd>
     <dt>Per person</dt><dd><small>${CT.per_person.total_m2} m² of city, ${CT.per_person.green_m2} m² green</small></dd>
     <dt>Food grown inside</dt><dd><small>${fmt(100 * CT.food.share_grown_here, 0)} % (allotments); the rest from a farm section</small></dd>
-    <dt>Roof</dt><dd><small>glass vault ${CT.vault.span_m} m wide, ${DV.rise_m} m high; an inflated tension structure: main cables every ${DV.cable_spacing_m} m, no ribs, ${DV.pane_m[0]} × ${DV.pane_m[1]} m panes of ${DV.glass_mm} mm laminated glass in slim frames</small></dd>
+    <dt>Roof</dt><dd><small>${d.vault.arches > 1 ? `${d.vault.arches} glass vaults` : DV.spans_drum ? 'one glass vault over the whole drum' : 'a glass vault'}, ${fmt(d.vault.span, 0)} m wide, ${fmt(d.vault.rise, 0)} m high (arch radius ${fmt(d.vault.r, 1)} m); an inflated tension structure: main cables every ${DV.cable_spacing_m} m along the arch carry ${fmt(d.vault.tension / 1e6, 2)} MN per metre, no ribs; ${DV.pane_m[0]} × ${DV.pane_m[1]} m panes of ${DV.glass_mm} mm laminated glass, cold-bent to the arch, cross joints every ${DV.pane_m[1]} m</small></dd>
     <dt>Air</dt><dd>${fmt(d.volume / 1e6, 1)} million m³, ${fmt(d.airT, 0)} t</dd>
     <dt>Atmosphere</dt><dd>${DR.atmosphere_kpa} kPa, 34 % O₂</dd>
     <dt>Floor speed</dt><dd>${fmt(d.rimSpeed, 1)} m/s</dd>

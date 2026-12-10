@@ -34,8 +34,12 @@
       launch: c.launch_usd, launchFuel: c.launch_usd * fuelShare, launchVehicle: c.launch_usd * (1 - fuelShare),
       module: c.module_usd, seg: c.spoke_segment_usd, node: c.node_usd, tug: c.tug_usd,
       propKg: c.propellant_ground_usd_per_kg + perKgUp,                    // propellant delivered to orbit, per kg
+      methaloxKg: methaloxGround + perKgUp,                                 // Starship's own propellant used in orbit (reboosts)
     };
   }
+  // what a Starship flight really burns (station/launch.json): >5,000 t of methalox at bulk prices
+  const methaloxGround = LAUNCH.starship.ch4_mass_share * LAUNCH.starship.ch4_usd_per_kg + (1 - LAUNCH.starship.ch4_mass_share) * LAUNCH.starship.lox_usd_per_kg;
+  const flightPropUsd = LAUNCH.starship.stack_propellant_t * 1000 * methaloxGround;
   const money = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)} B` : `$${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)} M`;
 
   // ---------- renderer, scene, camera ----------
@@ -1248,7 +1252,8 @@
     <div class="sep"></div>
     <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
       `<button data-cost="${k}" aria-pressed="${k === costScenario}">${v.label}</button>`).join('')}</dd>
-    <dt>Per launch</dt><dd>${money(pr.launch)} <small>(fuel ${money(pr.launchFuel)})</small></dd>
+    <dt>Per launch</dt><dd>${money(pr.launch)} <small>(fuel ${money(pr.launchFuel)} by the one-third rule)</small></dd>
+    <dt>Propellant burned</dt><dd><small>${fmt(LAUNCH.starship.stack_propellant_t, 0)} t methalox ≈ ${money(flightPropUsd)} per flight at bulk prices</small></dd>
     <dt>Launches × ${fmt(d.launches, 0)}</dt><dd>${money(d.launches * pr.launch)}</dd>
     <dt>Structure at $${fmt(perKg, 0)}/kg</dt><dd>${money(d.mass * 1000 * perKg)}</dd>
     <dt><strong>Total (est.)</strong></dt><dd><strong>${money(tot)}</strong></dd>
@@ -1257,7 +1262,8 @@
     const nLaunch = rg ? rg.launchTotal : 1, nMod = rg ? rg.N + RING.hub_modules : 1;
     const nSeg = rg ? rg.spokeSegs : 0, nNode = rg && !rg.tilted ? rg.N : 0;
     const parts = [
-      ['Per launch', `${money(pr.launch)} <small>(fuel ${money(pr.launchFuel)})</small>`],
+      ['Per launch', `${money(pr.launch)} <small>(fuel ${money(pr.launchFuel)} by the one-third rule)</small>`],
+      ['Propellant burned', `<small>${fmt(LAUNCH.starship.stack_propellant_t, 0)} t methalox ≈ ${money(flightPropUsd)} per flight at bulk prices</small>`],
       ['Per module', money(pr.module)],
       [`Launches × ${nLaunch}`, money(nLaunch * pr.launch)],
       [`Modules × ${nMod}`, money(nMod * pr.module)],
@@ -1279,12 +1285,21 @@
     <dt>Inclination</dt><dd>${S.orbit.inclination_deg}°</dd>
     <dt>Speed</dt><dd>${fmt(SPEED / 1000, 2)} km/s</dd>
     <dt>Period</dt><dd>${fmt(PERIOD / 60)} min</dd>
+    ${designDragRow()}
+    <dt>Launch sites</dt><dd><small>Florida (LC-39A, SLC-37), north-east; Starbase Texas cannot reach ${LAUNCH.inclination_deg}° without flying over the US Gulf coast; Starbase Louisiana (2029+) south-east</small></dd>
+    <dt>Launch window</dt><dd><small>once a day per pad, ${fmt(WIN_PERIOD / 3600, 2)} h apart (the plane drifts ${fmt(-THREE.MathUtils.radToDeg(NODE_RATE) * 86400, 1)}°/day)</small></dd>
     <dt>Mission time</dt><dd id="met">0:00:00</dd>
     <dt>Lighting</dt><dd id="light">-</dd>`;
     document.querySelectorAll('[data-cost]').forEach(bt => bt.addEventListener('click', () => { costScenario = bt.dataset.cost; costShown = ''; renderSpecs(); }));
     metEl = document.getElementById('met');
     lightEl = document.getElementById('light');
     lastState = '';
+  }
+  function designDragRow() {                 // altitude lost to drag, for the design on show
+    const key = Object.keys(DESIGNS).find(k => DESIGNS[k] === design);
+    if (!key || key === 'none' || (key === 'drum' && !builtCache.drum)) return '';
+    const d = dragOfDesign(key), r = dragRate(d.area, d.mass) * 86400;
+    return `<dt>Drag</dt><dd>${fmt(r, 0)} m/day lost <small>(${fmt(d.area, 0)} m² facing the flight, ${fmt(d.mass / 1000, 0)} t; ${fmt(r * 0.4, 0)}-${fmt(r * 4, 0)} m/day as the Sun varies)</small></dd>`;
   }
   const srEl = document.getElementById('sr-status');
   // mission date: starts at the moment the page opened and runs with simulated
@@ -1614,7 +1629,167 @@
     }
     return out;
   }
-  const ARRIVE = 2700, DOCK = 300, DOORS = 300, LEAVE = 900, GRAPPLE = 300, REFUEL = 900, BERTH = 600, SPINUP = 5400;
+  // ---------- launch windows, phasing, Starship propellant and drag (station/launch.json) ----------
+  // A Starship reaches the station's plane only when its pad passes under it:
+  // about once a day per pad, and the plane drifts back ~5 deg/day (J2), so
+  // the window comes ~24 min earlier each day. Times here are mission calendar
+  // seconds; 0 is the first launch from LC-39A, which sets the plane.
+  const LI = THREE.MathUtils.degToRad(LAUNCH.inclination_deg);
+  const NODE_RATE = -1.5 * OMEGA * LAUNCH.j2 * (LAUNCH.earth_equatorial_radius_m / A) ** 2 * Math.cos(LI);
+  const WIN_RATE = LAUNCH.earth_rotation_rad_s - NODE_RATE;
+  const WIN_PERIOD = 2 * P / WIN_RATE;        // about 23 h 36 min
+  const SHIP = LAUNCH.starship, SHIP_VE = SHIP.isp_vac_s * G0;
+  const nAt = altKm => Math.sqrt(MU / (RE + altKm * 1000) ** 3);
+  const hohmann = (r1, r2) => { const at = (r1 + r2) / 2;
+    return Math.abs(Math.sqrt(MU * (2 / r1 - 1 / at)) - Math.sqrt(MU / r1)) + Math.abs(Math.sqrt(MU / r2) - Math.sqrt(MU * (2 / r2 - 1 / at))); };
+  const lonOnPlane = u => Math.atan2(Math.cos(LI) * Math.sin(u), Math.cos(u));      // longitude from the node at argument of latitude u
+  const uOverPad = (latDeg, pass) => { const s = Math.asin(Math.sin(THREE.MathUtils.degToRad(latDeg)) / Math.sin(LI)); return pass === 'ascending' ? s : P - s; };
+  const wrap2P = x => ((x % (2 * P)) + 2 * P) % (2 * P);
+  const REF_PAD = LAUNCH.sites.florida.pads[0], U_REF = uOverPad(REF_PAD.lat_deg, 'ascending');
+  const DR_ANG = THREE.MathUtils.degToRad(LAUNCH.insertion_downrange_deg);
+  function padInfo(siteKey, pad) {
+    const site = LAUNCH.sites[siteKey], u = uOverPad(pad.lat_deg, site.pass);
+    const off = THREE.MathUtils.degToRad(pad.lon_deg - REF_PAD.lon_deg) + lonOnPlane(U_REF) - lonOnPlane(u);
+    return { siteKey, site, pad, name: pad.name, u, t0: (wrap2P(-off + P) - P) / WIN_RATE };   // its window on day 0, within half a day of the first launch
+  }
+  const PADS = { fl: LAUNCH.sites.florida.pads.map(p => padInfo('florida', p)), la: padInfo('louisiana', LAUNCH.sites.louisiana.pads[0]) };
+  const hash01 = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  // window k of a site is lost to weather (seeded, so every replay is the same); the first launch is never scrubbed
+  const scrubbed = (siteNo, k, p) => k > 0 && hash01(siteNo + 7, k) < p;
+  function makeLaunchPlan(sites, cadence) {
+    const used = new Map();
+    let cursor = 0;
+    function slots(k) {                      // launches possible in daily window k, in time order
+      const out = [], fl = PADS.fl[k % PADS.fl.length];
+      if (!scrubbed(0, k, LAUNCH.sites.florida.weather_scrub)) out.push({ pi: fl, t: fl.t0 + k * WIN_PERIOD, dt: 0, padName: fl.name });
+      if (sites === 'la' && !scrubbed(1, k, LAUNCH.sites.louisiana.weather_scrub)) {
+        const L = LAUNCH.sites.louisiana, n = L.launches_per_window;
+        for (let j = 0; j < n; j++) {
+          const dt = (j - (n - 1) / 2) * L.spacing_s;
+          out.push({ pi: PADS.la, t: PADS.la.t0 + k * WIN_PERIOD + dt, dt, padName: `Louisiana pad ${j + 1}` });
+        }
+      }
+      return out.filter(sl => sl.t >= 0).sort((a, b) => a.t - b.t);
+    }
+    return {
+      // the next free launch at or after window minK (cadence: every n-th window);
+      // ok(slot) can turn down a slot, e.g. one that would arrive long before it is needed
+      take(minK = 0, ok = () => true) {
+        let k = Math.ceil(Math.max(cursor, minK) / cadence) * cadence, scrubs = 0;
+        for (;;) {
+          const s = slots(k);
+          if (!s.length) scrubs++;
+          for (let i = 0; i < s.length; i++) {
+            const key = k * 64 + i;
+            if (used.has(key)) continue;
+            const slot = { ...s[i], k, scrubs };
+            if (!ok(slot)) continue;
+            used.set(key, true); cursor = k;
+            return slot;
+          }
+          k += cadence;
+        }
+      },
+    };
+  }
+  // one Starship's flight: liftoff, insertion at ~220 km, phasing, rendezvous; f.tArr = 2 km behind the station
+  function flightOf(slot, first) {
+    const tIns = slot.t + LAUNCH.ascent_s, hIns = LAUNCH.insertion_altitude_km;
+    const dogleg = SPEED * Math.sin(LI) * LAUNCH.earth_rotation_rad_s * Math.abs(slot.dt);   // plane change for launching off the window
+    const f = { slot, tL: slot.t, tIns, phasingS: 0, phaseDeg: 0, hp: hIns, dogleg,
+      dvRdv: hohmann(RE + hIns * 1000, A) + dogleg };
+    if (first) { f.tArr = tIns + LAUNCH.first_ship_circularise_s; return f; }
+    const uSt = U_REF + DR_ANG + OMEGA * (tIns - LAUNCH.ascent_s);                 // the station started where the first ship was inserted
+    const theta = wrap2P(uSt - (slot.pi.u + DR_ANG));                              // how far the station is ahead
+    const minS = LAUNCH.min_phasing_h * 3600;
+    f.phaseDeg = THREE.MathUtils.radToDeg(theta);
+    f.phasingS = theta / (nAt(hIns) - OMEGA);
+    if (f.phasingS < minS) {                   // small angle: a higher, slower phasing orbit
+      f.phasingS = minS;
+      f.hp = ((MU / (OMEGA + theta / minS) ** 2) ** (1 / 3) - RE) / 1000;
+    }
+    f.dvRdv += SHIP.terminal_dv_m_s;
+    f.tArr = tIns + f.phasingS + LAUNCH.rendezvous_extra_s;
+    return f;
+  }
+  // Starship propellant, counted back from what it must keep: landing reserve and margin, the deorbit burn,
+  // any reboost it gives the station, the terminal approach and the phasing burns (rocket equation, RVac)
+  function shipPropellant(f, payloadKg, reboostKg) {
+    const dry = SHIP.dry_t * 1000, keep = (SHIP.landing_reserve_t + SHIP.margin_t) * 1000;
+    const undock = (dry + keep) * Math.exp(SHIP.deorbit_dv_m_s / SHIP_VE) - dry;
+    const dock = undock + reboostKg;
+    const at2km = (dry + payloadKg + dock) * Math.exp(SHIP.terminal_dv_m_s / SHIP_VE) - dry - payloadKg;
+    const ins = (dry + payloadKg + at2km) * Math.exp((f.dvRdv - SHIP.terminal_dv_m_s) / SHIP_VE) - dry - payloadKg;
+    return { ins, at2km, dock, undock, keep };
+  }
+  const nextWindowAfter = (pi, c) => pi.t0 + Math.ceil((c - pi.t0) / WIN_PERIOD) * WIN_PERIOD;
+  // atmospheric drag: altitude lost per second = sqrt(mu a) rho Cd A/m
+  const dragRate = (areaM2, massKg) => Math.sqrt(MU * A) * LAUNCH.drag.density_kg_m3 * LAUNCH.drag.cd * areaM2 / massKg;
+  function dragOfDesign(key) {                 // frontal area along the flight direction (+x) and mass of the finished design
+    if (key === 'module') return { area: (totalLength * 2 * H.outer_radius_m + P * H.outer_radius_m ** 2) / 2, mass: dryMass * 1000 };
+    if (key === 'drum') { const d = builtCache.drum.drum; return { area: 2 * d.R * d.len, mass: d.mass * 1000 }; }
+    const rg = DESIGNS[key].rg;
+    return { area: rg.outerD * 2 * H.outer_radius_m + 2 * rg.floorR * 2 * RING.spoke_radius_m, mass: rg.mass * 1000 };
+  }
+  function makeAltitude(rate) {                // steady decay from the first launch; docked Starships reboost to 400 km
+    const boosts = [];
+    const at = c => { let c0 = 0; for (const b of boosts) { if (b.c > c) break; c0 = b.c; } return ALT - rate * Math.max(0, c - c0); };
+    return { boosts, at,
+      reboostIfLow(c, stackKg) {
+        const h = at(c);
+        if (h > LAUNCH.drag.reboost_below_km * 1000) return null;
+        const dv = SPEED * (ALT - h) / (2 * A);            // two small burns, Hohmann
+        const b = { c, from: h, dv, kg: stackKg * (1 - Math.exp(-dv / SHIP_VE)) };
+        boosts.push(b); boosts.sort((x, y) => x.c - y.c);
+        return b;
+      } };
+  }
+  // what you see: the last 2 km. A Clohessy-Wiltshire arc up from behind and below,
+  // a hold 250 m out, 10 cm/s to 30 m, a hold, 5 cm/s to contact. Leaving: back out
+  // 30 m, a small retrograde burn, and orbital mechanics carry it down and away.
+  const APP_ARC = 2400, APP_H1 = 600, APP_IN1 = 2200, APP_H2 = 300, APP_IN2 = 600;
+  const ARRIVE = APP_ARC + APP_H1 + APP_IN1 + APP_H2 + APP_IN2;
+  const LEAVE_BACK = 300, LEAVE_DRIFT = 1800, LEAVE = LEAVE_BACK + LEAVE_DRIFT;
+  const DOCK = 300, DOORS = 300, GRAPPLE = 300, REFUEL = 900, BERTH = 600, SPINUP = 5400;
+  function shipPath(pose) {
+    const pf = new THREE.Vector3().setFromMatrixPosition(pose);
+    const out = new THREE.Vector3().setFromMatrixColumn(pose, 1).negate().normalize();   // nose is local +y; it comes in nose first
+    const p250 = pf.clone().addScaledVector(out, 250), p30 = pf.clone().addScaledVector(out, 30);
+    const far = p250.clone().add(new THREE.Vector3(-2400, -600, 0));
+    return { pf, out, p250, p30, far, v0: cwStartVelocity(far, p250, APP_ARC),
+      vLeave: out.clone().multiplyScalar(0.1).add(new THREE.Vector3(-0.4, 0, 0)) };
+  }
+  function shipApproachAt(S, u, p) {          // u: seconds since the approach began; writes p, returns [plume, label]
+    if (u < APP_ARC) {
+      p.copy(cw(S.far, S.v0, u).p);
+      return [u < 40 || u > APP_ARC - 60 ? 0.5 : 0, u > APP_ARC - 60 ? 'Starship braking 250 m out' : 'Starship closing in on an orbital arc'];
+    }
+    u -= APP_ARC;
+    if (u < APP_H1) { p.copy(S.p250); return [0, 'Starship holding 250 m out, waiting for go'] }
+    u -= APP_H1;
+    if (u < APP_IN1) { p.lerpVectors(S.p250, S.p30, u / APP_IN1); return [0, 'Starship approaching at 10 cm/s'] }
+    u -= APP_IN1;
+    if (u < APP_H2) { p.copy(S.p30); return [0, 'Starship holding 30 m out'] }
+    u -= APP_H2;
+    p.lerpVectors(S.p30, S.pf, ease(clamp01(u / APP_IN2)));
+    return [0, 'Starship final approach at 5 cm/s'];
+  }
+  function shipLeaveAt(S, u, p) {
+    if (u < LEAVE_BACK) { p.lerpVectors(S.pf, S.p30, ease(u / LEAVE_BACK)); return [0, 'Starship backing out'] }
+    u -= LEAVE_BACK;
+    p.copy(cw(S.p30, S.vLeave, u).p);
+    return [u < 30 ? 0.35 : 0, 'Starship leaving: a small retrograde burn drops it below and away'];
+  }
+  // mission day (counted in UTC days from the first launch's date) and UTC time of day
+  const fmtUTC = c => { const d = Math.floor(((missionStart % 86400000) / 1000 + Math.max(0, c)) / 86400) + 1;
+    return `day ${d}, ${fmtTime.format(new Date(missionStart + c * 1000))} UTC`; };
+  const fmtH = s => s >= 86400 * 1.5 ? `${(s / 86400).toFixed(1)} days` : `${Math.round(s / 3600)} h`;
+  function launchLine(f, n, c) {               // the spoken story of one flight at calendar time c
+    const from = `${f.slot.padName}`, scr = f.slot.scrubs ? `, after ${f.slot.scrubs} weather scrub${f.slot.scrubs > 1 ? 's' : ''}` : '';
+    if (c < f.tL) return `Starship ${n} launches from ${from} at ${fmtUTC(f.tL)}${scr}, then ${fmtH(f.phasingS)} of phasing`;
+    if (c < f.tIns) return `Starship ${n} climbing from ${from}`;
+    return `Starship ${n} launched from ${from} at ${fmtUTC(f.tL)}, ${f.phasingS ? `${fmtH(f.phasingS)} of phasing from ${Math.round(f.hp)} km` : 'raising its orbit to 400 km'}`;
+  }
 
   function makeTimeline(key, built) {
     const c = Math.SQRT1_2;
@@ -1629,6 +1804,9 @@
     const ships = [];
     let clock = 0, launchNo = 0;
     const HOLD = 900, holds = [], bps = [{ t: 0, c: 0 }];
+    const plan = makeLaunchPlan(build.sites, build.cadence);
+    const drag = dragOfDesign(key), alt = makeAltitude(dragRate(drag.area, drag.mass));
+    let delivered = 0;
     function calOf(t) {                        // mission calendar time for a playback time
       let k = bps.length - 1;
       while (k > 0 && bps[k].t > t) k--;
@@ -1643,20 +1821,34 @@
     };
     // a ship visit: arrive, dock, open; returns when the tug may start
     function shipVisit(label, shipPose, contents) {
-      // launches fly on a calendar (one every `cadence` days); the wait for the
-      // next one plays as a short hold, and the mission calendar jumps ahead
-      const due = launchNo++ * build.cadence * 86400, now = calOf(clock);
-      if (due - now > HOLD) {
+      // each Starship takes the next launch window (every `cadence` windows, weather
+      // permitting), phases up to the station and is seen from 2 km out; a ship
+      // that arrives while the station is busy holds 2 km away. Long waits play
+      // as a short hold while the mission calendar jumps ahead.
+      const first = launchNo === 0, n = ++launchNo, now = calOf(clock);
+      // no point launching to wait days in orbit: earliest window that cannot arrive long before the station is free
+      const slot = plan.take(first ? 0 : Math.ceil((now - 40 * 3600) / WIN_PERIOD), sl => first || flightOf(sl, false).tArr >= now - 6 * 3600);
+      const f = flightOf(slot, first);
+      const payloadKg = contents.reduce((s, it) => s + KG[it.kind], 0);
+      let cStart = Math.max(f.tArr, now);
+      f.heldS = Math.max(0, now - f.tArr);
+      if (first) { bps[0].c = cStart; }
+      else if (cStart - now > HOLD) {
         bps.push({ t: clock, c: now, hold: true });
-        holds.push({ t0: clock, t1: clock + HOLD, days: (due - now) / 86400 });
+        holds.push({ t0: clock, t1: clock + HOLD, days: (cStart - now) / 86400, f, n });
         clock += HOLD;
-        bps.push({ t: clock, c: due });
-      }
-      const L = { label, t0: clock, pose: shipPose, items: contents };
+        bps.push({ t: clock, c: cStart });
+      } else clock += cStart - now;
+      const L = { label, t0: clock, pose: shipPose, items: contents, f, n, path: shipPath(shipPose) };
       costEv.push({ t: clock, k: 'launch', q: 1 });                       // each launch: vehicle + fuel (1/3)
       contents.forEach(it => costEv.push({ t: clock, k: it.kind === 'single' ? 'mod' : it.kind, q: 1 }));
       L.tDocked = L.t0 + ARRIVE + DOCK;
       L.tOpen = L.tDocked + DOORS;
+      // drag: the docked Starship reboosts the station if it has sunk too far
+      L.reboost = alt.reboostIfLow(calOf(L.tDocked), delivered + payloadKg + SHIP.dry_t * 1000);
+      if (L.reboost) costEv.push({ t: L.tDocked + 600, k: 'reboost', q: L.reboost.kg });
+      delivered += payloadKg;
+      L.prop = shipPropellant(f, payloadKg, L.reboost ? L.reboost.kg : 0);
       launches.push(L);
       contents.forEach(it => { it.launch = L; it.track.push({ t: L.t0, mode: 'ship' }); });
       return L;
@@ -1764,7 +1956,7 @@
         install(it, it.target, `spoke segment ${i + k + 1}`);
       });
       goHome();
-      L.t1 = clock = tug.t;
+      L.t1 = clock = Math.max(tug.t, L.tGone);
     }
     // 5-6: corner nodes; the four at the spoke tips are installed, the rest go on a rack by the hub
     const rg = built.rg;
@@ -1786,7 +1978,7 @@
         else { it.rack = rackSlots[rackIdx++]; install(it, it.rack, 'a node to the rack', 'rack'); }
       });
       goHome();
-      L.t1 = clock = tug.t;
+      L.t1 = clock = Math.max(tug.t, L.tGone);
     }
     // 7-30: ring modules, each followed by the node for its far end (from the rack)
     let rackTake = 0;
@@ -1817,12 +2009,12 @@
       const done = { mod: [], tip: [], seg: [], node: [], single: [] };
       items.forEach(it => { if (isFinite(it.placedAt)) done[it.set || it.kind].push(it.placedAt); });
       Object.values(done).forEach(a => a.sort((x, y) => x - y));
-      return { launches, items, done, total, spin, tug, self, segPool, nodePool, holds, cal: calOf, tugAppears: built.rg ? tugAppears : Infinity,
+      return { launches, items, done, total, spin, tug, self, segPool, nodePool, holds, cal: calOf, alt, tugAppears: built.rg ? tugAppears : Infinity,
         deploy: built.rg ? { t0: deployT0, t1: deployT1, stowLocal } : null, costEv };
     }
   }
 
-  const build = { on: false, t: 0, playing: false, cadence: 1, tl: null, key: null, parts: null, lastLabel: '' };
+  const build = { on: false, t: 0, playing: false, cadence: 1, sites: 'fl', tl: null, key: null, parts: null, lastLabel: '', shipProp: null };
   function segAt(A, t) {                    // the actor's segment at time t (binary search)
     const s = A.segs;
     if (!s.length || t < s[0].t0) return null;
@@ -1879,8 +2071,6 @@
     perf.tugFuel = fuels.length ? { min: Math.min(...fuels), max: Math.max(...fuels),
       refuels: build.tl.tug.segs.filter(sg => sg.f1 > sg.f0 + 1).length } : null;
   }
-  const fmtT = s => { s = Math.max(0, Math.floor(s)); const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
-    return `day ${d + 1}, ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
   const PORT_X = halfBarrel + H.dome_depth_m + H.docking_port_length_m;
   function jointsOf(it, built) {
     const J = (x, y, z, ax, ay, az, r) => ({ p: new THREE.Vector3(x, y, z), a: new THREE.Vector3(ax, ay, az), r });
@@ -1891,7 +2081,7 @@
     return out;
   }
   function costAt(tl, t, sc) {               // money spent up to time t
-    const pr = prices(sc), unit = { tug: pr.tug, launch: pr.launch, mod: pr.module, seg: pr.seg, node: pr.node, tugProp: pr.propKg, spinProp: pr.propKg };
+    const pr = prices(sc), unit = { tug: pr.tug, launch: pr.launch, mod: pr.module, seg: pr.seg, node: pr.node, tugProp: pr.propKg, spinProp: pr.propKg, reboost: pr.methaloxKg };
     let sum = 0;
     for (const e of tl.costEv) { if (e.t > t) break; sum += unit[e.k] * e.q; }
     return sum;
@@ -1922,22 +2112,24 @@
     const S1 = B.ship;
     S1.ship.visible = !!L;
     let shipLabel = '';
+    let shipProp = null;
     if (L) {
       const pose = L.pose.clone();
-      const p = new THREE.Vector3().setFromMatrixPosition(pose);
+      const p = new THREE.Vector3().copy(L.path.pf);
       let plume = 0;
-      if (t < L.t0 + ARRIVE) {
-        const u = (t - L.t0) / ARRIVE;
-        p.addScaledVector(_p.set(0, -0.35, -1).normalize(), 900 * (1 - u) ** 2);
-        plume = u < 0.75 ? 0.35 + 0.35 * Math.max(0, Math.sin(t * 0.08)) : 0;     // braking pulses during the approach
-        shipLabel = 'Starship on final approach';
-      } else if (t < L.tDocked) shipLabel = L === tl.launches[0] ? 'Starship parking' : 'Starship docking at the hub';
+      if (t < L.t0 + ARRIVE) [plume, shipLabel] = shipApproachAt(L.path, t - L.t0, p);
+      else if (t < L.tDocked) shipLabel = L === tl.launches[0] ? 'Starship parking' : 'Starship docking at the hub';
       if (L.tClose != null && t > L.tClose + DOORS) {
-        const u = clamp01((t - L.tClose - DOORS) / LEAVE);
-        p.addScaledVector(_p.set(0, -0.2, -1).normalize(), 600 * u * u);
-        plume = u > 0.25 ? 0.9 : 0.3;
-        shipLabel = 'Starship undocking and leaving';
+        [plume, shipLabel] = shipLeaveAt(L.path, t - L.tClose - DOORS, p);
+        const land = nextWindowAfter(L.f.slot.pi, tl.cal(L.tGone) + 1800) + 3600;
+        shipLabel += `; lands at ${L.f.slot.pi.siteKey === 'louisiana' ? 'Starbase Louisiana' : L.f.slot.padName} on ${fmtUTC(land)}`;
       }
+      // its propellant: terminal approach burns, then any reboost, then what it keeps for deorbit and landing
+      const pr = L.prop;
+      const kg = t < L.tDocked ? pr.at2km + (pr.dock - pr.at2km) * clamp01((t - L.t0) / ARRIVE)
+        : L.reboost && t < L.tDocked + 600 + 900 ? pr.dock - (pr.dock - pr.undock) * clamp01((t - L.tDocked - 600) / 900) : pr.undock;
+      shipProp = { kg, max: pr.ins, keep: pr.keep };
+      if (L.reboost && t >= L.tDocked + 600 && t < L.tDocked + 1500) shipLabel = `docked Starship reboosting the station from ${fmt(L.reboost.from / 1000, 1)} km to 400 km (drag)`;
       S1.ship.matrix.copy(pose.setPosition(p));
       S1.plume.material.opacity = 0.85 * plume;
       S1.plume.visible = plume > 0.01;
@@ -2053,25 +2245,27 @@
     else if (tugLabel) phase = tugLabel;
     else if (shipLabel) phase = shipLabel;
     const hold = tl.holds.find(h => t >= h.t0 && t < h.t1);
-    if (hold) phase = `waiting ${hold.days.toFixed(1)} days for the next Starship`;
+    if (hold) phase = `waiting ${fmtH(hold.days * 86400 * (hold.t1 - t) / (hold.t1 - hold.t0))}: ${launchLine(hold.f, hold.n, tl.cal(t))}`;
     else if (tl.spin && t >= tl.spin.t0 && t < tl.total) phase = `rim thrusters spinning the ring up to ${RING.spin_rpm[0]} rpm`;
     else if (t >= tl.total) phase = 'complete';
     const Lnow = tl.launches.filter(x => t >= x.t0).pop();
     const idx = Lnow ? tl.launches.indexOf(Lnow) + 1 : 0;
     const head = Lnow && t < tl.total && !(tl.spin && t >= tl.spin.t0) ? `Launch ${idx} of ${tl.launches.length} · ${Lnow.label}` : (t >= tl.total ? 'Station complete' : 'Spin-up');
     build.fuel = fuel;
-    const fuelTxt = '';
-    return `${head} · ${phase} · ${fmtT(tl.cal(t))}${fuelTxt}`;
+    build.shipProp = shipProp;
+    if (L && !hold && t < L.t0 + ARRIVE) phase += ` (${launchLine(L.f, L.n, tl.cal(L.t0))}${L.f.heldS > 600 ? `, held 2 km out for ${fmtH(L.f.heldS)}` : ''})`;
+    return `${head} · ${phase} · ${fmtUTC(tl.cal(t))} · ${fmt(tl.alt.at(tl.cal(t)) / 1000, 2)} km`;
   }
 
   // ---------- construction of the gravity drum ----------
-  // Ten Starships at a time park around the open ends of the drum; each brings
-  // two assembly tugs' worth of work. Parts are flown from the bays to their
+  // Starships park at ten berths around the open ends of the drum, each arriving
+  // alone from its own launch window (one a day from Florida); each berth has
+  // two assembly tugs. Parts are flown from the bays to their
   // places: hub, spokes, the floor ring by ring, the prefab blocks (lowest
   // storeys first), the ceiling, the end walls; then the habitat is
-  // pressurised and the drum spun up. One wave of ten launches per day.
+  // pressurised and the drum spun up.
   const DSHIPS = 10, DTUGS_PER = 2;
-  const DARRIVE = 1800, DDOORS = 300, DGRAB = 240, DFINAL = 200, DBERTH = 300, DLEAVE = 900;
+  const DDOORS = 300, DGRAB = 240, DFINAL = 200, DBERTH = 300;
   const PRESSURISE = 6 * 3600, DSPINUP = 24 * 3600;
   function buildSimpleTug() {
     const g = new THREE.Group();
@@ -2125,9 +2319,14 @@
       return { a, zs, rad, pose, bay, tugHome, q: new THREE.Quaternion().setFromRotationMatrix(pose) };
     });
     const tugs = [...Array(DSHIPS * DTUGS_PER).keys()].map(k => ({ berth: Math.floor(k / DTUGS_PER), jobs: [] }));
-    const waves = [];
-    let clock = 0;
-    const holds = [], bps = [{ t: 0, c: 0 }];
+    // every launch takes the next window (one a day from Florida; ten more from
+    // Louisiana in that scenario). Flights are planned first; the ship that
+    // arrives first carries the next parts in build order. Up to ten Starships
+    // can be parked at the berths at once; a ship with no free berth holds 2 km out.
+    const plan = makeLaunchPlan(build.sites, build.cadence);
+    const flights = launches.map((L, n) => flightOf(plan.take(0), n === 0)).sort((a, b) => a.tArr - b.tArr);
+    const drag = dragOfDesign('drum'), alt = makeAltitude(dragRate(drag.area, drag.mass));
+    const ships = [], holds = [], bps = [{ t: 0, c: flights[0].tArr }];
     const calOf = t => {
       let k = bps.length - 1;
       while (k > 0 && bps[k].t > t) k--;
@@ -2135,49 +2334,55 @@
       if (a.hold && b) return a.c + (b.c - a.c) * clamp01((t - a.t) / (b.t - a.t));
       return a.c + (t - a.t);
     };
-    for (let w = 0; w * DSHIPS < launches.length; w++) {
-      const due = w * build.cadence * 86400, now = calOf(clock);
-      if (due - now > 900) {
-        bps.push({ t: clock, c: now, hold: true }); holds.push({ t0: clock, t1: clock + 900, days: (due - now) / 86400 });
-        clock += 900; bps.push({ t: clock, c: due });
+    const playOf = c => { const a = bps[bps.length - 1]; return a.t + Math.max(0, c - a.c); };
+    const berthFree = berths.map(() => 0), tugFree = tugs.map(() => 0);
+    let endAll = 0, delivered = 0;
+    flights.forEach((f, n) => {
+      const L = launches[n], cEnd = calOf(endAll);
+      if (n > 0 && f.tArr - cEnd > 900) {             // nothing happening: jump the calendar ahead
+        bps.push({ t: endAll, c: cEnd, hold: true }); holds.push({ t0: endAll, t1: endAll + 900, days: (f.tArr - cEnd) / 86400, f, n: n + 1 });
+        bps.push({ t: endAll + 900, c: f.tArr });
       }
-      const wave = { w, t0: clock, ships: [] };
-      let end = clock;
-      for (let b = 0; b < DSHIPS && w * DSHIPS + b < launches.length; b++) {
-        const L = launches[w * DSHIPS + b], B = berths[b];
-        const sh = { b, t0: clock + b * 120 };
-        sh.tDocked = sh.t0 + DARRIVE; sh.tOpen = sh.tDocked + DDOORS;
-        const free = [sh.tOpen, sh.tOpen];
-        let lastLeave = sh.tOpen;
-        L.items.forEach((it, k) => {
-          const tk = k % DTUGS_PER, tug = tugs[b * DTUGS_PER + tk];
-          const approach = it.tc.clone().addScaledVector(it.appr, 16);
-          const dist = B.bay.distanceTo(approach);
-          const j = { it, b, tGrab: Math.max(free[tk], sh.tOpen) };
-          j.tLeave = j.tGrab + DGRAB;
-          j.tArrive = j.tLeave + 120 + dist / 0.45;
-          j.tPlaced = j.tArrive + DFINAL + DBERTH;
-          j.tFree = j.tPlaced + 60 + dist / 0.9;
-          j.from = B.bay.clone(); j.approach = approach;
-          j.home = B.tugHome[tk];
-          it.placedAt = j.tPlaced;
-          tug.jobs.push(j);
-          free[tk] = j.tFree;
-          lastLeave = Math.max(lastLeave, j.tLeave);
-          end = Math.max(end, j.tFree);
-        });
-        sh.tClose = lastLeave + 120; sh.tGone = sh.tClose + DDOORS + DLEAVE;
-        end = Math.max(end, sh.tGone);
-        wave.ships.push(sh);
-      }
-      wave.t1 = end;
-      waves.push(wave);
-      clock = end;
-    }
+      const tArr = playOf(f.tArr);
+      let b = 0;
+      for (let k = 1; k < berths.length; k++) if (berthFree[k] < berthFree[b]) b = k;
+      const B = berths[b];
+      const sh = { b, n: n + 1, f, t0: Math.max(tArr, berthFree[b]), path: shipPath(B.pose), items: L.items };
+      f.heldS = sh.t0 - tArr;
+      sh.tDocked = sh.t0 + ARRIVE; sh.tOpen = sh.tDocked + DDOORS;
+      let lastLeave = sh.tOpen;
+      L.items.forEach((it, k) => {
+        const tk = k % DTUGS_PER, ti = b * DTUGS_PER + tk, tug = tugs[ti];
+        const approach = it.tc.clone().addScaledVector(it.appr, 16);
+        const dist = B.bay.distanceTo(approach);
+        const j = { it, b, tGrab: Math.max(tugFree[ti], sh.tOpen) };
+        j.tLeave = j.tGrab + DGRAB;
+        j.tArrive = j.tLeave + 120 + dist / 0.45;
+        j.tPlaced = j.tArrive + DFINAL + DBERTH;
+        j.tFree = j.tPlaced + 60 + dist / 0.9;
+        j.from = B.bay.clone(); j.approach = approach;
+        j.home = B.tugHome[tk];
+        it.placedAt = j.tPlaced;
+        tug.jobs.push(j);
+        tugFree[ti] = j.tFree;
+        lastLeave = Math.max(lastLeave, j.tLeave);
+        endAll = Math.max(endAll, j.tFree);
+      });
+      sh.tClose = lastLeave + 120; sh.tGone = sh.tClose + DDOORS + LEAVE;
+      berthFree[b] = sh.tGone;
+      endAll = Math.max(endAll, sh.tGone);
+      sh.reboost = alt.reboostIfLow(calOf(sh.tDocked), delivered + L.mass * 1000 + SHIP.dry_t * 1000);
+      delivered += L.mass * 1000;
+      sh.prop = shipPropellant(f, L.mass * 1000, sh.reboost ? sh.reboost.kg : 0);
+      ships.push(sh);
+    });
+    tugs.forEach(tug => tug.jobs.sort((a, b) => a.tGrab - b.tGrab));
+    ships.sort((a, b) => a.t0 - b.t0);
+    const clock = endAll;
     const tPress = clock, tSpin = clock + PRESSURISE, total = tSpin + DSPINUP;
     const placed = {};
     for (const type of built.order) placed[type] = items.filter(it => it.type === type).map(it => it.placedAt).sort((a, b) => a - b);
-    return { items, launches, berths, tugs, waves, holds, cal: calOf, tPress, tSpin, total, placed, costEv: [] };
+    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, total, placed, costEv: [] };
   }
   function setupDrumBuild() {
     const built = builtCache.drum;
@@ -2213,19 +2418,23 @@
     built.person.visible = t >= tl.tPress;
     if (t < tl.tSpin) ringSpin.rotation.z = spinAngle = 0;
     else if (t < tl.total) { const u = (t - tl.tSpin) / DSPINUP, w = DRUM.spin_rpm * 2 * P / 60; ringSpin.rotation.z = spinAngle = w * DSPINUP * u * u / 2; }
-    // which wave
-    let wave = null;
-    for (const wv of tl.waves) if (t >= wv.t0 && t < wv.t1) { wave = wv; break; }
-    // Starships
+    // Starships: each arrives alone from its own launch window
     built.ships.forEach(S1 => { S1.ship.visible = false; });
-    let shipsActive = 0;
-    if (wave) for (const sh of wave.ships) {
-      if (t < sh.t0 || t >= sh.tGone) continue;
+    let shipsActive = 0, shipLabel = '', shipProp = null, newest = null;
+    for (const sh of tl.ships) {
+      if (sh.t0 > t) break;
+      if (t >= sh.tGone) continue;
       const B = tl.berths[sh.b], S1 = built.ships[sh.b];
-      const p = new THREE.Vector3().setFromMatrixPosition(B.pose);
-      let plume = 0;
-      if (t < sh.t0 + DARRIVE) { const u = (t - sh.t0) / DARRIVE; p.addScaledVector(B.rad.clone().multiplyScalar(0.4).setZ(B.zs).normalize(), 900 * (1 - u) ** 2); plume = u < 0.75 ? 0.5 : 0; }
-      if (t > sh.tClose + DDOORS) { const u = clamp01((t - sh.tClose - DDOORS) / DLEAVE); p.addScaledVector(new THREE.Vector3(0, 0, B.zs), 600 * u * u); plume = u > 0.2 ? 0.9 : 0.3; }
+      const p = new THREE.Vector3().copy(sh.path.pf);
+      let plume = 0, lab = '';
+      if (t < sh.t0 + ARRIVE) [plume, lab] = shipApproachAt(sh.path, t - sh.t0, p);
+      if (t > sh.tClose + DDOORS) [plume, lab] = shipLeaveAt(sh.path, t - sh.tClose - DDOORS, p);
+      const pr = sh.prop;
+      const kg = t < sh.tDocked ? pr.at2km + (pr.dock - pr.at2km) * clamp01((t - sh.t0) / ARRIVE)
+        : sh.reboost && t < sh.tDocked + 1500 ? pr.dock - (pr.dock - pr.undock) * clamp01((t - sh.tDocked - 600) / 900) : pr.undock;
+      if (sh.reboost && t >= sh.tDocked + 600 && t < sh.tDocked + 1500) lab = `parked Starship reboosting the drum from ${fmt(sh.reboost.from / 1000, 1)} km (drag)`;
+      newest = sh; shipProp = { kg, max: pr.ins, keep: pr.keep };
+      if (lab) shipLabel = `Starship ${sh.n}: ${lab}`;
       S1.ship.matrix.copy(B.pose).setPosition(p);
       S1.ship.visible = true;
       S1.plume.material.opacity = 0.85 * plume; S1.plume.visible = plume > 0.01;
@@ -2295,10 +2504,16 @@
     else if (counts.ceiling < N('ceiling')) phase = `ceiling panels ${counts.ceiling}/${N('ceiling')}`;
     else phase = `end walls ${counts.end}/${N('end')}`;
     const hold = tl.holds.find(h => t >= h.t0 && t < h.t1);
-    const head = wave ? `Wave ${wave.w + 1} of ${tl.waves.length} · ${shipsActive} Starships · ${busy} of ${tl.tugs.length} tugs working`
-      : hold ? `Waiting ${hold.days.toFixed(1)} days for the next wave` : 'Gravity drum';
+    const c = tl.cal(t);
+    let launched = 0;
+    for (const f of tl.flights) if (f.tL <= c) launched++;
+    const head = hold ? `Waiting ${fmtH(hold.days * 86400 * (hold.t1 - t) / (hold.t1 - hold.t0))} · ${launchLine(hold.f, hold.n, c)}`
+      : t < tl.tPress ? `Launch ${launched} of ${tl.flights.length} · ${shipsActive} Starship${shipsActive === 1 ? '' : 's'} at the drum · ${busy} of ${tl.tugs.length} tugs working` : 'Gravity drum';
+    if (shipLabel && !hold && t < tl.tPress) phase = `${shipLabel}; ${phase}`;
+    else if (newest && !hold && t < newest.tDocked) phase += ` (${launchLine(newest.f, newest.n, tl.cal(newest.t0))})`;
     build.fuel = null;
-    return `${head} · ${phase} · ${fmtT(tl.cal(t))}`;
+    build.shipProp = shipProp;
+    return `${head} · ${phase} · ${fmtUTC(c)} · ${fmt(tl.alt.at(c) / 1000, 2)} km`;
   }
 
   // construction UI -------------------------------------------------------
@@ -2310,24 +2525,34 @@
   const bbLabel = document.getElementById('bb-label');
   const bbFuel = document.getElementById('bb-fuel');
   const fuelFill = bbFuel.querySelector('.fuel-fill'), fuelVal = bbFuel.querySelector('.fuel-val');
-  let fuelShown = null, costShown = '';
+  let fuelShown = null, costShown = '', shipPropShown = null;
+  const bbShip = document.getElementById('bb-ship');
   const bbCost = document.getElementById('bb-cost');
   const bbCostVal = bbCost.querySelector('.fuel-val'), bbCostFill = bbCost.querySelector('.fuel-fill');
   let designKey = null, dragging = false, lastLaunchSaid = '', drumFrame = 0;
   const BUILD_VIEW = { drum: { r: 1300, az: 0.55, el: 0.35 }, ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
   const cadBtns = [...document.querySelectorAll('[data-cadence]')];
+  function replan() {                          // re-plan, keeping the same point of the build
+    if (!build.on) return;
+    const frac = build.t / build.tl.total;
+    setupBuild(designKey);
+    build.t = frac * build.tl.total;
+  }
   function setCadence(days) {
     build.cadence = days;
     cadBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.cadence === days)));
-    if (build.on) {                            // re-plan, keeping the same point of the build
-      const frac = build.t / build.tl.total;
-      build.tl = makeTimeline(build.key, builtCache[build.key]);
-      slider.max = String(Math.ceil(build.tl.total / 10));
-      build.t = frac * build.tl.total;
-    }
+    replan();
   }
   cadBtns.forEach(b => b.addEventListener('click', () => setCadence(+b.dataset.cadence)));
+  const siteBtns = [...document.querySelectorAll('[data-sites]')];
+  function setSites(k) {
+    build.sites = k;
+    siteBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sites === k)));
+    replan();
+  }
+  siteBtns.forEach(b => b.addEventListener('click', () => setSites(b.dataset.sites)));
+  setSites('fl');
   setCadence(1);
   bbPlay.addEventListener('click', () => {
     if (!build.playing && build.t >= build.tl.total) build.t = 0;   // play again from the start
@@ -2347,7 +2572,7 @@
       if (!build.on) {
         setRide(false);
         setupBuild(designKey);
-        if (warp < 600) setWarp(600);           // construction is hours long; start it at a watchable speed
+        setWarp(3000);                          // construction is days to months long; start it at the fastest speed
         build.on = true; build.t = 0; build.playing = true;
         Object.assign(view, BUILD_VIEW[designKey]);
       }
@@ -2400,6 +2625,16 @@
         fuelVal.textContent = `${kg} / ${TUG.tank} kg`;
         bbFuel.setAttribute('aria-valuenow', String(kg));
         bbFuel.classList.toggle('low', kg < TUG.tank * 0.5);
+      }
+    }
+    const sp = build.shipProp, spTxt = sp ? `${fmt(sp.kg / 1000, 1)} t of ${fmt(sp.max / 1000, 0)} t at orbit insertion; ${fmt(sp.keep / 1000, 0)} t is kept for landing and margin` : '';
+    if (spTxt !== shipPropShown) {
+      shipPropShown = spTxt;
+      bbShip.hidden = !sp;
+      if (sp) {
+        bbShip.querySelector('.fuel-fill').style.width = `${(100 * sp.kg / sp.max).toFixed(1)}%`;
+        bbShip.querySelector('.fuel-val').textContent = spTxt;
+        bbShip.setAttribute('aria-valuenow', String(Math.round(sp.kg / 1000)));
       }
     }
     if (!dragging) slider.value = String(Math.round(build.t / 10));

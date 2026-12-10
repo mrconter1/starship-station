@@ -72,7 +72,8 @@ def main() -> None:
     for key, value in {
         "/*STATION_JSON*/": "const STATION = " + json.dumps(station) + ";\nconst RING = " + json.dumps(ring)
         + ";\nconst DRUM = " + json.dumps(json.loads((ROOT / "station/drum.json").read_text(encoding="utf-8")))
-        + ";\nconst COSTS = " + json.dumps(json.loads((ROOT / "station/costs.json").read_text(encoding="utf-8"))) + ";",
+        + ";\nconst COSTS = " + json.dumps(json.loads((ROOT / "station/costs.json").read_text(encoding="utf-8")))
+        + ";\nconst LAUNCH = " + json.dumps(json.loads((ROOT / "station/launch.json").read_text(encoding="utf-8"))) + ";",
         "/*THREE_JS*/": three.replace("</script", "<\\/script"),
         "/*APP_JS*/": app,
     }.items():

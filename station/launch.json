@@ -1,0 +1,74 @@
+{
+  "note": "Where and when a Starship can launch to the station, how it gets there, and what it burns. Used by the construction playback.",
+  "inclination_deg": 51.6,
+  "j2": 1.08263e-3,
+  "earth_equatorial_radius_m": 6378137,
+  "earth_rotation_rad_s": 7.2921159e-5,
+  "sites": {
+    "florida": {
+      "label": "Florida",
+      "pass": "ascending",
+      "azimuth": "north-east, over the Atlantic",
+      "pads": [
+        { "name": "LC-39A", "lat_deg": 28.608, "lon_deg": -80.604 },
+        { "name": "SLC-37", "lat_deg": 28.531, "lon_deg": -80.566 }
+      ],
+      "launches_per_window": 1,
+      "weather_scrub": 0.2
+    },
+    "louisiana": {
+      "label": "Starbase Louisiana",
+      "pass": "descending",
+      "azimuth": "south-east, over the Gulf",
+      "first_launch_year": 2029,
+      "pads": [
+        { "name": "Pecan Island pad", "lat_deg": 29.6, "lon_deg": -92.4, "count": 10 }
+      ],
+      "launches_per_window": 10,
+      "spacing_s": 60,
+      "weather_scrub": 0.2
+    }
+  },
+  "ascent_s": 540,
+  "insertion_altitude_km": 220,
+  "insertion_downrange_deg": 18,
+  "min_phasing_h": 3,
+  "rendezvous_extra_s": 5400,
+  "first_ship_circularise_s": 3240,
+  "station_busy_hold_m": 2000,
+  "starship": {
+    "dry_t": 150,
+    "isp_vac_s": 380,
+    "landing_reserve_t": 35,
+    "margin_t": 20,
+    "terminal_dv_m_s": 20,
+    "deorbit_dv_m_s": 120,
+    "stack_propellant_t": 5000,
+    "ch4_mass_share": 0.217,
+    "ch4_usd_per_kg": 0.40,
+    "lox_usd_per_kg": 0.13
+  },
+  "drag": {
+    "cd": 2.2,
+    "density_kg_m3": 2.5e-12,
+    "density_range": "1e-12 (quiet Sun) to 1e-11 kg/m3 (solar maximum) at 400 km",
+    "reboost_below_km": 398
+  },
+  "basis": {
+    "sites": "A Starship can only reach the station's 51.6 degree orbit when its pad passes under the orbit plane: once a day for each direction. From Florida the station is reached on the ascending pass, flying north-east over the Atlantic like every ISS mission. Starbase in Texas cannot: a 51.6 degree orbit needs an azimuth of about 45 degrees, which would fly over the US Gulf coast (Louisiana, Mississippi), and today's Starbase flights go east over the Gulf at about 26 degrees.",
+    "window": "The window is nearly instantaneous. Launching t seconds late puts the orbit plane off by about sin(i) x Earth rotation x t (5 minutes: about 1 degree, 130-170 m/s of dogleg, paid out of payload). So one launch per pad per daily window into one station plane.",
+    "drift": "The plane turns backwards by about 5 degrees a day (J2 nodal regression), so the window comes about 24 minutes earlier every day.",
+    "louisiana": "Starbase Louisiana (announced 2026-08-25): Pecan Island, Vermilion Parish, about 29.6 N 92.4 W, 5 launch complexes x 2 pads, first launch planned 2029, launches south over the Gulf. Into the station's plane it uses the descending pass (azimuth about 134 degrees, south-east). With 10 pads spaced a minute apart that is about 10 launches a day into the station plane, plus Florida. 30 launches a day from Louisiana is possible to many orbits, but not into one plane: the other 20 would need two more planes (other stations or depots) or a dogleg costing hundreds of m/s each.",
+    "phasing": "After insertion at about 220 km the Starship trails the station by some phase angle and catches up because a lower orbit is faster (about 4 degrees per orbit). Real cargo ships take 1 to 2 days; a small phase angle is handled with a higher, slower phasing orbit, at least about 3 hours.",
+    "starship": "Starship V3 numbers are not published in full. Assumed: ship dry mass about 150 t, Raptor Vacuum Isp 380 s, 35 t kept for landing, 20 t margin. The stack loads more than 5,000 t of methalox (V3 propellant rehearsal).",
+    "propellant_price": "Methane about $0.40/kg (natural gas plus liquefaction), liquid oxygen about $0.13/kg; at an oxidiser-to-fuel ratio of 3.6 that is about $1 M per flight, in line with Musk's $0.9 M (2019) and 'below $500k' targets.",
+    "drag": "Altitude loss per second = sqrt(mu a) x rho x Cd x A/m, with A the area facing the flight direction. Docked Starships reboost the station when it has sunk below 398 km."
+  },
+  "sources": [
+    "https://en.wikipedia.org/wiki/Nodal_precession",
+    "https://www.space.com/space-exploration/private-spaceflight/spacex-announces-enormous-usd100-billion-starbase-louisiana-starship-launch-site",
+    "https://techcrunch.com/2026/08/25/spacex-will-build-a-second-100b-starbase-spaceport-in-louisiana/",
+    "https://newspaceeconomy.ca/2026/04/16/detailed-review-of-starship-v3/",
+    "https://www.tikr.com/blog/musk-starships-fuel-bill-will-drop-below-500k-a-flight-with-payload-over-200-tons"
+  ]
+}

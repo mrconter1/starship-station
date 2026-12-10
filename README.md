@@ -34,57 +34,85 @@ to the address to skip it; `#ring2` for design 3):
    the earlier version; git tag `v2-ring-with-nodes`.)
 4. **Gravity drum** (`station/drum.json`, city in `station/city.json`) - the
    long-term, larger shape: a 448 m drum spinning at 2 rpm for 1.0 g, built
-   from repeating 100 m sections. Each section is a **single-storey city**
-   for about 610 people, wrapped round the floor: the top-down plan
+   from repeating 100 m sections. Each section is a **single-storey town**
+   for about 690 people, wrapped round the floor: the top-down plan
    (`plan/city-plan.html`, made by `plan/make_city.py`) is a strip 1,407 m
-   around x 100 m across, six neighbourhoods of row houses with courtyards,
-   neighbourhood centres and utility halls, parks (31 % green), allotments,
-   a promenade with a tree lawn all the way round, lift plazas where the
-   spokes come down, 740 trees. No stacked storeys, so light reaches every
+   around x 100 m across, six neighbourhoods, 379 houses in four street
+   styles (terraces, row houses, semi-detached, detached) with courtyards
+   and gardens, neighbourhood centres and utility halls, a corner shop and
+   cafe on every square, a small shopping street, parks, allotments, a
+   promenade with a tree lawn all the way round, lift plazas where the
+   spokes come down, 566 trees. Housing 41 % of the land, green 20 %,
+   streets and paths 22 %. No stacked storeys, so sunlight reaches every
    street and garden.
+   - **Sized from real towns**: the population is the homes' floor area
+     divided by 42 m2 of living floor per person (the Swedish average; EU
+     about 40), and the plan lists space per person against cited figures:
+     shops 1.2 m2 (Europe 1.2-1.8, US 2-2.5), schools 1.7 m2, green 41 m2
+     (WHO: at least 9, ideally about 50), streets 22 % of the land (walkable
+     cities 20-30 %).
    - **Roof: a glass barrel vault** per section, 100 m wide and 30 m high
      (radius 56.7 m), running all the way round and coming down to the floor
-     at the section edges. Air pulls on it with 3.2 MN per metre, carried by
-     carbon ribs every 4 m and a cable net; the glass is 1 x 2 m panes of
-     26 mm laminated glass, each in its own frame (mullion and gaskets) on
-     the net, visible from outside and from the street. (2 x 4 m panes would
-     need about 52 mm glass and twice the glass mass.) 2.8 million m3 and
-     1,920 t of air per section; filling the whole drum would take about
-     10,600 t.
-   - **Light**: glass stops almost no cosmic radiation, so the long-term
-     plan is about 4.5 t per m2 of water over the vault and under the floor
-     (not built yet); then sunlight comes in by mirrors. The view lights the
-     city from a light line along the hub, standing in for that mirror light,
-     with a soft sky glow on walls and trees.
-   - **Mass and launches** per section: about 45,500 t (structure 26,600 t,
-     of it glass vault 13,500 t; houses, halls and paving 10,700 t; growing
-     medium 8,000 t; trees 220 t) and 642 launches: each part type packs on
-     its own (90 t, and only as many as fit the bay: 5 flat-packed houses,
-     24 vault panels, 60 tree crates).
-   - **Walk** (button, or F): first person on the city floor at 1.7 m eye
-     height, turning with the drum, so the street curves up ahead and the
-     far side of the city hangs overhead through the glass. W/A/S/D or the
-     arrow keys walk (Shift runs), click to capture the mouse and look
-     round, or drag; Escape stops. Houses, halls, lift shafts and tree trunks
-     block the way. The screen reader hears where you are, e.g. "Park 2,
-     neighbourhood 2".
+     at the section edges. It is an inflated tension structure: the air
+     pushes the glass outward with 56.5 kPa, while spin gravity pulls on it
+     with only about 1 kPa, so it needs no ribs. Main cables every 8 m run
+     across the arch (3.2 MN per metre, about 26 MN each: 15 cm of carbon or
+     aramid), and the glass is 4 x 4 m panes of 50 mm laminated, chemically
+     strengthened glass in slim frames with gaskets, visible from outside
+     and from the street. (1 x 2 m panes would be 26 mm and half the glass
+     mass, but a dense grid.) 2.8 million m3 and 1,920 t of air per section;
+     filling the whole drum would take about 10,600 t.
+   - **Light is sunlight**, straight through the glass, no mirrors: the
+     view lights the city only with the Sun, so the drum's own floor, its
+     far side and the hub shade the streets as the drum turns and the Sun
+     moves round the orbit, and in Earth's shadow it is night (orbital
+     sunset and sunrise included). Light bounced off the sunlit drum fills
+     the shade. While walking, the shadows sharpen around you: the cables
+     and the pane frames cast thin lines. Glass stops almost no cosmic
+     radiation; about 4.5 t per m2 is needed later, over the vault as water
+     held between two glass skins (water is clear, so the sunlight still
+     comes in) and under the floor. A later step may move the drum to a
+     dawn-dusk orbit for near-constant sun; the lighting follows the Sun's
+     direction, so it will adapt.
+   - **Glass floor viewpoint**: in the first neighbourhood's park one 8 x
+     16.7 m hull panel is glass on steel beams; you look straight down into
+     space and see the Earth go by every 30 seconds, with the layers (25 cm
+     growing medium, deck, 3 cm hull) shown round its edge.
+   - **Mass and launches** per section: about 51,500 t (structure 34,300 t, of it the glass
+     vault 21,200 t; houses, halls and paving 11,400 t; growing medium
+     5,600 t; trees 170 t) and 713
+     launches: each part type packs on its own (90 t, and only as many as
+     fit the bay: 5 flat-packed houses, 6 vault panels, 60 tree crates).
+   - **Walk** (button, or F): first person on the city floor, eyes at
+     1.65 m, strictly real time (the speed control is held at 1x, the drum
+     turns at exactly 2 rpm, so the sky sweeps 12 degrees a second through
+     the glass), a 70 degree field of view. W/A/S/D or the arrow keys walk
+     at 1.4 m/s, Shift runs at 4.5 m/s, Space jumps (about 35 cm in 1 g;
+     the Coriolis effect lands you about 5 cm ahead in the spin direction),
+     click to capture the mouse and look round, or drag; Escape stops. The
+     street curves up ahead and the far side of the town hangs overhead.
+     Houses, halls, lift shafts and tree trunks block the way. Doors are
+     2.1 m, rooms 2.7 m high, walls 3.6 m outside. The screen reader hears
+     where you are, e.g. "Park 2, neighbourhood 2", and a description on
+     the glass floor.
    - Sections 1/2/4 buttons; Ride along stands you on the promenade.
      **Construction** plays the whole build: Starships parked at ten berths
      off the open ends, each arriving alone from its own launch window, 20
      assembly tugs (two per berth) flying every part into place - hub, lift
-     shafts, the floor ring by ring, paving, growing medium (laid dry), halls,
-     houses, the glass vault from the edges up to the crown - then tree crates
-     into the hub, pressurising (the mirror light comes on), a 24 h spin-up,
-     and four days of planting trees and sowing lawns. One section: about
-     day 810 with Florida's one launch a day, about day 70 with Starbase
-     Louisiana added (2029+); about 55 minutes to watch at 3000x
-     (Florida). They do not all arrive at once: only about one launch per
-     pad per day can reach the station's orbit plane.
+     shafts, the floor ring by ring with the glass floor panel, paving,
+     growing medium (laid dry), halls, houses, the glass vault from the
+     edges up to the crown - then tree crates into the hub, pressurising, a
+     24 h spin-up, and four days of planting trees and sowing lawns. One
+     section: about day 896 with Florida's one launch a day, about day 84
+     with Starbase Louisiana added (2029+). They do not all arrive at once:
+     only about one launch per pad per day can reach the station's orbit
+     plane. About 50 minutes to watch at 3000x with Florida only, 13 minutes
+     with Louisiana.
 
 **Construction** (either design, or add `/build` to the address, e.g.
 `#ring/build`) plays the assembly, planned in real seconds with simple physics
 and played back with the same Speed control as the orbit (1x, 60x, 600x,
-3000x; construction starts at 3000x). Pause or Space freezes everything:
+3000x; the page opens at 1x, real time, and construction starts at 3000x). Pause or Space freezes everything:
 
 - **where and when Starships launch** (`station/launch.json`): only Florida
   (LC-39A, SLC-37, north-east over the Atlantic) can reach the station's
@@ -168,18 +196,18 @@ maintenance (1-3 % of hardware value a year; the ISS costs $3-4 B a year),
 ground operations, insurance (0.5-1 %), a mid-life refit of life support,
 power and avionics at year 15 (40 % of hardware value), and the totals over
 10 and 30 years and per person-year. Crews assumed: 4 in the single module,
-4 per ring module (96), 610 per drum section (`station/city.json`).
+4 per ring module (96), 690 per drum section (`station/city.json`).
 
 | Per year | Stated goals | Cheap & abundant | Realistic |
 |---|---|---|---|
 | Single module (4 people) | $41 M | $82 M | $342 M |
 | Ring, corner nodes (96) | $90 M | $209 M | $931 M |
 | Ring, tilted ports (96) | $89 M | $204 M | $904 M |
-| Drum, 1 section (610) | $357 M | $1.14 B | $8.02 B |
+| Drum, 1 section (690) | $420 M | $1.37 B | $9.86 B |
 
 Over 30 years (realistic): module $10.6 B, rings $37-39 B, drum section
-$511 B; per person-year $89 M, $13-14 M and $28 M. The drum section's build
-cost (realistic $210 B, stated goals $16 B) counts the structure at $/kg, the
+$628 B; per person-year $89 M, $13-14 M and $30 M. The drum section's build
+cost (realistic $256 B, stated goals $19 B) counts the structure at $/kg, the
 city (houses, halls, paving) at its own $/kg, soil and trees as bulk goods,
 and its 20 assembly tugs.
 

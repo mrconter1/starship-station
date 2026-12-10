@@ -27,27 +27,29 @@
   },
   "basis": {
     "radius": "1 g at 2 rpm (comfortable for nearly everyone) needs r = g / w^2 = 224 m.",
-    "habitat": "Each 100 m section is a single-storey city (station/city.json) under its own glass barrel vault, 100 m wide and 30 m high, running all the way round. The vaults of neighbouring sections meet the floor at the section edges. Not the whole drum is pressurised: filling the full 448 m drum would need about 10,600 t of air per section, the vault about 1,920 t.",
+    "habitat": "Each 100 m section is a single-storey city (station/city.json) under its own glass barrel vault, 100 m wide and 30 m high, running all the way round. The vaults of neighbouring sections meet the floor at the section edges. Not the whole drum is pressurised: filling the full 448 m drum would need about 10,600 t of air per section, the vault about 1,920 t. Sunlight comes straight in through the glass vault; the drum's own floor and far side shade the city as the Sun moves round the orbit.",
     "atmosphere": "56.5 kPa, NASA's 'exploration atmosphere' (34 % oxygen), lowers the hull load.",
     "hull": "Hoop stress p*r/t: 56.5 kPa x 224 m / 500 MPa = 2.5 cm of composite, about 40 kg/m2, x1.5 for stiffeners, liner and insulation = 61 kg/m2, plus a 20 kg/m2 floor deck.",
-    "vault": "Circular arch of radius 56.7 m: the air pulls on it with p*r = 3.2 MN per metre. Carbon ribs every 4 m and a cable net with a 1 x 2 m mesh carry that (500 MPa: 6.4 mm of carbon per metre, about 20 kg/m2 with joints). Each 1 x 2 m pane spans 1 m against 56.5 kPa: plate bending sigma = 0.5 p b^2 / t^2 with 40 MPa allowed in laminated, toughened glass gives t = 26 mm, 66 kg/m2. Larger 2 x 4 m panes would need about 52 mm and twice the mass.",
+    "vault": "An inflated tension structure: the air pushes the glass outward with 56.5 kPa (5.8 t on every m2), while spin gravity on 125 kg/m2 of glass pulls back with only about 1.1 kPa, so nothing in the vault is in compression across the arch and it needs no ribs. Across the arch (radius 56.7 m) the load is p*r = 3.2 MN per metre; main cables every 8 m round the drum each carry about 26 MN: 15 cm of carbon or aramid fibre at 1.5 GPa working stress (about 4 kg/m2 of vault with fittings). Around the drum the vault is curved the other way and carries almost nothing; light ties and the pane frames hold it in shape. The panes are 4 x 4 m of laminated, chemically strengthened glass, 50 mm thick (plate bending, sigma = 0.29 p b^2 / t^2 with 100 MPa allowed: 125 kg/m2), in slim frames with gaskets (about 6 kg/m2). Smaller panes would be lighter (1 x 2 m: 26 mm, 66 kg/m2) but need a dense grid.",
     "city": "Single-storey prefab houses of light frame and panels, about 200 kg per m2 of floor (flat-packed, five to a Starship, assembled by the tugs' robot arms); neighbourhood centres 250 kg/m2 and utility halls (life support machinery) 500 kg/m2 of footprint; growing medium 0.25 m deep at about 600 kg/m3 (150 kg/m2), laid dry and watered after pressurising; paving 15 kg/m2 on the floor deck; young trees about 0.3 t each with their root ball, planted after spin-up.",
-    "shielding": "Not included. Glass stops almost no cosmic radiation. About 4.5 t per m2 (water, or later lunar material) is needed over the vault and under the floor, tens of thousands of tonnes per section; then sunlight is brought in by mirrors. In the 3D view the city is lit from a light line along the hub, standing in for that mirror light.",
+    "shielding": "Not included. Glass stops almost no cosmic radiation. About 4.5 t per m2 is needed over the vault and under the floor, tens of thousands of tonnes per section. Over the vault it can be water held between two glass skins: water is clear, so sunlight still comes straight through the glass (no mirrors). Under the floor it can be water or, later, lunar material.",
     "cost": "Structure $/kg (hull, vault, hub, spokes) and city $/kg (houses, halls) per scenario are estimates, not sourced prices; soil is priced as a bulk material."
   },
   "spokes_per_section_end": 6,
   "vault": {
     "rise_m": 30,
-    "rows": 12,
-    "rib_spacing_m": 4,
+    "rows": 10,
+    "cable_spacing_m": 8,
     "pane_m": [
-      1,
-      2
+      4,
+      4
     ],
-    "glass_mm": 26,
-    "glass_kg_m2": 66,
-    "ribs_and_net_kg_m2": 20,
-    "panels_per_launch": 24
+    "glass_mm": 50,
+    "glass_kg_m2": 125,
+    "frames_kg_m2": 6,
+    "cables_kg_m2": 4,
+    "cable_diameter_m": 0.15,
+    "panels_per_launch": 6
   },
   "city": {
     "house_kg_per_m2_floor": 200,

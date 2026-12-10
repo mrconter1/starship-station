@@ -644,7 +644,7 @@
     }
     const halls = [];
     for (const zn of CITY.zones) if (zn.type === 'centre' || zn.type === 'utility') {
-      const ins = DC.building_inset_m, x0 = zn.x0 + ins, x1 = zn.x1 - ins;
+      const ins = zn.inset ?? DC.building_inset_m, x0 = zn.x0 + ins, x1 = zn.x1 - ins;
       const nC = Math.max(1, Math.round((x1 - x0) / DC.building_chunk_m)), w = (x1 - x0) / nC;
       for (let c = 0; c < nC; c++) halls.push({ kind: zn.type, name: zn.name, x0: x0 + c * w, x1: x0 + (c + 1) * w, z0: zn.z0 + ins, z1: zn.z1 - ins });
     }
@@ -664,6 +664,7 @@
   // (placement and mass); buildDrum turns them into instances, drumGeom
   // weighs them and packs them into launches, the timeline flies them
   const specCache = {};
+  const perSecEarly = (n, fn) => [...Array(n).keys()].flatMap(fn);
   function drumSpecs(n) {
     if (specCache[n]) return specCache[n];
     const R = DR.radius_m, len = n * DR.section_length_m, C = cityLayout();
@@ -686,33 +687,43 @@
     const plen = DR.section_length_m / panelRings, dA = 2 * P / panelsAround;
     const floorMass = 2 * P * R / panelsAround * plen * (DR.hull.outer_kg_m2 + DR.hull.floor_deck_kg_m2) / 1000;
     const rowsZ = [...Array(panelRings * n).keys()].map(i => -len / 2 + (i + 0.5) * plen).sort((a, b) => Math.abs(a) - Math.abs(b));
+    // glass floor viewpoints (city zones of type 'view'): exactly one hull panel each, glass instead of hull
+    const views = CITY.zones.filter(zn => zn.type === 'view').map(zn => ({
+      k: ((Math.round((zn.x0 + zn.x1) / 2 / (2 * P * R / panelsAround)) % panelsAround) + panelsAround) % panelsAround,
+      row: Math.floor((zn.z0 + zn.z1) / 2 / plen) }));
+    const isView = (k, row) => views.some(v => v.k === k && v.row === row);
     const floor = [];
-    for (const z of rowsZ) for (let k = 0; k < panelsAround; k++) floor.push({ a: k * dA, z, mass: floorMass });
+    for (const z of rowsZ) {
+      const row = Math.round((z + len / 2) / plen - 0.5) % panelRings;
+      for (let k = 0; k < panelsAround; k++) if (!isView(k, row)) floor.push({ a: k * dA, z, mass: floorMass });
+    }
     add('floor', 12, floor);
+    add('window', 1, perSecEarly(n, sec => views.map(v => ({ sec, a: v.k * dA, z: secZ(sec) + (v.row + 0.5) * plen,
+      mass: 2 * P * R / panelsAround * plen * (DV.glass_kg_m2 + 60) / 1000 }))));
     // the city, section by section: paving, soil (laid dry), halls, houses
     const perSec = (fn) => { const out = []; for (let sec = 0; sec < n; sec++) fn(sec, out); return out; };
     const tileOf = (sec, t, kg) => ({ sec, z0w: secZ(sec), x0: t.x0, x1: t.x1, z0: t.z0, z1: t.z1, type: t.type,
       mass: (t.x1 - t.x0) * (t.z1 - t.z0) * kg / 1000 });
-    add('paving', 40, perSec((sec, out) => C.tiles.forEach(t => { if (!GREEN.has(t.type)) out.push(tileOf(sec, t, DC.paving_kg_m2)); })));
+    add('paving', 40, perSec((sec, out) => C.tiles.forEach(t => { if (!GREEN.has(t.type)) out.push(tileOf(sec, t, DC.paving_kg_m2)); })).filter(t => t.type !== 'view'));
     add('soil', 12, perSec((sec, out) => C.tiles.forEach(t => { if (GREEN.has(t.type)) out.push(tileOf(sec, t, DC.soil_kg_m2)); })));
     add('hall', 12, perSec((sec, out) => C.halls.forEach(b => out.push({ sec, z0w: secZ(sec), ...b,
       mass: (b.x1 - b.x0) * (b.z1 - b.z0) * (b.kind === 'utility' ? DC.utility_kg_m2 : DC.centre_kg_m2) / 1000 }))));
     add('house', DC.houses_per_launch, perSec((sec, out) => CITY.houses.forEach(h => out.push({ sec, z0w: secZ(sec), ...h,
       mass: h.w * h.d * DC.house_kg_per_m2_floor / 1000 }))));
-    // the glass vault: one panel per rib bay (4 m) and row, from both edges up to the crown
-    const bays = Math.round(2 * P * R / DV.rib_spacing_m), dPhi = 2 * VAULT_PHI / DV.rows;
+    // the glass vault: one panel per cable bay (8 m) and row, from both edges up to the crown
+    const bays = Math.round(2 * P * R / DV.cable_spacing_m), dPhi = 2 * VAULT_PHI / DV.rows;
     const rowsUp = [...Array(DV.rows).keys()].sort((a, b) => Math.abs(a - (DV.rows - 1) / 2) - Math.abs(b - (DV.rows - 1) / 2)).reverse();
     const vault = [];
     for (const row of rowsUp) for (let sec = 0; sec < n; sec++) for (let k = 0; k < bays; k++) {
       const p0 = vaultPt(-VAULT_PHI + row * dPhi), p1 = vaultPt(-VAULT_PHI + (row + 1) * dPhi);
       const L = Math.hypot(p1.z - p0.z, p1.h - p0.h), hm = (p0.h + p1.h) / 2, w = 2 * P * (R - hm) / bays;
       vault.push({ sec, a: (k + 0.5) * 2 * P / bays, zm: secZ(sec) + (p0.z + p1.z) / 2, hm, L, w,
-        dz: (p1.z - p0.z) / L, dh: (p1.h - p0.h) / L, mass: w * L * (DV.glass_kg_m2 + DV.ribs_and_net_kg_m2) / 1000 });
+        dz: (p1.z - p0.z) / L, dh: (p1.h - p0.h) / L, mass: w * L * (DV.glass_kg_m2 + DV.frames_kg_m2 + DV.cables_kg_m2) / 1000 });
     }
     add('vault', DV.panels_per_launch, vault);
     // trees: carried down the lift shafts and planted after spin-up (not flown by the tugs)
     add('tree', 60, perSec((sec, out) => CITY.trees.forEach(tr => out.push({ sec, z0w: secZ(sec), ...tr, mass: DC.tree_t }))));
-    const order = ['hub', 'spoke', 'floor', 'paving', 'soil', 'hall', 'house', 'vault'];
+    const order = ['hub', 'spoke', 'floor', 'window', 'paving', 'soil', 'hall', 'house', 'vault'];
     return (specCache[n] = { T, order, panelsAround, panelRings, plen, dA, bays, rowsZ });
   }
   // launches: each part type packs on its own (at most 90 t, and at most `cap`
@@ -730,7 +741,7 @@
     const R = DR.radius_m, len = n * DR.section_length_m;
     const w = DR.spin_rpm * 2 * P / 60;
     const sp = drumSpecs(n), sum = type => sp.T[type].items.reduce((s, it) => s + it.mass, 0);
-    const structure = sum('hub') + sum('spoke') + sum('floor') + sum('vault');
+    const structure = sum('hub') + sum('spoke') + sum('floor') + sum('window') + sum('vault');
     const city = sum('paving') + sum('hall') + sum('house'), soil = sum('soil'), trees = sum('tree');
     const launchesOf = type => packLaunches(sp.T[type].items, sp.T[type].cap).length;
     const launchBy = Object.fromEntries([...sp.order, 'tree'].map(t => [t, launchesOf(t)]));
@@ -796,7 +807,7 @@
            + texture2D(cityNoise, vCity * vec2(${(704 / period).toFixed(6)}, 0.5)).r * 0.45;
   diffuseColor.rgb *= ${green ? '0.62 + 0.75 * cn' : '0.82 + 0.36 * cn'};`);
     };
-    return m;
+    return glow(m);
   }
   function facadeTexture(kind) {
     return canvasTexture(256, 128, (g, w, h) => {
@@ -808,18 +819,18 @@
         g.strokeStyle = '#d8d4cc'; g.lineWidth = 3; g.strokeRect(x, y, ww, hh);
       };
       if (kind === 'front') {                     // a house front: door, two windows
-        glass(22, 34, 56, 46); glass(170, 34, 64, 46);
-        g.fillStyle = '#6d4c33'; g.fillRect(110, 40, 34, 88);
+        glass(22, 50, 56, 46); glass(170, 50, 64, 46);                       // 0.9-2.2 m
+        g.fillStyle = '#6d4c33'; g.fillRect(110, 53, 34, 75);                 // 2.1 m door
       } else if (kind === 'back') {               // garden side: a glazed door and a wide window
-        glass(30, 30, 90, 98); glass(150, 34, 80, 46);
+        glass(30, 53, 90, 75); glass(150, 50, 80, 46);                       // glazed garden door 2.1 m
       } else {                                    // halls: a ribbon of glass with mullions
         glass(0, 28, w, 64);
         g.fillStyle = '#d8d4cc'; for (let x = 0; x < w; x += 32) g.fillRect(x, 28, 4, 64);
       }
     }, 1, 1);
   }
-  function roofGeometry(w, d, rise, over) {     // a gable roof: ridge along x, slopes to the front and the back
-    const x0 = -w / 2 - over, x1 = w / 2 + over, z0 = -d / 2 - over, z1 = d / 2 + over;
+  function roofGeometry(w, d, rise, overX, overZ = overX) {     // a gable roof: ridge along x, slopes to the front and the back
+    const x0 = -w / 2 - overX, x1 = w / 2 + overX, z0 = -d / 2 - overZ, z1 = d / 2 + overZ;
     const v = [
       [x0, 0, z0], [x1, 0, z0], [x1, rise, 0], [x0, 0, z0], [x1, rise, 0], [x0, rise, 0],   // front slope
       [x1, 0, z1], [x0, 0, z1], [x0, rise, 0], [x1, 0, z1], [x0, rise, 0], [x1, rise, 0],   // back slope
@@ -842,41 +853,66 @@
     }
     return out;
   }
-  // one vault panel (4 m rib bay x ~10 m of arch) holds 4 x 5 panes of 1 x 2 m,
-  // each in its own frame: an 8 cm aluminium mullion with a dark gasket each
-  // side, clamped onto the cable net that runs along the frame lines.
-  // Edges carry half a frame, the neighbouring panel the other half.
-  const glassNetTex = canvasTexture(512, 512, (g, w, h) => {
+  // One vault panel spans one 8 m cable bay and a tenth of the arch (about
+  // 12 m): 2 x 3 panes of 4 x 4 m glass, each in a slim frame with a dark
+  // gasket; the frames are opaque in the alpha, so they also cast thin
+  // shadows. Edges carry half a frame, the neighbouring panel the other half.
+  const glassNetTex = canvasTexture(512, 768, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     const sky = g.createLinearGradient(0, 0, w, h);                  // faint tint and a soft reflection
-    sky.addColorStop(0, 'rgba(214, 230, 242, 0.16)'); sky.addColorStop(0.5, 'rgba(190, 210, 228, 0.07)'); sky.addColorStop(1, 'rgba(214, 230, 242, 0.13)');
+    sky.addColorStop(0, 'rgba(214, 230, 242, 0.13)'); sky.addColorStop(0.5, 'rgba(190, 210, 228, 0.05)'); sky.addColorStop(1, 'rgba(214, 230, 242, 0.11)');
     g.fillStyle = sky; g.fillRect(0, 0, w, h);
-    const bar = (x0, y0, x1, y1, half) => {                           // mullion + gaskets, as a filled band
-      const wd = half ? 7 : 14, gk = 3;
+    const bar = (x0, y0, x1, y1, half) => {                           // frame + gaskets, as a filled band
+      const wd = half ? 2 : 4, gk = 1;
       const horiz = y0 === y1;
       const rect = (off, size, col) => { g.fillStyle = col; horiz ? g.fillRect(x0, y0 + off, x1 - x0, size) : g.fillRect(x0 + off, y0, size, y1 - y0); };
-      const a = half && (horiz ? y0 > 0 : x0 > 0) ? -wd : half ? 0 : -wd / 2;
-      rect(a - gk, wd + 2 * gk, 'rgba(22, 24, 28, 0.92)');            // gasket
-      rect(a, wd, 'rgba(168, 174, 182, 0.97)');                        // frame
+      const a0 = half && (horiz ? y0 > 0 : x0 > 0) ? -wd : half ? 0 : -wd / 2;
+      rect(a0 - gk, wd + 2 * gk, 'rgba(24, 26, 30, 0.9)');
+      rect(a0, wd, 'rgba(150, 156, 164, 0.95)');
     };
-    for (let i = 0; i <= 4; i++) bar(i * w / 4, 0, i * w / 4, h, i === 0 || i === 4);
-    for (let i = 0; i <= 5; i++) bar(0, i * h / 5, w, i * h / 5, i === 0 || i === 5);
+    for (let i = 0; i <= 2; i++) bar(i * w / 2, 0, i * w / 2, h, i === 0 || i === 2);
+    for (let i = 0; i <= 3; i++) bar(0, i * h / 3, w, i * h / 3, i === 0 || i === 3);
   }, 1, 1);
-  // light inside: sunlight brought in by mirrors and spread from a light line
-  // along the hub (the 3D view puts one light on the axis, shining outward)
-  const axisLight = new THREE.PointLight(0xfff3e2, 0, 0, 0), AXIS_LIGHT = 2.6;
-  // the light under the vault is also diffuse, from the whole glass sky, so
-  // walls and the undersides of trees are never black: a soft glow on the
-  // city's materials stands in for that, and follows the mirror light
+  const floorNetTex = canvasTexture(256, 512, (g, w, h) => {      // 8 m x 16.7 m: beams every 2 m around and 2.08 m along
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = 'rgba(200, 220, 235, 0.10)'; g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(70, 74, 80, 0.97)';
+    for (let i = 0; i <= 4; i++) g.fillRect(Math.min(w - 4, Math.max(0, i * w / 4 - 2)), 0, 4, h);
+    for (let i = 0; i <= 8; i++) g.fillRect(0, Math.min(h - 4, Math.max(0, i * h / 8 - 2)), w, 4);
+  }, 1, 1);
+  const layersTex = canvasTexture(64, 64, (g, w, h) => {          // seen at the edge: growing medium, deck, hull
+    g.fillStyle = '#4a3726'; g.fillRect(0, 0, w, h * 0.76);
+    g.fillStyle = '#9aa0a6'; g.fillRect(0, h * 0.76, w, h * 0.1);
+    g.fillStyle = '#2b2e33'; g.fillRect(0, h * 0.86, w, h * 0.14);
+  }, 1, 1);
+  // Light inside is the Sun's, straight through the glass: the drum's own
+  // floor, its far side and the hub shade the city as the Sun moves round
+  // the orbit and the drum turns, and in Earth's shadow it is night. Light
+  // bounced off sunlit lawns, walls and glass fills the shade, so walls and
+  // the undersides of trees are never black: a soft glow on the city's
+  // materials stands in for that bounce light and follows the sunlight
+  // (with a little street and window light at night).
   const cityGlow = [];
-  function glow(m, color, k) { m.emissive = new THREE.Color(color); m.userData.glow = k; m.emissiveIntensity = k; cityGlow.push(m); return m; }
-  function setCityLight(f) { axisLight.intensity = AXIS_LIGHT * f; cityGlow.forEach(m => { m.emissiveIntensity = m.userData.glow * f; }); }
+  // bounce light: adds the surface's own colour (map and per-instance colour
+  // included) times a shared factor, so shade is lit, never black
+  const bounceU = { value: 0.2 };
+  function glow(m) {
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.uniforms.uBounce = bounceU;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uBounce;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uBounce;');
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+bounce';
+    cityGlow.push(m);
+    return m;
+  }
+  function setCityLight(f) { bounceU.value = f; }
   function buildDrum(n) {
     const d = drumGeom(n), sp = drumSpecs(n), R = d.R;
     const group = new THREE.Group(), spin = new THREE.Group();
     group.add(spin);
-    spin.add(axisLight);
-    setCityLight(1);
     const parts = {};                         // type -> { meshes: [InstancedMesh], place: [Matrix4], ... }
     function part(type, geos, mats, place, extra = {}) {
       const meshes = geos.map((g, i) => {
@@ -918,7 +954,8 @@
     const LAND = { park: 0x5b8a3a, lawn: 0x679a41, allot: 0x6e6a34, housing: 0xb8b0a0, centre: 0xcac3b5, utility: 0x9c9b96,
       path: 0xd9d2c3, plaza: 0xe3ddcf, service: 0x85868a };
     const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-    const tilePlace = (list, hgt) => list.map(t => scaled(floorFrame((t.x0 + t.x1) / 2 / R, t.z0w + (t.z0 + t.z1) / 2, R - 0.035), t.x1 - t.x0, hgt, t.z1 - t.z0));
+    // flat tiles on a curved floor: set 8 cm in, so an 8 m tile's corners (3.6 cm sag) stay inside the hull
+    const tilePlace = (list, hgt) => list.map(t => scaled(floorFrame((t.x0 + t.x1) / 2 / R, t.z0w + (t.z0 + t.z1) / 2, R - 0.08), t.x1 - t.x0, hgt, t.z1 - t.z0));
     const vary = (hex, k, amt) => { const r = seeded(k * 7919 + 13); return new THREE.Color(hex).offsetHSL((r() - 0.5) * amt * 0.1, (r() - 0.5) * amt * 0.2, (r() - 0.5) * amt * 0.12); };
     const up = m4 => new THREE.Vector3().setFromMatrixColumn(m4, 1).normalize();
     part('paving', [unitBox], [groundMat(false)], tilePlace(sp.T.paving.items, 0.06),
@@ -928,28 +965,29 @@
       { label: 'growing medium', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false,
         colors: [sp.T.soil.items.map((t, k) => vary(LAND[t.type], k, 0.6))] });
     // halls: neighbourhood centres and utility plant rooms, one storey, built from 4 m modules
-    const hallTex = facadeTexture('hall'), hallWall = glow(mat({ map: hallTex, emissiveMap: hallTex, roughness: 0.6, metalness: 0.05 }), 0xffffff, 0.32);
-    const hallRoof = mat({ color: 0xd0d2d4, roughness: 0.75, metalness: 0.2 });
+    const hallTex = facadeTexture('hall'), hallWall = glow(mat({ map: hallTex, roughness: 0.6, metalness: 0.05 }));
+    const hallRoof = glow(mat({ color: 0xd0d2d4, roughness: 0.75, metalness: 0.2 }));
     part('hall', [unitBox], [[hallWall, hallWall, hallRoof, hallRoof, hallWall, hallWall]],
       sp.T.hall.items.map(b => scaled(floorFrame((b.x0 + b.x1) / 2 / R, b.z0w + (b.z0 + b.z1) / 2, R - 0.06), b.x1 - b.x0 - 0.05,
         b.kind === 'utility' ? DC.utility_height_m : DC.centre_height_m, b.z1 - b.z0)),
       { label: 'hall module', approach: up, radius: 4, center: new THREE.Vector3(0, 0.5, 0),
         colors: [sp.T.hall.items.map((b, k) => vary(b.kind === 'utility' ? 0xb9bcc0 : 0xf1e6d2, k, 0.3))] });
     // houses: walls with a door and windows to the street, a gable roof
-    const h0 = CITY.houses[0], wallH = DC.house_wall_m;
+    const wallH = DC.house_wall_m;
     const fTex = facadeTexture('front'), bTex = facadeTexture('back');
-    const frontMat = glow(mat({ map: fTex, emissiveMap: fTex, roughness: 0.8, metalness: 0 }), 0xffffff, 0.32);
-    const backMat = glow(mat({ map: bTex, emissiveMap: bTex, roughness: 0.8, metalness: 0 }), 0xffffff, 0.32);
-    const sideMat = glow(mat({ color: 0xf2efe8, roughness: 0.85, metalness: 0 }), 0xf2efe8, 0.3);
-    const roofMat = mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide });
-    const houseGeo = new THREE.BoxGeometry(h0.w, wallH, h0.d).translate(0, wallH / 2, 0);
-    const roofGeo = roofGeometry(h0.w, h0.d, DC.house_roof_rise_m, 0.35).translate(0, wallH, 0);
+    const frontMat = glow(mat({ map: fTex, roughness: 0.8, metalness: 0 }));
+    const backMat = glow(mat({ map: bTex, roughness: 0.8, metalness: 0 }));
+    const sideMat = glow(mat({ color: 0xf2efe8, roughness: 0.85, metalness: 0 }));
+    const roofMat = glow(mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide }));
+    const houseGeo = new THREE.BoxGeometry(1, wallH, 1).translate(0, wallH / 2, 0);              // scaled to each house
+    const roofGeo = roofGeometry(1, 1, DC.house_roof_rise_m, 0.05, 0.03).translate(0, wallH, 0);
     const ROOFS = [0x9c4f36, 0xa85d3c, 0x4b5058, 0x3d4247, 0x4f6a3a, 0x7b3a2c];
     const WALLS = [0xf3efe6, 0xefe2c8, 0xe9d9c4, 0xdfe4e6, 0xf0dcd2, 0xe4e8dc];
     part('house', [houseGeo, roofGeo], [[sideMat, sideMat, sideMat, sideMat, frontMat, backMat], roofMat],
       sp.T.house.items.map(h => {
         const m4 = floorFrame((h.x + h.w / 2) / R, h.z0w + h.z + h.d / 2, R - 0.06);
-        return h.z + h.d / 2 > CITY_W / 2 ? m4 : m4.multiply(new THREE.Matrix4().makeRotationY(P));   // front to the street
+        if (h.z + h.d / 2 < CITY_W / 2) m4.multiply(new THREE.Matrix4().makeRotationY(P));          // front to the street
+        return scaled(m4, h.w, 1, h.d);
       }),
       { label: 'house kit', approach: up, radius: 4, center: new THREE.Vector3(0, wallH / 2, 0), shadow: () => true,
         colors: [sp.T.house.items.map((h, k) => new THREE.Color(WALLS[k % WALLS.length]).lerp(new THREE.Color(0xffffff), 0.2)),
@@ -964,25 +1002,38 @@
     };
     const L0 = sp.T.vault.items[0].L;
     const glassGeo = new THREE.PlaneGeometry(1, L0).rotateX(-P / 2);
-    const ribGeo = mergeGeos([new THREE.BoxGeometry(0.08, 0.45, L0 + 0.1).translate(-0.5, -0.2, 0),
-      new THREE.BoxGeometry(1, 0.22, 0.12).translate(0, -0.12, -L0 / 2)]);
+    const cableGeo = new THREE.CylinderGeometry(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DV.cable_diameter_m / 2 / DV.cable_spacing_m, L0 + 0.05, 6)
+      .rotateX(P / 2).translate(-0.5, -0.12, 0);           // the main cable along the bay edge, just outside the glass (x is scaled by the bay width)
     const glassMat = mat({ map: glassNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
-    part('vault', [ribGeo, glassGeo], [mat({ color: 0x2b2e33, roughness: 0.45, metalness: 0.3 }), glassMat],
+    part('vault', [cableGeo, glassGeo], [mat({ color: 0x2b2e33, roughness: 0.45, metalness: 0.3 }), glassMat],
       sp.T.vault.items.map(vaultFrame),
-      { label: 'vault panel', approach: up, radius: 2, center: new THREE.Vector3(), shadow: i => i === 0 });
+      { label: 'vault panel', approach: up, radius: 2, center: new THREE.Vector3(), shadow: () => false });   // cast while walking (thin frames, too fine for the overview)
+    parts.vault.meshes[1].customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: glassNetTex, alphaTest: 0.5 });  // only the frames cast
+    parts.vault.meshes[1].receiveShadow = false;     // clear glass shows no shadow of its own (saves shading every pane)
+    // the glass floor viewpoint: framed glass in place of one hull panel, the layers shown round its edge
+    const wGlass = mat({ map: floorNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
+    const pw = 2 * P * R / sp.panelsAround;
+    const rim = [[pw, 0.1, 0, -sp.plen / 2], [pw, 0.1, 0, sp.plen / 2], [0.1, sp.plen, -pw / 2, 0], [0.1, sp.plen, pw / 2, 0]]
+      .map(([x, z, px, pz]) => new THREE.BoxGeometry(x, 0.33, z).translate(px, -R + 0.165, pz));
+    const rimGeo = mergeGeos(rim);
+    part('window', [rimGeo, panelGeo(R - 0.03, sp.dA)], [mat({ map: layersTex, roughness: 0.9 }), wGlass],
+      sp.T.window.items.map(it => new THREE.Matrix4().makeRotationZ(it.a + P / 2).setPosition(0, 0, it.z)),
+      { label: 'glass floor', approach: m4 => radialOut(m4), radius: 1, center: new THREE.Vector3(0, -R, 0),
+        shadow: i => i === 0 });
+    parts.window.meshes[1].customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: floorNetTex, alphaTest: 0.5 });
     // trees: a trunk and a low-poly crown, size and colour varied
     const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 3.2, 6).translate(0, 1.6, 0);
     const crownGeo = new THREE.IcosahedronGeometry(2.5, 1).scale(1, 1.15, 1).translate(0, 5.2, 0);
     const TREES = [0x3f6e2f, 0x4c7d34, 0x35602a, 0x5a8a3a, 0x466b2b, 0x6b8f3d];
-    part('tree', [trunkGeo, crownGeo], [glow(mat({ color: 0x5b4636, roughness: 0.9 }), 0x5b4636, 0.3), glow(mat({ color: 0xffffff, roughness: 0.85, flatShading: true }), 0x3d5a2a, 0.35)],
+    part('tree', [trunkGeo, crownGeo], [glow(mat({ color: 0x5b4636, roughness: 0.9 })), glow(mat({ color: 0xffffff, roughness: 0.85, flatShading: true }))],
       sp.T.tree.items.map((tr, k) => { const sc = tr.r / 2.5 * (0.85 + 0.3 * seeded(k + 7)());
         return scaled(floorFrame(tr.x / R, tr.z0w + tr.z, R - 0.25).multiply(new THREE.Matrix4().makeRotationY(k * 2.4)), sc, sc, sc); }),
-      { label: 'tree', shadow: () => true, colors: [null, sp.T.tree.items.map((t, k) => vary(TREES[k % TREES.length], k, 0.5))] });
+      { label: 'tree', shadow: i => i === 1, colors: [null, sp.T.tree.items.map((t, k) => vary(TREES[k % TREES.length], k, 0.5))] });
     // one person standing on the promenade next to where the ride-along camera stands
     const person = makeHuman('stand');
     const holder = new THREE.Group();
     const th0 = -P / 2 + 0.012;
-    holder.position.set(Math.cos(th0) * (d.R - 1.02), Math.sin(th0) * (d.R - 1.02), -d.len / 2 + 44);
+    holder.position.set(Math.cos(th0) * (d.R - 1.07), Math.sin(th0) * (d.R - 1.07), -d.len / 2 + 44);
     holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-Math.cos(th0), -Math.sin(th0), 0));
     holder.add(person);
     spin.add(holder);
@@ -1303,14 +1354,14 @@
   }
   btnPause.addEventListener('click', () => setPaused(!paused));
   window.addEventListener('keydown', e => {
-    if (e.key !== ' ' || e.target.closest('button, input, a')) return;   // Space on a focused button keeps its own meaning
+    if (e.key !== ' ' || (e.target.closest && e.target.closest('button, input, a')) || walk.on) return;   // Space on a focused button keeps its own meaning; walking, it jumps
     e.preventDefault();
     setPaused(!paused);
   });
   const warpBtns = [...document.querySelectorAll('[data-warp]')];
   function setWarp(w) { warp = w; warpBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.warp === w))); }
-  warpBtns.forEach(b => b.addEventListener('click', () => setWarp(+b.dataset.warp)));
-  setWarp(60);
+  warpBtns.forEach(b => b.addEventListener('click', () => setWarp(walk.on ? 1 : +b.dataset.warp)));   // walking is always real time
+  setWarp(1);                                   // the page opens in real time
   const btnCut = document.getElementById('btn-cutaway');
   const btnEnv = document.getElementById('btn-envelope');
   const spinGroup = document.getElementById('spin-group');
@@ -1415,12 +1466,15 @@
   const walk = { on: false, x: 0, z: 44, sec: 0, yaw: 0, pitch: 0, keys: new Set(), place: '', saidAt: 0, locked: false };
   let viewBeforeWalk = null;
   const btnWalk = document.getElementById('btn-walk');
-  const EYE = 1.7, WALK_V = 1.4, RUN_V = 4.0;
+  // a person 1.75 m tall: eyes at 1.65 m; walking 1.4 m/s, running 4.5 m/s;
+  // a jump leaves the floor at 2.6 m/s (about 35 cm high in 1 g)
+  const EYE = 1.65, WALK_V = 1.4, RUN_V = 4.5, JUMP_V = 2.6, SPIN_W = DRUM.spin_rpm * 2 * Math.PI / 60;
   function walkPlace(x, z) {                   // what is here: the zone and the neighbourhood, for the screen reader
     const C = cityLayout(), k = C.cellAt(((x % CITY_L) + CITY_L) % CITY_L, z), zi = C.zoneOf[k];
     const type = CITY_TYPES[C.grid[k]], nb = Math.floor((((x % CITY_L) + CITY_L) % CITY_L) / CITY_NB) + 1;
     const what = zi >= 0 ? CITY.zones[zi].name : CITY.types[type].label.replace(/ \(.*\)$/, '');
-    return `${what}, neighbourhood ${nb}${builtCache.drum && builtCache.drum.drum.n > 1 ? `, section ${walk.sec + 1}` : ''}`;
+    const extra = type === 'view' ? ': glass underfoot, 5 cm thick on steel beams; you look straight down into space and the Earth goes by every 30 seconds. At the edge you see the layers: 25 cm of growing medium, the 2 cm deck and the 3 cm hull' : '';
+    return `${what}${extra}, neighbourhood ${nb}${builtCache.drum && builtCache.drum.drum.n > 1 ? `, section ${walk.sec + 1}` : ''}`;
   }
   function walkBlocked(x, z) {
     if (z < 1.0 || z > CITY_W - 1.0) return true;           // the vault meets the floor here
@@ -1434,18 +1488,23 @@
       if (build.on) setBuild(false);
       setRide(false);
       viewBeforeWalk = { ...view };
-      Object.assign(walk, { x: 1052, z: 44, sec: 0, yaw: 0, pitch: 0.05, place: '' });   // on the promenade, facing along it
+      setWarp(1);                              // strictly real time: 2 rpm, 1.4 m/s, the sky at its true pace
+      camera.fov = 70; camera.updateProjectionMatrix();   // a human field of view; 45 degrees feels like running
+      Object.assign(walk, { x: 1052, z: 44, sec: 0, yaw: 0, pitch: 0.05, place: '', h: 0, vh: 0, vx: 0 });   // on the promenade, facing along it
       view.r = 2;
     } else {
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       if (viewBeforeWalk) Object.assign(view, viewBeforeWalk);
       camera.up.set(0, 1, 0);
+      camera.fov = 45; camera.updateProjectionMatrix();
       walk.keys.clear();
     }
     walk.on = on;
+    if (builtCache.drum) builtCache.drum.parts.vault.meshes.forEach(m => { m.castShadow = on; });
+    if (!on) walk.eye = null;
     btnWalk.setAttribute('aria-pressed', String(on));
     document.body.classList.toggle('walking', on);
-    srEl.textContent = on ? `Walking in the drum city, on the promenade. W A S D or the arrow keys to walk, Shift to run, click and move the mouse to look, Escape to stop. ${walkPlace(walk.x, walk.z)}.`
+    srEl.textContent = on ? `Walking in the drum city, on the promenade. W A S D or the arrow keys to walk, Shift to run, Space to jump, click and move the mouse to look, Escape to stop. ${walkPlace(walk.x, walk.z)}.`
       : 'Stopped walking';
   }
   btnWalk.addEventListener('click', () => setWalk(!walk.on));
@@ -1465,11 +1524,22 @@
     if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) { setWalk(!walk.on); e.preventDefault(); return; }
     if (!walk.on) return;
     if (e.key === 'Escape') { setWalk(false); e.preventDefault(); return; }
+    if (e.code === 'Space') { if (walk.h <= 0) { walk.vh = JUMP_V; srEl.textContent = 'Jump'; } e.preventDefault(); return; }
     if (WALK_KEYS.has(e.code)) { walk.keys.add(e.code); e.preventDefault(); }
   });
   window.addEventListener('keyup', e => { walk.keys.delete(e.code); });
   window.addEventListener('blur', () => walk.keys.clear());
   function stepWalk(dt) {
+    // a jump in spin gravity: "down" is outward, g = w^2 r (0.99 g at head height).
+    // Rising toward the axis you keep the floor's sideways speed on a smaller
+    // circle, so you drift ahead in the spin direction (Coriolis, 2 w v), and
+    // back again as you fall: a 35 cm jump lands about 5 cm ahead. Small at 2 rpm, but real.
+    if (walk.h > 0 || walk.vh > 0) {
+      const g = SPIN_W * SPIN_W * (DR.radius_m - walk.h - 1);
+      walk.vh -= g * dt; walk.vx += 2 * SPIN_W * walk.vh * dt; walk.h += walk.vh * dt;
+      if (!walkBlocked(walk.x + walk.vx * dt, walk.z)) walk.x += walk.vx * dt;
+      if (walk.h <= 0) { walk.h = 0; walk.vh = 0; walk.vx = 0; }
+    }
     const K = walk.keys, run = K.has('ShiftLeft') || K.has('ShiftRight');
     if (K.has('ArrowLeft')) walk.yaw -= 1.6 * dt;
     if (K.has('ArrowRight')) walk.yaw += 1.6 * dt;
@@ -1490,8 +1560,10 @@
   function walkCamera() {                      // eye in the drum's turning frame, then turned with it
     const d = builtCache.drum.drum, th = walk.x / d.R + spinAngle;
     const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
-    const ground = GREEN.has(CITY_TYPES[cityLayout().grid[cityLayout().cellAt(walk.x, walk.z)]]) ? 0.28 : 0.09;
-    const eye = out.clone().multiplyScalar(d.R - ground - EYE).setZ(-d.len / 2 + walk.sec * DR.section_length_m + walk.z);
+    const gt = CITY_TYPES[cityLayout().grid[cityLayout().cellAt(walk.x, walk.z)]];
+    const ground = gt === 'view' ? 0.03 : GREEN.has(gt) ? 0.33 : 0.14;
+    const eye = out.clone().multiplyScalar(d.R - ground - EYE - (walk.h || 0)).setZ(-d.len / 2 + walk.sec * DR.section_length_m + walk.z);
+    walk.eye = eye;
     const cp = Math.cos(walk.pitch);
     const dir = tan.clone().multiplyScalar(Math.cos(walk.yaw) * cp).addScaledVector(zAxis, Math.sin(walk.yaw) * cp).addScaledVector(out, -Math.sin(walk.pitch));
     camera.position.copy(eye);
@@ -1544,7 +1616,7 @@
     <dt>Land use</dt><dd><small>${landUse()}</small></dd>
     <dt>Per person</dt><dd><small>${CITY.per_person.total_m2} m² of city, ${CITY.per_person.green_m2} m² green</small></dd>
     <dt>Food grown inside</dt><dd><small>${fmt(100 * CITY.food.share_grown_here, 0)} % (allotments); the rest from a farm section</small></dd>
-    <dt>Roof</dt><dd><small>glass vault ${CITY.vault.span_m} m wide, ${DV.rise_m} m high; carbon ribs every ${DV.rib_spacing_m} m, ${DV.pane_m[0]} × ${DV.pane_m[1]} m panes of ${DV.glass_mm} mm glass</small></dd>
+    <dt>Roof</dt><dd><small>glass vault ${CITY.vault.span_m} m wide, ${DV.rise_m} m high; an inflated tension structure: main cables every ${DV.cable_spacing_m} m, no ribs, ${DV.pane_m[0]} × ${DV.pane_m[1]} m panes of ${DV.glass_mm} mm laminated glass in slim frames</small></dd>
     <dt>Air</dt><dd>${fmt(d.volume / 1e6, 1)} million m³, ${fmt(d.airT, 0)} t</dd>
     <dt>Atmosphere</dt><dd>${DR.atmosphere_kpa} kPa, 34 % O₂</dd>
     <dt>Floor speed</dt><dd>${fmt(d.rimSpeed, 1)} m/s</dd>
@@ -1639,7 +1711,7 @@
     const O = COSTS.operations, so = O.scenarios[sc], pr = prices(sc);
     const kind = key === 'module' ? 'module' : key === 'drum' ? 'drum' : 'ring';
     const dr = dragOfDesign(key);
-    const people = kind === 'module' ? O.people.module : kind === 'drum' ? O.people.drum_per_section * builtCache.drum.drum.n
+    const people = kind === 'module' ? O.people.module : kind === 'drum' ? CITY.population * builtCache.drum.drum.n
       : DESIGNS[key].rg.N * O.people.ring_per_module;
     const per = O.resupply_kg_per_person_year, food = Object.entries(per).find(([k]) => k.startsWith('food'))[1];
     const perPerson = Object.values(per).reduce((a, b) => a + b, 0) - (kind === 'drum' ? food * O.drum_food_grown_share : 0);
@@ -2799,7 +2871,6 @@
     for (const type of [...built.order, 'tree']) { counts[type] = count(tl.placed[type]); built.parts[type].meshes.forEach(im => { im.count = counts[type]; }); }
     built.person.visible = t >= tl.tPress;
     built.parts.soil.mat.userData.uGreen.value = clamp01((t - tl.tPlant) / (PLANT * 0.9));     // lawns sown with the trees
-    setCityLight(clamp01((t - tl.tPress) / 3600));                                          // the mirror light comes on with the air
     { const w = DRUM.spin_rpm * 2 * P / 60, u = (t - tl.tSpin) / DSPINUP;
       ringSpin.rotation.z = spinAngle = t < tl.tSpin ? 0 : u < 1 ? w * DSPINUP * u * u / 2 : w * DSPINUP / 2 + w * (t - tl.tPlant); }
     // Starships: each arrives alone from its own launch window
@@ -2971,7 +3042,7 @@
       if (build.parts) build.parts.root.visible = false;
       if (build.drum) {                          // the finished drum again: every part in place
         for (const pt of Object.values(built.parts)) pt.meshes.forEach(im => { im.count = pt.place.length; });
-        built.parts.soil.mat.userData.uGreen.value = 1; setCityLight(1); built.person.visible = true;
+        built.parts.soil.mat.userData.uGreen.value = 1; built.person.visible = true;
         if (built.buildRoot) built.buildRoot.visible = false;
         build.drum = false;
       } else if (!!builtCache[build.key].rg) {
@@ -3044,11 +3115,11 @@
   const sunDir0 = new THREE.Vector3(Math.cos(BETA), 0, Math.sin(BETA));
   const zAxis = new THREE.Vector3(0, 0, 1);
   const sunDir = new THREE.Vector3();
-  const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _tgt = new THREE.Vector3();
+  const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _tgt = new THREE.Vector3();
   const qOrbit = new THREE.Quaternion();
   const earthC = earthPivot.position;
   let last = performance.now(), lastHud = 0, lastState = '';
-  let shadowDirty = true;
+  let shadowDirty = true, shadowSkip = 0;
   const shadowSun = new THREE.Vector3();
   const SHADOW_STEP = Math.cos(THREE.MathUtils.degToRad(0.3));
   // Adaptive resolution. Each second, look at the mean frame time. If it is slow,
@@ -3059,6 +3130,10 @@
   const perf = { fps: 0, pixelRatio };
   window.__stationPerf = perf;
   perf.parts = () => builtCache.drum && builtCache.drum.parts;   // for checks: toggle drum parts to profile them
+  perf.walk = () => walk;                                          // for checks: place the walker
+  perf.view = () => view;                                          // for checks: point the camera
+  perf.sun = () => sun;
+  perf.spin = () => spinAngle;
 
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
@@ -3141,10 +3216,22 @@
     sun.intensity = 3.4 * lit;
     sun.color.copy(SUN_WHITE).lerp(SUN_RED, 1 - clear);
     twilight = clear < 0.999 && sc > 0 && h > -150e3;
-    sun.position.copy(sunDir).multiplyScalar(design.shadowDist);
+    {
+      const sc = sun.shadow.camera, near = walk.on && walk.eye ? 45 : design.shadowHalf;
+      if (sc.right !== near) {
+        Object.assign(sc, { left: -near, right: near, top: near, bottom: -near }); sc.updateProjectionMatrix();
+        sun.shadow.normalBias = walk.on ? 0.03 : design.drum ? 0.6 : 0.02;
+        sun.shadow.bias = walk.on ? -0.0003 : design.drum ? -0.002 : -0.0004;
+      }
+      const c0 = walk.on && walk.eye ? walk.eye : _v3.set(0, 0, 0);
+      sun.target.position.copy(c0);
+      sun.position.copy(sunDir).multiplyScalar(design.shadowDist).add(c0);
+      if (walk.on) shadowDirty = true;
+    }
     sunSprite.position.copy(sunDir).multiplyScalar(1.5e8);
     earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
     nightFill.intensity = 0.03 + 0.5 * (1 - lit) * (1 - lit);   // eases in as the last light goes
+    if (design.drum) setCityLight(0.03 + 0.19 * lit);      // light bounced off the sunlit drum; streets and windows at night
 
     // camera
     const ce = Math.cos(view.el);
@@ -3175,13 +3262,16 @@
       camera.position.set(view.r * ce * Math.sin(view.az), view.r * Math.sin(view.el), view.r * ce * Math.cos(view.az));
       camera.lookAt(0, 0, 0);
     }
-    const near = THREE.MathUtils.clamp(view.r * 0.004, 0.05, 10);
+    // near plane: as far out as the view allows, so the city 3 cm inside the drum hull never bleeds through it (depth precision)
+    const near = walk.on || ride ? 0.05 : THREE.MathUtils.clamp(view.r * (design.drum ? 0.02 : 0.004), 0.05, design.drum ? 30 : 10);
     const far = view.r + (design.extent || 400);
     if (near !== camera.near || far !== camera.far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
     bgCamera.position.copy(camera.position);
     bgCamera.quaternion.copy(camera.quaternion);
 
-    if (shadowDirty || sunDir.dot(shadowSun) < SHADOW_STEP) {
+    // the spinning drum re-renders its shadows; seen from outside every 4th
+    // frame is plenty (the drum turns 0.5 degree in that time), walking every frame
+    if ((shadowDirty || sunDir.dot(shadowSun) < SHADOW_STEP) && (!design.drum || walk.on || build.on || ++shadowSkip % 4 === 0)) {
       renderer.shadowMap.needsUpdate = true;
       shadowSun.copy(sunDir);
       shadowDirty = false;

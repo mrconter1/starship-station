@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drum City Plan</title>
+<style>
+:root {
+  --bg: #f6f5f1; --fg: #1d2125; --muted: #5d646b; --card: #ffffff; --line: #d9d6cd;
+  --park: #8fc07a; --lawn: #a9d18e; --allot: #c8b866; --housing: #e6c9a8; --house: #b0703f;
+  --centre: #e59a8a; --utility: #9aa6b8; --path: #f1ece0; --plaza: #e9dfc9; --service: #c3c0b8;
+  --tree: #3f7a39; --spoke: #2e5fa8; --label: #1d2125; --wall: #6a6f75; --glass: #7fb7d9;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15181b; --fg: #e8e6e1; --muted: #a2a8ae; --card: #1e2226; --line: #33383d;
+    --park: #4f7a43; --lawn: #5d8a4c; --allot: #857a3f; --housing: #7d6a55; --house: #c48a5a;
+    --centre: #9e5c50; --utility: #5d6878; --path: #4a4740; --plaza: #5a5445; --service: #3c3b37;
+    --tree: #2a5426; --spoke: #79a6e8; --label: #f2efe8; --wall: #9aa0a6; --glass: #5f9cc2;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15181b; --fg: #e8e6e1; --muted: #a2a8ae; --card: #1e2226; --line: #33383d;
+  --park: #4f7a43; --lawn: #5d8a4c; --allot: #857a3f; --housing: #7d6a55; --house: #c48a5a;
+  --centre: #9e5c50; --utility: #5d6878; --path: #4a4740; --plaza: #5a5445; --service: #3c3b37;
+  --tree: #2a5426; --spoke: #79a6e8; --label: #f2efe8; --wall: #9aa0a6; --glass: #5f9cc2;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.7rem; margin: 0 0 4px; }
+h2 { font-size: 1.2rem; margin: 32px 0 8px; }
+p.lead { color: var(--muted); margin: 0 0 16px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.stat b { display: block; font-size: 1.35rem; }
+.stat span { color: var(--muted); font-size: .85rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.scroller { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+button { font: inherit; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+svg text { fill: var(--label); font-family: system-ui, sans-serif; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0; font-size: .9rem; }
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 1px solid var(--line); }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 800px) { .two { grid-template-columns: 1fr; } }
+ul { padding-left: 20px; }
+.muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>Drum city plan: one section, top down</h1>
+<p class="lead" id="lead"></p>
+<div class="stats" id="stats"></div>
+
+<h2>Overview: the whole strip in four rows</h2>
+<p class="muted" id="overview-note"></p>
+<div class="card"><svg id="overview" role="img" aria-labelledby="ov-title ov-desc" width="100%"></svg></div>
+<div class="legend" id="legend" aria-hidden="true"></div>
+
+<h2>Full strip, close up</h2>
+<div class="tools">
+  <span>Zoom</span>
+  <button data-zoom="2" aria-pressed="false">2 px/m</button>
+  <button data-zoom="4" aria-pressed="true">4 px/m</button>
+  <button data-zoom="8" aria-pressed="false">8 px/m</button>
+  <span class="muted">Scroll sideways; the right end joins the left end on the drum.</span>
+</div>
+<div class="scroller" id="scroller"><svg id="detail" role="img" aria-labelledby="dt-title dt-desc"></svg></div>
+
+<div class="two">
+  <section>
+    <h2>Land use</h2>
+    <table id="areas"><caption class="muted" style="text-align:left;caption-side:bottom;padding-top:6px">Measured from the plan geometry, overlaps counted once.</caption></table>
+  </section>
+  <section>
+    <h2>Glass vault over the strip</h2>
+    <div class="card"><svg id="vault" role="img" aria-labelledby="vt-title vt-desc" width="100%"></svg></div>
+    <p id="vault-text"></p>
+  </section>
+</div>
+
+<h2>One neighbourhood (repeats six times)</h2>
+<div id="neigh"></div>
+
+<h2>Why it is laid out like this</h2>
+<ul id="why"></ul>
+<p class="muted" id="sources"></p>
+</main>
+<script>
+const CITY = /*CITY*/null;
+(() => {
+  const c = CITY, L = c.strip.length_m, W = c.strip.width_m, NS = 'http://www.w3.org/2000/svg';
+  const fmt = (v, d = 0) => v.toLocaleString('en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
+  const $ = id => document.getElementById(id);
+  const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+  const total = c.strip.area_m2, pct = v => 100 * v / total;
+  const green = c.areas_m2.park + c.areas_m2.lawn;
+  const g = c.groups = {};
+  for (const k in c.areas_m2) { const grp = c.types[k].group; g[grp] = (g[grp] || 0) + c.areas_m2[k]; }
+
+  $('lead').textContent = `One 100 m section of the ${fmt(2 * c.strip.radius_m)} m gravity drum, unrolled flat: a strip ${fmt(L, 1)} m around by ${W} m across, ${fmt(total / 1e4, 1)} hectares at ${c.strip.gravity_g.toFixed(1)} g. Every building is one storey, so the light from the glass vault reaches every street and garden. The strip is a ring: its right end joins its left end.`;
+  const stats = [
+    [fmt(c.population), 'people (about)'],
+    [fmt(c.housing.homes), 'single-storey homes'],
+    [`${fmt(pct(green))} %`, 'parks and tree lawns'],
+    [`${fmt(c.per_person.green_m2)} m²`, 'green space per person'],
+    [`${fmt(c.per_person.total_m2)} m²`, 'floor area per person'],
+    [`${fmt(c.vault.rise_m)} m`, 'glass vault height at the centre'],
+  ];
+  $('stats').innerHTML = stats.map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
+
+  const col = t => `var(--${t === 'lawn' ? 'lawn' : t})`;
+  const order = ['park', 'lawn', 'allot', 'housing', 'centre', 'utility', 'path', 'plaza', 'service'];
+  $('legend').innerHTML = order.map(t => `<span><i style="background:${col(t)}"></i>${c.types[t].label}</span>`).join('') +
+    `<span><i style="background:var(--house)"></i>Houses (one storey)</span><span><i style="background:var(--tree);border-radius:50%"></i>Trees</span><span><i style="background:var(--spoke);border-radius:50%"></i>Spoke lift landing</span>`;
+
+  // draw one window [x0, x1) of the strip into g at scale s (px per metre), offset (ox, oy)
+  function drawStrip(parent, x0, x1, s, ox, oy, detail) {
+    const clip = el('clipPath', { id: `clip${x0}-${s}` }, parent);
+    el('rect', { x: ox, y: oy, width: (x1 - x0) * s, height: W * s }, clip);
+    const grp = el('g', { 'clip-path': `url(#clip${x0}-${s})` }, parent);
+    el('rect', { x: ox, y: oy, width: (x1 - x0) * s, height: W * s, fill: col('park') }, grp);
+    const X = x => ox + (x - x0) * s, Y = z => oy + z * s;
+    const shifts = [-L, 0, L];                       // the strip wraps
+    for (const zn of c.zones) for (const sh of shifts) {
+      const a = zn.x0 + sh, b = zn.x1 + sh;
+      if (b <= x0 || a >= x1) continue;
+      el('rect', { x: X(a), y: Y(zn.z0), width: (b - a) * s, height: (zn.z1 - zn.z0) * s, fill: col(zn.type) }, grp);
+    }
+    for (const h of c.houses) if (h.x + h.w > x0 && h.x < x1)
+      el('rect', { x: X(h.x), y: Y(h.z), width: h.w * s, height: h.d * s, fill: 'var(--house)', rx: detail ? 0.6 * s : 0 }, grp);
+    for (const t of c.trees) if (t.x > x0 - 5 && t.x < x1 + 5)
+      el('circle', { cx: X(t.x), cy: Y(t.z), r: Math.max(0.8, t.r * s), fill: 'var(--tree)', opacity: 0.9 }, grp);
+    for (const l of c.landings) for (const sh of shifts) { const x = l.x + sh; if (x < x0 || x > x1) continue;
+      el('circle', { cx: X(x), cy: Y(l.z), r: Math.max(2, 2 * s), fill: 'var(--spoke)', stroke: 'var(--card)', 'stroke-width': Math.max(1, 0.4 * s) }, grp); }
+    if (detail) for (const lb of c.labels) if (lb.x > x0 && lb.x < x1) {
+      const t = el('text', { x: X(lb.x), y: Y(lb.z), 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': Math.min(13, 2.6 * s) }, grp);
+      t.textContent = lb.text;
+    }
+    if (detail) for (let k = 0; k < c.layout.neighbourhoods; k++) {
+      const x = (k + 0.5) * c.layout.neighbourhood_length_m;
+      if (x < x0 || x > x1) continue;
+      const t = el('text', { x: X(x), y: Y(W / 2), 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': Math.min(12, 2.4 * s), 'font-weight': 600 }, grp);
+      t.textContent = `Spoke avenue ${k + 1}`;
+      t.setAttribute('transform', `rotate(-90 ${X(x)} ${Y(W / 2)})`);
+    }
+  }
+  const desc = `Top-down plan of a strip ${fmt(L)} metres long and ${W} metres wide. Down the middle runs a 16 metre promenade with a tree lawn. Along both long edges run 4 metre service lanes against the end walls. Six neighbourhoods of ${fmt(c.layout.neighbourhood_length_m)} metres repeat along the strip, each centred on a spoke avenue with lift plazas at both edges, and separated by green lanes. In each neighbourhood, the north band has row houses, a utility block next to the lift plaza and a large park; the south band has row houses, the neighbourhood centre, more row houses, a pocket park and allotments.`;
+
+  // overview: four rows
+  const ov = $('overview'), rows = 4, rowL = L / rows, ovS = 1000 / rowL, ovH = W * ovS;
+  ov.setAttribute('viewBox', `0 0 1060 ${rows * (ovH + 28)}`);
+  el('title', { id: 'ov-title' }, ov).textContent = 'Overview of the whole strip in four rows';
+  el('desc', { id: 'ov-desc' }, ov).textContent = desc;
+  for (let r = 0; r < rows; r++) {
+    const oy = r * (ovH + 28) + 18;
+    const t = el('text', { x: 0, y: oy - 5, 'font-size': 12 }, ov); t.textContent = `${fmt(r * rowL)} to ${fmt((r + 1) * rowL)} m`;
+    drawStrip(ov, r * rowL, (r + 1) * rowL, ovS, 0, oy, false);
+    const a = el('text', { x: 1008, y: oy + ovH / 2 + 4, 'font-size': 11 }, ov); a.textContent = r < rows - 1 ? 'continues' : 'joins row 1';
+  }
+  $('overview-note').textContent = `Each row is about ${fmt(rowL)} m of the circumference. The blue dots are the twelve spoke lift landings, six at each end wall.`;
+
+  // detail
+  function drawDetail(s) {
+    const d = $('detail'); d.innerHTML = '';
+    d.setAttribute('width', L * s + 20); d.setAttribute('height', W * s + 30);
+    el('title', { id: 'dt-title' }, d).textContent = 'Full strip at close range';
+    el('desc', { id: 'dt-desc' }, d).textContent = desc;
+    drawStrip(d, 0, L, s, 10, 20, true);
+    for (let m = 0; m <= L; m += 100) { const t = el('text', { x: 10 + m * s, y: 14, 'font-size': 11 }, d); t.textContent = `${m} m`; }
+    document.querySelectorAll('[data-zoom]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.zoom === s)));
+  }
+  document.querySelectorAll('[data-zoom]').forEach(b => b.addEventListener('click', () => drawDetail(+b.dataset.zoom)));
+  drawDetail(4);
+
+  // area table
+  let rowsHtml = `<thead><tr><th>Use</th><th class="n">Area m²</th><th class="n">Share</th><th class="n">m² per person</th></tr></thead><tbody>`;
+  for (const t of order) { const a = c.areas_m2[t]; rowsHtml += `<tr><td><i style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;background:${col(t)}"></i>${c.types[t].label}</td><td class="n">${fmt(a)}</td><td class="n">${fmt(pct(a), 1)} %</td><td class="n">${fmt(a / c.population, 1)}</td></tr>`; }
+  rowsHtml += `</tbody><tfoot><tr><th>Total</th><th class="n">${fmt(total)}</th><th class="n">100 %</th><th class="n">${fmt(total / c.population, 1)}</th></tr></tfoot>`;
+  $('areas').insertAdjacentHTML('beforeend', rowsHtml);
+
+  // vault cross-section
+  const v = c.vault, vs = $('vault'), S = 5, pad = 30, Wpx = W * S, Hpx = 40 * S;
+  vs.setAttribute('viewBox', `0 0 ${Wpx + 2 * pad + 60} ${Hpx + 60}`);
+  el('title', { id: 'vt-title' }, vs).textContent = 'Cross-section of the glass vault';
+  el('desc', { id: 'vt-desc' }, vs).textContent = `A circular arch ${v.span_m} metres wide and ${v.rise_m} metres high at the centre, radius ${v.radius_m} metres, springing from the tops of the end walls. One-storey houses about 4 metres tall stand under it. The spoke lift shafts come down ${c.layout.spoke_inset_from_end_wall_m} metres in from each end wall, where the glass is ${v.height_at_spoke_m} metres above the floor.`;
+  const fy = Hpx + 20, VX = z => pad + z * S, VY = h => fy - h * S;
+  let dpath = '';
+  for (let i = 0; i <= 60; i++) { const z = i / 60 * W, h = Math.sqrt(v.radius_m ** 2 - (z - W / 2) ** 2) - (v.radius_m - v.rise_m); dpath += `${i ? 'L' : 'M'}${VX(z)},${VY(h)}`; }
+  el('path', { d: dpath, fill: 'none', stroke: 'var(--glass)', 'stroke-width': 3 }, vs);
+  for (let z = 0; z <= W; z += 4) { const h = Math.sqrt(v.radius_m ** 2 - (z - W / 2) ** 2) - (v.radius_m - v.rise_m); el('line', { x1: VX(z), y1: VY(h) - 3, x2: VX(z), y2: VY(h) + 3, stroke: 'var(--wall)' }, vs); }
+  el('line', { x1: VX(0), y1: fy, x2: VX(W), y2: fy, stroke: 'var(--wall)', 'stroke-width': 3 }, vs);
+  for (const z of [0, W]) el('line', { x1: VX(z), y1: fy, x2: VX(z), y2: VY(2), stroke: 'var(--wall)', 'stroke-width': 4 }, vs);
+  for (let z = 6; z < W - 6; z += 9) if (Math.abs(z - W / 2) > 9) el('rect', { x: VX(z), y: VY(4), width: 7 * S, height: 4 * S, fill: 'var(--house)' }, vs);
+  for (const z of [c.layout.spoke_inset_from_end_wall_m, W - c.layout.spoke_inset_from_end_wall_m]) el('rect', { x: VX(z) - 2 * S, y: 0, width: 4 * S, height: VY(v.height_at_spoke_m), fill: 'var(--spoke)', opacity: 0.8 }, vs);
+  el('line', { x1: VX(W / 2), y1: fy, x2: VX(W / 2), y2: VY(v.rise_m), stroke: 'var(--muted)', 'stroke-dasharray': '4 4' }, vs);
+  const tl = (x, y, s, a = 'middle') => { const t = el('text', { x, y, 'font-size': 13, 'text-anchor': a }, vs); t.textContent = s; };
+  tl(VX(W / 2) + 6, VY(v.rise_m / 2), `${v.rise_m} m`, 'start');
+  tl(VX(W / 2), fy + 18, `${v.span_m} m between end walls (floor = the drum's rim)`);
+  tl(VX(c.layout.spoke_inset_from_end_wall_m) + 14, VY(v.height_at_spoke_m) - 6, `spoke lift, glass ${v.height_at_spoke_m} m up`, 'start');
+  $('vault-text').textContent = `A circular arch, ${v.span_m} m wide, ${v.rise_m} m high, radius ${v.radius_m} m, running all the way round the drum. The air pulls on it with ${v.tension_MN_per_m} MN per metre, a quarter of the ${v.hull_tension_MN_per_m} MN per metre in the drum's rim, so carbon-fibre ribs every ${v.rib_spacing_m} m and a cable net carry the load and the glass panes (${v.pane_m[0]} by ${v.pane_m[1]} m) only keep the air in. It holds about ${fmt(v.volume_m3 / 1e6, 1)} million m³ and ${fmt(v.air_t)} t of air, against ${fmt(v.annulus20_volume_m3 / 1e6, 1)} million m³ and ${fmt(v.annulus20_air_t)} t for today's 20 m high habitat: about ${fmt(100 * (v.air_t / v.annulus20_air_t - 1))} % more air for a sky ${v.rise_m} m high instead of a ceiling at 20 m. Glass stops almost no cosmic radiation; the shielding (about ${v.shield_target_t_m2} t per m², the Stanford torus figure, for example water) comes later, and then sunlight arrives by mirrors.`;
+
+  // one neighbourhood in words
+  const nl = c.layout.neighbourhood_length_m;
+  $('neigh').innerHTML = `<p>Each neighbourhood is ${fmt(nl, 1)} m long and centred on one pair of spokes. Going along the circumference:</p><ul>
+    <li><b>Green lane</b>, ${c.layout.green_lane_m} m, between neighbourhoods, crossing the whole width.</li>
+    <li><b>North band</b> (${c.layout.band_depth_m} m deep, between the service lane and the promenade): row houses, then a utility block beside the lift plaza (freight comes down the spokes straight into it), then across the spoke avenue a large park of about ${fmt(110 * 38 / 1000, 1)} thousand m².</li>
+    <li><b>Spoke avenue</b>, ${c.layout.spoke_avenue_m} m, crossing from one lift plaza (${c.layout.lift_plaza_m[0]} by ${c.layout.lift_plaza_m[1]} m) to the other; cross streets fall every ${fmt(c.layout.cross_street_spacing_m)} m (avenue, lane, avenue...).</li>
+    <li><b>Promenade</b>, ${c.layout.promenade_m} m: two 4 m paths with an ${c.layout.promenade_lawn_m} m tree lawn between, all the way round the drum (${fmt(L)} m, a 20 minute walk).</li>
+    <li><b>South band</b>: row houses, the neighbourhood centre by the avenue (each of the six has a different job: market, school, clinic, library, preschool, workshops and offices), more row houses, a pocket park, and allotments.</li>
+    <li><b>Homes</b>: ${c.housing.type}, ${fmt(c.housing.floor_m2)} m² on one floor, two rows back to back with a 4 m garden lane between their courtyards; fronts face the street. ${fmt(c.housing.homes)} homes, about ${c.housing.people_per_home} people each.</li>
+    <li>No cars: walking, bikes and small electric carts on the service lanes.</li></ul>`;
+
+  // why
+  const why = [
+    `Population: ${fmt(c.population)} people, ${fmt(c.per_person.total_m2)} m² of floor per person. The Stanford torus study (NASA SP-413) planned about ${c.density_reference.stanford_m2_per_person} m² per person, but with apartment blocks several storeys high. Keeping everything to one storey and ${fmt(pct(green))} % green costs about a factor of ${fmt(c.per_person.total_m2 / c.density_reference.stanford_m2_per_person, 1)} in density. Four sections hold about ${fmt(4 * c.population)} people.`,
+    `Food: the allotments (${fmt(c.food.allotments_m2)} m²) grow about ${fmt(100 * c.food.share_grown_here)} % of the food for this section at ${c.food.m2_per_person_for_full_diet} m² per person (SP-413 intensive farming). ${c.food.note}`,
+    'Promenade down the middle: everyone is at most about 40 m from it, and it is the one continuous route round the whole drum; trees in two rows give shade and a skyline that curves up out of sight in both directions.',
+    'Spokes set the grid: the lift shafts land 6 m in from each end wall, so plazas, freight and utilities cluster there, and each neighbourhood is centred on its own pair of lifts.',
+    'Every neighbourhood has a large park of about 4,200 m², a square and a pocket park, so walking along the promenade you are never more than about 120 m from open green.',
+    'Utilities sit against the end walls where the pipes, air ducts and freight lifts already are, away from the quiet middle.',
+    'Vault rather than a flat glass ceiling: air pressure pushes outward everywhere, and a curved shell carries that as tension. A flat ceiling 100 m wide cannot hold 56.5 kPa (5.7 tonnes on every square metre) without enormous beams.',
+  ];
+  $('why').innerHTML = why.map(s => `<li>${s}</li>`).join('');
+  $('sources').textContent = 'Sources: NASA SP-413, Space Settlements: A Design Study (1977), for the settlement density, farming area per person and shielding mass; station/drum.json for the drum. Plan data: station/city.json, generated by plan/make_city.py.';
+})();
+</script>
+</body>
+</html>

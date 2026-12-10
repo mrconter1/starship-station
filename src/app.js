@@ -2093,7 +2093,7 @@
       viewBeforeWalk = { ...view };
       setWarp(1);                              // strictly real time: the true spin, 1.4 m/s, the sky at its true pace
       camera.fov = WALK_FOV; camera.updateProjectionMatrix();   // a human field of view: wider feels like running, narrower like a telescope
-      const x0 = CITY_L * 0.7475, z0 = CT.promenade ? CITY_W / 2 + CT.promenade.reduce((v, [k, a, p]) => v + a * Math.sin(2 * P * k * x0 / CITY_L + p), 0) + 2 : 44;
+      const x0 = CITY_L * 0.7475, z0 = CT.promenade ? CITY_W / 2 + CT.promenade.reduce((v, [k, a, p]) => v + a * Math.sin(2 * P * k * x0 / CITY_L + p), 0) + 6 : 44;   // on the promenade path, beside the tree lawn
       Object.assign(walk, { x: x0, z: z0, sec: 0, yaw: 0, pitch: 0.05, place: '', h: 0, vh: 0, vx: 0, vz: 0, air: false, phase: 0, bobY: 0, bobX: 0 });   // on the promenade, facing along it
       walk.g = groundAt(0, walk.x, walk.z);
       view.r = 2;

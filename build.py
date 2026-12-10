@@ -74,7 +74,9 @@ def main() -> None:
         + ";\nconst DRUM = " + json.dumps(json.loads((ROOT / "station/drum.json").read_text(encoding="utf-8")))
         + ";\nconst COSTS = " + json.dumps(json.loads((ROOT / "station/costs.json").read_text(encoding="utf-8")))
         + ";\nconst LAUNCH = " + json.dumps(json.loads((ROOT / "station/launch.json").read_text(encoding="utf-8")))
-        + ";\nconst CITY = " + json.dumps(json.loads((ROOT / "station/city.json").read_text(encoding="utf-8")), separators=(",", ":")) + ";",
+        + ";\nconst CITY = " + json.dumps(json.loads((ROOT / "station/city.json").read_text(encoding="utf-8")), separators=(",", ":"))
+        + ";\nconst DRUM5 = " + json.dumps(json.loads((ROOT / "station/drum5.json").read_text(encoding="utf-8")))
+        + ";\nconst CITY5 = " + json.dumps(json.loads((ROOT / "station/city5.json").read_text(encoding="utf-8")), separators=(",", ":")) + ";",
         "/*THREE_JS*/": three.replace("</script", "<\\/script"),
         "/*APP_JS*/": app,
     }.items():

@@ -185,6 +185,7 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint, body.menu-
     <button data-warp="60">60x</button>
     <button data-warp="600">600x</button>
     <button data-warp="3000">3000x</button>
+    <button data-warp="30000" title="For long constructions: about 8 hours of the build per second">30000x</button>
   </div>
   <div class="group" role="group" aria-label="Spin rate" id="spin-group" hidden>
     <span class="label">Spin</span>
@@ -254,6 +255,19 @@ body.menu-open #info, body.menu-open #controls, body.menu-open #hint, body.menu-
         <span class="num">Design 4</span>
         <span class="name">Gravity drum</span>
         <span class="facts" id="facts-drum"></span>
+      </button>
+      <button class="tile" data-design="drum5">
+        <svg viewBox="0 0 240 120" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+          <ellipse cx="95" cy="60" rx="26" ry="54"/>
+          <path d="M95 6h50M95 114h50"/>
+          <ellipse cx="145" cy="60" rx="26" ry="54" stroke-dasharray="4 4"/>
+          <ellipse cx="95" cy="60" rx="20" ry="44" opacity="0.6"/>
+          <path d="M60 60h120" stroke-width="1.5"/>
+          <circle cx="222" cy="18" r="9"/>
+        </svg>
+        <span class="num">Design 5</span>
+        <span class="name">Gravity drum, 1 rpm</span>
+        <span class="facts" id="facts-drum5"></span>
       </button>
     </div>
   </div>

@@ -8,12 +8,31 @@
   const H = S.hull;
   const MU = 3.986004418e14;          // Earth GM, m^3/s^2
   const RE = 6.371e6;                 // mean Earth radius, m
-  const ALT = S.orbit.altitude_km * 1000;
-  const A = RE + ALT;
-  const PERIOD = 2 * Math.PI * Math.sqrt(A ** 3 / MU);
-  const SPEED = Math.sqrt(MU / A);
-  const OMEGA = 2 * Math.PI / PERIOD;
-  const BETA = THREE.MathUtils.degToRad(S.orbit.beta_angle_deg);
+  // The orbit depends on the design (station/launch.json "orbits"): the module
+  // and the rings fly at 400 km, 51.6 degrees; the drums in a dawn-dusk
+  // sun-synchronous orbit at 700 km. setOrbit() switches every derived number
+  // (and, through onOrbit hooks, the launch windows and the Earth's distance).
+  let ORB = null, ORB_KEY = null, ALT, A, PERIOD, SPEED, OMEGA, BETA;
+  const orbitHooks = [];
+  const onOrbit = f => { orbitHooks.push(f); if (ORB) f(); };
+  function setOrbit(key) {
+    if (key === ORB_KEY) return;
+    ORB_KEY = key; ORB = LAUNCH.orbits[key];
+    ALT = ORB.altitude_km * 1000; A = RE + ALT;
+    PERIOD = 2 * Math.PI * Math.sqrt(A ** 3 / MU); SPEED = Math.sqrt(MU / A); OMEGA = 2 * Math.PI / PERIOD;
+    BETA = THREE.MathUtils.degToRad(ORB.beta_deg ?? 70);
+    orbitHooks.forEach(f => f());
+  }
+  setOrbit('leo');
+  // Sun's angle to the orbit plane on a date. Dawn-dusk SSO (ascending node at
+  // 18:00 local time): sin(beta) = sin(i + declination), 58 to 82 degrees, so
+  // the orbit normal (the drum's axis) stays 8 to 32 degrees from the Sun.
+  function betaOn(ms) {
+    if (ORB_KEY !== 'sso') return THREE.MathUtils.degToRad(ORB.beta_deg);
+    const y = new Date(ms).getUTCFullYear(), eq = Date.UTC(y, 2, 20, 12);
+    const dec = THREE.MathUtils.degToRad(23.44) * Math.sin(2 * Math.PI * (ms - eq) / (365.2422 * 86400000));
+    return Math.asin(Math.sin(THREE.MathUtils.degToRad(ORB.inclination_deg) + dec));
+  }
 
   // ---------- derived station numbers ----------
   const tunnelR = 0.75;
@@ -40,7 +59,7 @@
   // what a Starship flight really burns (station/launch.json): >5,000 t of methalox at bulk prices
   const methaloxGround = LAUNCH.starship.ch4_mass_share * LAUNCH.starship.ch4_usd_per_kg + (1 - LAUNCH.starship.ch4_mass_share) * LAUNCH.starship.lox_usd_per_kg;
   const flightPropUsd = LAUNCH.starship.stack_propellant_t * 1000 * methaloxGround;
-  const money = v => v >= 1e9 ? `$${(v / 1e9).toFixed(2)} B` : `$${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)} M`;
+  const money = v => v >= 1e12 ? `$${(v / 1e12).toFixed(2)} T` : v >= 1e9 ? `$${(v / 1e9).toFixed(2)} B` : `$${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)} M`;
 
   // ---------- renderer, scene, camera ----------
   const canvas = document.getElementById('scene');
@@ -610,23 +629,31 @@
   // The floor is the outer hull, 8 m x 16.7 m panels flat-packed in a Starship
   // bay. A hub runs along the axis; in every section six lift shafts (spokes)
   // come down to the lift plazas at each side of the strip.
-  const DR = DRUM, DV = DR.vault, DC = DR.city;
-  const CITY_L = CITY.strip.length_m, CITY_W = CITY.strip.width_m, CITY_NB = CITY.layout.neighbourhood_length_m;
-  const VAULT_R = CITY.vault.radius_m, VAULT_RISE = DV.rise_m, VAULT_PHI = Math.asin(CITY_W / 2 / VAULT_R);
+  // Two drums share this code: design 4 (station/drum.json + city.json) and
+  // design 5 (drum5.json + city5.json). useDrum() points the globals below at
+  // one of them; only one drum is on screen at a time, and the caches are per drum.
+  const DRUM_KITS = { drum: { DR: DRUM, CT: CITY }, drum5: { DR: DRUM5, CT: CITY5 } };
+  let DKEY = null, DR, DV, DC, CT, CITY_L, CITY_W, CITY_NB, VAULT_R, VAULT_RISE, VAULT_PHI, CITY_TYPES, SPOKES, SPIN_W;
+  function useDrum(key) {
+    if (key === DKEY) return;
+    DKEY = key; ({ DR, CT } = DRUM_KITS[key]); DV = DR.vault; DC = DR.city;
+    CITY_L = CT.strip.length_m; CITY_W = CT.strip.width_m; CITY_NB = CT.layout.neighbourhood_length_m;
+    VAULT_R = CT.vault.radius_m; VAULT_RISE = DV.rise_m; VAULT_PHI = Math.asin(Math.min(1, CITY_W / 2 / VAULT_R));
+    CITY_TYPES = Object.keys(CT.types); SPOKES = DR.spokes_per_section_end; SPIN_W = DR.spin_rpm * 2 * Math.PI / 60;
+  }
+  useDrum('drum');
   const vaultPt = phi => ({ z: CITY_W / 2 + VAULT_R * Math.sin(phi), h: VAULT_R * Math.cos(phi) - (VAULT_R - VAULT_RISE) });
-  const CITY_TYPES = Object.keys(CITY.types);
   const GREEN = new Set(['park', 'lawn', 'allot']);
-  const SPOKES = DR.spokes_per_section_end;
   // the city on a 0.5 m grid (zones drawn in order, later ones win, as in
   // plan/make_city.py), merged into ground tiles at most 8 m long, plus a
   // grid of where a walker cannot go (houses, halls, lift shafts, tree trunks)
-  let cityCache = null;
+  const cityCache = {};
   function cityLayout() {
-    if (cityCache) return cityCache;
+    if (cityCache[DKEY]) return cityCache[DKEY];
     const NX = Math.round(CITY_L / 0.5), NZ = Math.round(CITY_W / 0.5), cx = CITY_L / NX, cz = CITY_W / NZ;
     const grid = new Uint8Array(NX * NZ).fill(CITY_TYPES.indexOf('park')), zoneOf = new Int16Array(NX * NZ).fill(-1);
     const cell = (i, j) => j * NX + ((i % NX) + NX) % NX;
-    CITY.zones.forEach((zn, zi) => {
+    CT.zones.forEach((zn, zi) => {
       const t = CITY_TYPES.indexOf(zn.type);
       const i0 = Math.round(zn.x0 / cx), i1 = Math.round(zn.x1 / cx), j0 = Math.max(0, Math.round(zn.z0 / cz)), j1 = Math.min(NZ, Math.round(zn.z1 / cz));
       for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) { const k = cell(i, j); grid[k] = t; zoneOf[k] = zn.name ? zi : -1; }
@@ -643,7 +670,7 @@
       tiles.push({ type: CITY_TYPES[t], x0: i * cx, x1: (i + w) * cx, z0: j * cz, z1: (j + h) * cz });
     }
     const halls = [];
-    for (const zn of CITY.zones) if (zn.type === 'centre' || zn.type === 'utility') {
+    for (const zn of CT.zones) if (zn.type === 'centre' || zn.type === 'utility') {
       const ins = zn.inset ?? DC.building_inset_m, x0 = zn.x0 + ins, x1 = zn.x1 - ins;
       const nC = Math.max(1, Math.round((x1 - x0) / DC.building_chunk_m)), w = (x1 - x0) / nC;
       for (let c = 0; c < nC; c++) halls.push({ kind: zn.type, name: zn.name, x0: x0 + c * w, x1: x0 + (c + 1) * w, z0: zn.z0 + ins, z1: zn.z1 - ins });
@@ -653,12 +680,12 @@
       for (let j = Math.max(0, Math.floor(z0 / cz)); j < Math.min(NZ, Math.ceil(z1 / cz)); j++)
         for (let i = Math.floor(x0 / cx); i < Math.ceil(x1 / cx); i++) blocked[cell(i, j)] = 1;
     };
-    CITY.houses.forEach(h => block(h.x - 0.2, h.x + h.w + 0.2, h.z - 0.2, h.z + h.d + 0.2));
+    CT.houses.forEach(h => block(h.x - 0.2, h.x + h.w + 0.2, h.z - 0.2, h.z + h.d + 0.2));
     halls.forEach(b => block(b.x0 - 0.2, b.x1 + 0.2, b.z0 - 0.2, b.z1 + 0.2));
-    CITY.landings.forEach(l => block(l.x - DR.spoke_radius_m - 0.3, l.x + DR.spoke_radius_m + 0.3, l.z - DR.spoke_radius_m - 0.3, l.z + DR.spoke_radius_m + 0.3));
-    CITY.trees.forEach(tr => block(tr.x - 0.35, tr.x + 0.35, tr.z - 0.35, tr.z + 0.35));
+    CT.landings.forEach(l => block(l.x - DR.spoke_radius_m - 0.3, l.x + DR.spoke_radius_m + 0.3, l.z - DR.spoke_radius_m - 0.3, l.z + DR.spoke_radius_m + 0.3));
+    CT.trees.forEach(tr => block(tr.x - 0.35, tr.x + 0.35, tr.z - 0.35, tr.z + 0.35));
     const cellAt = (x, z) => cell(Math.floor(x / cx), Math.min(NZ - 1, Math.max(0, Math.floor(z / cz))));
-    return (cityCache = { NX, NZ, cx, cz, grid, zoneOf, tiles, halls, blocked, cellAt });
+    return (cityCache[DKEY] = { NX, NZ, cx, cz, grid, zoneOf, tiles, halls, blocked, cellAt });
   }
   // every part of a drum of n sections, in build order, as plain numbers
   // (placement and mass); buildDrum turns them into instances, drumGeom
@@ -666,7 +693,7 @@
   const specCache = {};
   const perSecEarly = (n, fn) => [...Array(n).keys()].flatMap(fn);
   function drumSpecs(n) {
-    if (specCache[n]) return specCache[n];
+    if (specCache[DKEY + n]) return specCache[DKEY + n];
     const R = DR.radius_m, len = n * DR.section_length_m, C = cityLayout();
     const secZ = s => -len / 2 + s * DR.section_length_m;           // world z of a section's edge (city z = 0)
     const T = {};
@@ -679,7 +706,7 @@
     const spokeLen = R - DR.hub_radius_m, nSpk = Math.ceil(spokeLen / 14.5), spkSeg = spokeLen / nSpk;
     const spkMass = spkSeg * 2 * P * DR.spoke_radius_m * 40 / 1000;
     const spokes = [];
-    for (let s2 = 0; s2 < nSpk; s2++) for (let sec = 0; sec < n; sec++) for (const l of CITY.landings)
+    for (let s2 = 0; s2 < nSpk; s2++) for (let sec = 0; sec < n; sec++) for (const l of CT.landings)
       spokes.push({ a: l.x / R, z: secZ(sec) + l.z, r: DR.hub_radius_m + (s2 + 0.5) * spkSeg, len: spkSeg, mass: spkMass });
     add('spoke', 12, spokes);
     // floor = outer hull: rings of panels from the middle of the drum outwards
@@ -688,7 +715,7 @@
     const floorMass = 2 * P * R / panelsAround * plen * (DR.hull.outer_kg_m2 + DR.hull.floor_deck_kg_m2) / 1000;
     const rowsZ = [...Array(panelRings * n).keys()].map(i => -len / 2 + (i + 0.5) * plen).sort((a, b) => Math.abs(a) - Math.abs(b));
     // glass floor viewpoints (city zones of type 'view'): exactly one hull panel each, glass instead of hull
-    const views = CITY.zones.filter(zn => zn.type === 'view').map(zn => ({
+    const views = CT.zones.filter(zn => zn.type === 'view').map(zn => ({
       k: ((Math.round((zn.x0 + zn.x1) / 2 / (2 * P * R / panelsAround)) % panelsAround) + panelsAround) % panelsAround,
       row: Math.floor((zn.z0 + zn.z1) / 2 / plen) }));
     const isView = (k, row) => views.some(v => v.k === k && v.row === row);
@@ -708,7 +735,7 @@
     add('soil', 12, perSec((sec, out) => C.tiles.forEach(t => { if (GREEN.has(t.type)) out.push(tileOf(sec, t, DC.soil_kg_m2)); })));
     add('hall', 12, perSec((sec, out) => C.halls.forEach(b => out.push({ sec, z0w: secZ(sec), ...b,
       mass: (b.x1 - b.x0) * (b.z1 - b.z0) * (b.kind === 'utility' ? DC.utility_kg_m2 : DC.centre_kg_m2) / 1000 }))));
-    add('house', DC.houses_per_launch, perSec((sec, out) => CITY.houses.forEach(h => out.push({ sec, z0w: secZ(sec), ...h,
+    add('house', DC.houses_per_launch, perSec((sec, out) => CT.houses.forEach(h => out.push({ sec, z0w: secZ(sec), ...h,
       mass: h.w * h.d * DC.house_kg_per_m2_floor / 1000 }))));
     // the glass vault: one panel per cable bay (8 m) and row, from both edges up to the crown
     const bays = Math.round(2 * P * R / DV.cable_spacing_m), dPhi = 2 * VAULT_PHI / DV.rows;
@@ -722,9 +749,9 @@
     }
     add('vault', DV.panels_per_launch, vault);
     // trees: carried down the lift shafts and planted after spin-up (not flown by the tugs)
-    add('tree', 60, perSec((sec, out) => CITY.trees.forEach(tr => out.push({ sec, z0w: secZ(sec), ...tr, mass: DC.tree_t }))));
+    add('tree', 60, perSec((sec, out) => CT.trees.forEach(tr => out.push({ sec, z0w: secZ(sec), ...tr, mass: DC.tree_t }))));
     const order = ['hub', 'spoke', 'floor', 'window', 'paving', 'soil', 'hall', 'house', 'vault'];
-    return (specCache[n] = { T, order, panelsAround, panelRings, plen, dA, bays, rowsZ });
+    return (specCache[DKEY + n] = { T, order, panelsAround, panelRings, plen, dA, bays, rowsZ });
   }
   // launches: each part type packs on its own (at most 90 t, and at most `cap`
   // parts that fit the bay), so a launch never mixes, e.g., glass and soil
@@ -747,7 +774,7 @@
     const launchBy = Object.fromEntries([...sp.order, 'tree'].map(t => [t, launchesOf(t)]));
     return {
       n, R, len, w, g: w * w * R / 9.80665, floorArea: 2 * P * R * len, sectionFloor: 2 * P * R * DR.section_length_m,
-      volume: n * CITY.vault.volume_m3, airT: n * CITY.vault.air_t, people: n * CITY.population,
+      volume: n * CT.vault.volume_m3, airT: n * CT.vault.air_t, people: n * CT.population,
       structure, city, soil, trees, vaultMass: sum('vault'), mass: structure + city + soil + trees,
       launches: Object.values(launchBy).reduce((a, b) => a + b, 0), launchBy,
       panelsAround: sp.panelsAround, panelRings: sp.panelRings, floorPanels: sp.T.floor.items.length,
@@ -787,7 +814,7 @@
   function groundMat(green) {
     const m = mat({ color: 0xffffff, roughness: green ? 0.95 : 0.85, metalness: 0 });
     m.userData.uGreen = { value: 1 };
-    m.customProgramCacheKey = () => 'cityground' + green;
+    m.customProgramCacheKey = () => 'cityground' + green + CITY_L;
     const period = CITY_L;                     // noise periods divide the circumference: no seam
     m.onBeforeCompile = sh => {
       sh.uniforms.cityNoise = { value: cityNoiseTex };
@@ -1264,7 +1291,7 @@
       }`,
   });
   const earthPivot = new THREE.Group();
-  earthPivot.position.set(0, -A, 0);
+  onOrbit(() => earthPivot.position.set(0, -A, 0));
   bg.add(earthPivot);
   const earth = new THREE.Group();
   earthPivot.add(earth);
@@ -1378,8 +1405,10 @@
       build: () => ({ group: moduleDesign, spin: null }) },
     ring: { title: 'Gravity ring with corner nodes', status: RING.status, rg: RG,
       view: { r: 340, az: 0.5, el: 0.55 }, shadowHalf: 86, shadowDist: 220, build: () => buildRing(RG) },
-    drum: { title: 'Gravity drum', status: DRUM.status, drum: true, extent: 1600,
+    drum: { title: 'Gravity drum', status: DRUM.status, drum: true, orbit: 'sso', extent: 1600,
       view: { r: 1150, az: 0.55, el: 0.32 }, shadowHalf: 300, shadowDist: 800, build: () => buildDrum(drumSections) },
+    drum5: { title: 'Gravity drum, 1 rpm', status: DRUM5.status, drum: true, orbit: 'sso', extent: 4400,
+      view: { r: 3300, az: 0.55, el: 0.32 }, shadowHalf: 850, shadowDist: 2000, build: () => buildDrum(drumSections) },
     ring2: { title: 'Gravity ring, tilted ports', status: '24 modules docked straight to each other, no corner nodes', rg: RG3,
       view: { r: 300, az: 0.5, el: 0.55 }, shadowHalf: 74, shadowDist: 200, build: () => buildRing(RG3) },
   };
@@ -1395,6 +1424,13 @@
     if (walk.on) setWalk(false);
     designKey = key;
     design = DESIGNS[key];
+    setOrbit(design.orbit || 'leo');
+    if (design.drum) {
+      useDrum(key);
+      if (!DR.sections_options.includes(drumSections)) { drumSections = DR.sections_options[0]; if (builtCache[key]) builtCache[key] = null; }
+      secBtns.forEach(b => { b.hidden = !DR.sections_options.includes(+b.dataset.sections); b.setAttribute('aria-pressed', String(+b.dataset.sections === drumSections)); });
+      if (builtCache[key] && builtCache[key].drum.n !== drumSections) builtCache[key] = null;
+    }
     const built = builtCache[key] || (builtCache[key] = design.build());
     stationRoot.clear();
     stationRoot.add(built.group);
@@ -1437,9 +1473,10 @@
   function setSections(n) {
     drumSections = n;
     secBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.sections === n)));
-    if (builtCache.drum && builtCache.drum.drum.n !== n) {
-      builtCache.drum = null;
-      if (design === DESIGNS.drum) { const r = ride; selectDesign('drum'); if (r) setRide(true); }
+    secBtns.forEach(b => { b.hidden = !DR.sections_options.includes(+b.dataset.sections); });
+    if (builtCache[DKEY] && builtCache[DKEY].drum.n !== n) {
+      builtCache[DKEY] = null;
+      if (design && design.drum) { const r = ride; selectDesign(DKEY); if (r) setRide(true); }
     }
   }
   secBtns.forEach(b => b.addEventListener('click', () => setSections(+b.dataset.sections)));
@@ -1468,13 +1505,13 @@
   const btnWalk = document.getElementById('btn-walk');
   // a person 1.75 m tall: eyes at 1.65 m; walking 1.4 m/s, running 4.5 m/s;
   // a jump leaves the floor at 2.6 m/s (about 35 cm high in 1 g)
-  const EYE = 1.65, WALK_V = 1.4, RUN_V = 4.5, JUMP_V = 2.6, SPIN_W = DRUM.spin_rpm * 2 * Math.PI / 60;
+  const EYE = 1.65, WALK_V = 1.4, RUN_V = 4.5, JUMP_V = 2.6;
   function walkPlace(x, z) {                   // what is here: the zone and the neighbourhood, for the screen reader
     const C = cityLayout(), k = C.cellAt(((x % CITY_L) + CITY_L) % CITY_L, z), zi = C.zoneOf[k];
     const type = CITY_TYPES[C.grid[k]], nb = Math.floor((((x % CITY_L) + CITY_L) % CITY_L) / CITY_NB) + 1;
-    const what = zi >= 0 ? CITY.zones[zi].name : CITY.types[type].label.replace(/ \(.*\)$/, '');
-    const extra = type === 'view' ? ': glass underfoot, 5 cm thick on steel beams; you look straight down into space and the Earth goes by every 30 seconds. At the edge you see the layers: 25 cm of growing medium, the 2 cm deck and the 3 cm hull' : '';
-    return `${what}${extra}, neighbourhood ${nb}${builtCache.drum && builtCache.drum.drum.n > 1 ? `, section ${walk.sec + 1}` : ''}`;
+    const what = zi >= 0 ? CT.zones[zi].name : CT.types[type].label.replace(/ \(.*\)$/, '');
+    const extra = type === 'view' ? `: glass underfoot, 5 cm thick on steel beams; you look straight down into space and the Earth goes by every ${fmt(60 / DR.spin_rpm, 0)} seconds. At the edge you see the layers: 25 cm of growing medium, the 2 cm deck and the ${fmt(DR.hull.outer_kg_m2 / 1.5 / 16, 0)} cm hull` : '';
+    return `${what}${extra}, neighbourhood ${nb}${builtCache[DKEY] && builtCache[DKEY].drum.n > 1 ? `, section ${walk.sec + 1}` : ''}`;
   }
   function walkBlocked(x, z) {
     if (z < 1.0 || z > CITY_W - 1.0) return true;           // the vault meets the floor here
@@ -1483,14 +1520,14 @@
   }
   function setWalk(on) {
     if (on === walk.on) return;
-    if (on && !(design && design.drum && builtCache.drum)) return;
+    if (on && !(design && design.drum && builtCache[DKEY])) return;
     if (on) {
       if (build.on) setBuild(false);
       setRide(false);
       viewBeforeWalk = { ...view };
-      setWarp(1);                              // strictly real time: 2 rpm, 1.4 m/s, the sky at its true pace
+      setWarp(1);                              // strictly real time: the true spin, 1.4 m/s, the sky at its true pace
       camera.fov = 70; camera.updateProjectionMatrix();   // a human field of view; 45 degrees feels like running
-      Object.assign(walk, { x: 1052, z: 44, sec: 0, yaw: 0, pitch: 0.05, place: '', h: 0, vh: 0, vx: 0 });   // on the promenade, facing along it
+      Object.assign(walk, { x: CITY_L * 0.7475, z: 44, sec: 0, yaw: 0, pitch: 0.05, place: '', h: 0, vh: 0, vx: 0 });   // on the promenade, facing along it
       view.r = 2;
     } else {
       if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -1500,7 +1537,7 @@
       walk.keys.clear();
     }
     walk.on = on;
-    if (builtCache.drum) builtCache.drum.parts.vault.meshes.forEach(m => { m.castShadow = on; });
+    if (builtCache[DKEY]) builtCache[DKEY].parts.vault.meshes.forEach(m => { m.castShadow = on; });
     if (!on) walk.eye = null;
     btnWalk.setAttribute('aria-pressed', String(on));
     document.body.classList.toggle('walking', on);
@@ -1558,7 +1595,7 @@
     if (place !== walk.place && now - walk.saidAt > 1200) { walk.place = place; walk.saidAt = now; srEl.textContent = place; }
   }
   function walkCamera() {                      // eye in the drum's turning frame, then turned with it
-    const d = builtCache.drum.drum, th = walk.x / d.R + spinAngle;
+    const d = builtCache[DKEY].drum, th = walk.x / d.R + spinAngle;
     const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
     const gt = CITY_TYPES[cityLayout().grid[cityLayout().cellAt(walk.x, walk.z)]];
     const ground = gt === 'view' ? 0.03 : GREEN.has(gt) ? 0.33 : 0.14;
@@ -1585,8 +1622,8 @@
   const okCls = b => (b ? 'ok' : 'warn');
   let metEl, lightEl;
   function landUse() {                        // shares of the city strip by group (station/city.json)
-    const tot = Object.values(CITY.areas_m2).reduce((x, y) => x + y, 0), g = {};
-    for (const [k, v] of Object.entries(CITY.areas_m2)) { const n = CITY.types[k].group; g[n] = (g[n] || 0) + v; }
+    const tot = Object.values(CT.areas_m2).reduce((x, y) => x + y, 0), g = {};
+    for (const [k, v] of Object.entries(CT.areas_m2)) { const n = CT.types[k].group; g[n] = (g[n] || 0) + v; }
     return Object.entries(g).map(([n, v]) => `${n.toLowerCase()} ${fmt(100 * v / tot, 0)} %`).join(' · ');
   }
   function renderSpecs() {
@@ -1603,7 +1640,7 @@
     <dt>Launches</dt><dd>1</dd>
     <dt>Crew aboard</dt><dd>${S.crew.aboard}</dd>`;
     } else if (design.drum) {
-      const d = builtCache.drum.drum, ha = v => `${fmt(v / 10000, 1)} ha`;
+      const d = builtCache[DKEY].drum, ha = v => `${fmt(v / 10000, 1)} ha`;
       rows = `
     <dt>Diameter</dt><dd>${fmt(2 * d.R, 0)} m</dd>
     <dt>Sections</dt><dd>${d.n} × ${DR.section_length_m} m = ${fmt(d.len, 0)} m long</dd>
@@ -1612,11 +1649,11 @@
     <dt>Comfort</dt><dd class="ok">fine for nearly all</dd>
     <dt>Floor per section</dt><dd>${fmt(2 * P * d.R, 0)} × ${DR.section_length_m} m = ${ha(d.sectionFloor)}</dd>
     <dt>Floor area</dt><dd>${ha(d.floorArea)}</dd>
-    <dt>People</dt><dd>${fmt(d.people, 0)} <small>(${fmt(CITY.population, 0)} per section, ${CITY.housing.homes} single-storey homes each)</small></dd>
+    <dt>People</dt><dd>${fmt(d.people, 0)} <small>(${fmt(CT.population, 0)} per section, ${CT.housing.homes} single-storey homes each)</small></dd>
     <dt>Land use</dt><dd><small>${landUse()}</small></dd>
-    <dt>Per person</dt><dd><small>${CITY.per_person.total_m2} m² of city, ${CITY.per_person.green_m2} m² green</small></dd>
-    <dt>Food grown inside</dt><dd><small>${fmt(100 * CITY.food.share_grown_here, 0)} % (allotments); the rest from a farm section</small></dd>
-    <dt>Roof</dt><dd><small>glass vault ${CITY.vault.span_m} m wide, ${DV.rise_m} m high; an inflated tension structure: main cables every ${DV.cable_spacing_m} m, no ribs, ${DV.pane_m[0]} × ${DV.pane_m[1]} m panes of ${DV.glass_mm} mm laminated glass in slim frames</small></dd>
+    <dt>Per person</dt><dd><small>${CT.per_person.total_m2} m² of city, ${CT.per_person.green_m2} m² green</small></dd>
+    <dt>Food grown inside</dt><dd><small>${fmt(100 * CT.food.share_grown_here, 0)} % (allotments); the rest from a farm section</small></dd>
+    <dt>Roof</dt><dd><small>glass vault ${CT.vault.span_m} m wide, ${DV.rise_m} m high; an inflated tension structure: main cables every ${DV.cable_spacing_m} m, no ribs, ${DV.pane_m[0]} × ${DV.pane_m[1]} m panes of ${DV.glass_mm} mm laminated glass in slim frames</small></dd>
     <dt>Air</dt><dd>${fmt(d.volume / 1e6, 1)} million m³, ${fmt(d.airT, 0)} t</dd>
     <dt>Atmosphere</dt><dd>${DR.atmosphere_kpa} kPa, 34 % O₂</dd>
     <dt>Floor speed</dt><dd>${fmt(d.rimSpeed, 1)} m/s</dd>
@@ -1624,7 +1661,7 @@
     <dt>Panels per section</dt><dd>${d.panelsAround} around × ${d.panelRings}; ${fmt(d.vaultPanels / d.n, 0)} vault panels</dd>
     <dt>Mass (est.)</dt><dd>${fmt(d.mass, 0)} t <small>(structure ${fmt(d.structure, 0)} t, of it glass vault ${fmt(d.vaultMass, 0)} t; city ${fmt(d.city, 0)} t; soil ${fmt(d.soil, 0)} t; trees ${fmt(d.trees, 0)} t)</small></dd>
     <dt>Launches</dt><dd>${fmt(d.launches, 0)} <small>(${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')})</small></dd>
-    <dt>Radiation shielding</dt><dd class="warn">not included (about ${CITY.vault.shield_target_t_m2} t/m² of water over the vault and under the floor, later)</dd>`;
+    <dt>Radiation shielding</dt><dd class="warn">not included (about ${CT.vault.shield_target_t_m2} t/m² of water over the vault and under the floor, later)</dd>`;
     } else {
       const rg = design.rg;
       const w = ringRpm * 2 * P / 60, gFloor = w * w * rg.floorR / 9.80665;
@@ -1649,11 +1686,11 @@
     const rg = design.rg;
     let opsHtml = '';
     if (design.drum) {                          // the drum: launches plus structure priced per kg
-      const d = builtCache.drum.drum, perKg = DR.structure_usd_per_kg[costScenario], cityKg = DR.city_usd_per_kg[costScenario], soilKg = DR.soil_usd_per_kg[costScenario];
+      const d = builtCache[DKEY].drum, perKg = DR.structure_usd_per_kg[costScenario], cityKg = DR.city_usd_per_kg[costScenario], soilKg = DR.soil_usd_per_kg[costScenario];
       const nTugs = DSHIPS * DTUGS_PER;
       const hw = d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug;
       const tot = d.launches * pr.launch + hw + (d.soil + d.trees) * 1000 * soilKg;
-      opsHtml = opsRows('drum', tot, hw);
+      opsHtml = opsRows(DKEY, tot, hw);
       rows += `
     <div class="sep"></div>
     <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
@@ -1692,13 +1729,19 @@
     }
     document.getElementById('specs').innerHTML = rows + opsHtml + `
     <div class="sep"></div>
-    <dt>Altitude</dt><dd>${S.orbit.altitude_km} km</dd>
-    <dt>Inclination</dt><dd>${S.orbit.inclination_deg}°</dd>
+    <dt>Orbit</dt><dd><small>${ORB.label}</small></dd>
+    <dt>Altitude</dt><dd>${ORB.altitude_km} km</dd>
+    <dt>Inclination</dt><dd>${ORB.inclination_deg}°</dd>
     <dt>Speed</dt><dd>${fmt(SPEED / 1000, 2)} km/s</dd>
     <dt>Period</dt><dd>${fmt(PERIOD / 60)} min</dd>
     ${designDragRow()}
-    <dt>Launch sites</dt><dd><small>Florida (LC-39A, SLC-37), north-east; Starbase Texas cannot reach ${LAUNCH.inclination_deg}° without flying over the US Gulf coast; Starbase Louisiana (2029+) south-east</small></dd>
-    <dt>Launch window</dt><dd><small>once a day per pad, ${fmt(WIN_PERIOD / 3600, 2)} h apart (the plane drifts ${fmt(-THREE.MathUtils.radToDeg(NODE_RATE) * 86400, 1)}°/day)</small></dd>
+    ${ORB_KEY === 'sso' ? `
+    <dt>Launch sites</dt><dd><small>southward only (the orbit is retrograde), on the descending pass: Florida's polar corridor south along the coast with a dogleg past Cuba (not yet approved for Starship), about ${ORB.payload_t} t; Starbase Louisiana (2029+) south over the Gulf, about ${ORB.payload_louisiana_t} t; ${ORB.pack_t} t packed per launch</small></dd>
+    <dt>Launch window</dt><dd><small>once a day per pad, ${fmt(WIN_PERIOD / 3600, 2)} h apart: the plane turns ${fmt(THREE.MathUtils.radToDeg(NODE_RATE) * 86400, 2)}°/day with the Sun, so the window comes at the same local time every day</small></dd>
+    <dt>Sunlight</dt><dd><small>${floorSunRow()}Sun ${fmt(90 - THREE.MathUtils.radToDeg(Math.abs(BETA)), 0)}° from the orbit normal today (8° at the equinoxes to 32° in June); Earth's shadow only ${ORB.eclipse.season}, up to ${ORB.eclipse.max_min} min per ${fmt(PERIOD / 60, 1)} min orbit</small></dd>
+    <dt>Radiation, debris</dt><dd class="warn"><small>higher at 700 km (closer to the inner belt, high latitudes); the 700-850 km band holds the most debris in low orbit</small></dd>` : `
+    <dt>Launch sites</dt><dd><small>Florida (LC-39A, SLC-37), north-east; Starbase Texas cannot reach ${ORB.inclination_deg}° without flying over the US Gulf coast; Starbase Louisiana (2029+) south-east</small></dd>
+    <dt>Launch window</dt><dd><small>once a day per pad, ${fmt(WIN_PERIOD / 3600, 2)} h apart (the plane drifts ${fmt(-THREE.MathUtils.radToDeg(NODE_RATE) * 86400, 1)}°/day)</small></dd>`}
     <dt>Mission time</dt><dd id="met">0:00:00</dd>
     <dt>Lighting</dt><dd id="light">-</dd>`;
     document.querySelectorAll('[data-cost]').forEach(bt => bt.addEventListener('click', () => { costScenario = bt.dataset.cost; costShown = ''; renderSpecs(); }));
@@ -1709,18 +1752,18 @@
   // ---------- long-term cost: a year of operations and the total over 10 and 30 years (costs.json "operations") ----------
   function opsOf(key, sc, buildUsd, hardwareUsd) {
     const O = COSTS.operations, so = O.scenarios[sc], pr = prices(sc);
-    const kind = key === 'module' ? 'module' : key === 'drum' ? 'drum' : 'ring';
+    const kind = key === 'module' ? 'module' : DESIGNS[key].drum ? 'drum' : 'ring';
     const dr = dragOfDesign(key);
-    const people = kind === 'module' ? O.people.module : kind === 'drum' ? CITY.population * builtCache.drum.drum.n
+    const people = kind === 'module' ? O.people.module : kind === 'drum' ? CT.population * builtCache[DKEY].drum.n
       : DESIGNS[key].rg.N * O.people.ring_per_module;
     const per = O.resupply_kg_per_person_year, food = Object.entries(per).find(([k]) => k.startsWith('food'))[1];
     const perPerson = Object.values(per).reduce((a, b) => a + b, 0) - (kind === 'drum' ? food * O.drum_food_grown_share : 0);
     const cargoKg = people * perPerson + dr.mass * O.spares_share_of_hardware_mass_per_year;
     const crewFlights = Math.max(O.min_crew_flights_per_year, Math.ceil(people * O.rotations_per_person_year[kind] / O.seats_per_flight));
-    const flights = Math.max(Math.ceil(cargoKg / COSTS.payload_per_launch_kg), crewFlights);
+    const flights = Math.max(Math.ceil(cargoKg / (ORB_KEY === 'leo' ? COSTS.payload_per_launch_kg : ORB.payload_t * 1000)), crewFlights);
     const reboostKg = rho => { const da = dragRate(dr.area, dr.mass, rho) * 365.25 * 86400, dv = SPEED * da / (2 * A);
       return dr.mass * (1 - Math.exp(-dv / SHIP_VE)); };
-    const reb = { quiet: reboostKg(O.density_kg_m3.quiet), mean: reboostKg(O.density_kg_m3.mean), active: reboostKg(O.density_kg_m3.active) };
+    const reb = { quiet: reboostKg(ORB.density_kg_m3.quiet), mean: reboostKg(ORB.density_kg_m3.mean), active: reboostKg(ORB.density_kg_m3.active) };
     const lines = {
       flights: flights * pr.launch,
       supplies: cargoKg * so.supplies_usd_per_kg,
@@ -1752,11 +1795,22 @@
     <dt><strong>Total over 30 years</strong></dt><dd><strong>${money(o.tco30)}</strong></dd>
     <dt>Per person-year</dt><dd>${money(o.perPersonYear)} <small>(30 years)</small></dd>`;
   }
+  // Sunlight on a drum's floor: it only gets in through the open end facing the
+  // Sun, at an angle a from the axis. Over a drum of length L the light that
+  // lands on the floor is about 2 R L sin(a) of sunshine (all of the open end,
+  // pi R^2 cos(a), once L tan(a) > 2 R), spread over the floor 2 pi R L.
+  function floorSunRow() {
+    if (!design || !design.drum || !builtCache[DKEY]) return '';
+    const d = builtCache[DKEY].drum, a = P / 2 - Math.abs(BETA);
+    const wm2 = 1361 * Math.min(Math.sin(a) / P, d.R * Math.cos(a) / (2 * d.len));
+    return `about ${fmt(wm2, 0)} W/m² of sunlight on the floor on average today (Earth's ground: about 180-200 W/m² averaged over day and night), low sun from the open end, each spot in sun half of every turn; `;
+  }
   function designDragRow() {                 // altitude lost to drag, for the design on show
     const key = Object.keys(DESIGNS).find(k => DESIGNS[k] === design);
-    if (!key || key === 'none' || (key === 'drum' && !builtCache.drum)) return '';
+    if (!key || key === 'none' || (DESIGNS[key].drum && !builtCache[DKEY])) return '';
     const d = dragOfDesign(key), r = dragRate(d.area, d.mass) * 86400;
-    return `<dt>Drag</dt><dd>${fmt(r, 0)} m/day lost <small>(${fmt(d.area, 0)} m² facing the flight, ${fmt(d.mass / 1000, 0)} t; ${fmt(r * 0.4, 0)}-${fmt(r * 4, 0)} m/day as the Sun varies)</small></dd>`;
+    const q = ORB.density_kg_m3, dg = r < 10 ? 2 : 0;
+    return `<dt>Drag</dt><dd>${fmt(r, dg)} m/day lost <small>(${fmt(d.area, 0)} m² facing the flight, ${fmt(d.mass / 1000, 0)} t; ${fmt(r * q.quiet / q.mean, dg)}-${fmt(r * q.active / q.mean, dg)} m/day as the Sun varies)</small></dd>`;
   }
   const srEl = document.getElementById('sr-status');
   // mission date: starts at the moment the page opened and runs with simulated
@@ -1788,7 +1842,12 @@
       `${fmt(RG.outerD, 0)} m ring · ${RG.launchTotal} launches · ${fmt(w * w * RG.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
     { const d1 = drumGeom(1);
       document.getElementById('facts-drum').textContent =
-        `${fmt(2 * d1.R, 0)} m drum · ${fmt(d1.g, 2)} g at ${DRUM.spin_rpm} rpm · ${fmt(d1.sectionFloor / 10000, 1)} ha per 100 m section`; }
+        `${fmt(2 * d1.R, 0)} m drum · ${fmt(d1.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d1.sectionFloor / 10000, 1)} ha per 100 m section`;
+      useDrum('drum5');
+      const d5 = drumGeom(1);
+      document.getElementById('facts-drum5').textContent =
+        `${fmt(2 * d5.R, 0)} m drum · ${fmt(d5.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d5.sectionFloor / 10000, 1)} ha per section · ${fmt(d5.launches, 0)} launches`;
+      useDrum('drum'); }
     document.getElementById('facts-ring2').textContent =
       `${fmt(RG3.outerD, 0)} m ring · ${RG3.launchTotal} launches · ${fmt(w * w * RG3.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
   }
@@ -2091,10 +2150,10 @@
   // about once a day per pad, and the plane drifts back ~5 deg/day (J2), so
   // the window comes ~24 min earlier each day. Times here are mission calendar
   // seconds; 0 is the first launch from LC-39A, which sets the plane.
-  const LI = THREE.MathUtils.degToRad(LAUNCH.inclination_deg);
-  const NODE_RATE = -1.5 * OMEGA * LAUNCH.j2 * (LAUNCH.earth_equatorial_radius_m / A) ** 2 * Math.cos(LI);
-  const WIN_RATE = LAUNCH.earth_rotation_rad_s - NODE_RATE;
-  const WIN_PERIOD = 2 * P / WIN_RATE;        // about 23 h 36 min
+  // (all per orbit: recomputed by setOrbit; in the sun-synchronous orbit the
+  // plane turns forward 0.9856 deg/day with the Sun and only southward
+  // launches on the descending pass can reach it)
+  let LI, NODE_RATE, WIN_RATE, WIN_PERIOD, U_REF, PADS;
   const SHIP = LAUNCH.starship, SHIP_VE = SHIP.isp_vac_s * G0;
   const nAt = altKm => Math.sqrt(MU / (RE + altKm * 1000) ** 3);
   const hohmann = (r1, r2) => { const at = (r1 + r2) / 2;
@@ -2102,14 +2161,21 @@
   const lonOnPlane = u => Math.atan2(Math.cos(LI) * Math.sin(u), Math.cos(u));      // longitude from the node at argument of latitude u
   const uOverPad = (latDeg, pass) => { const s = Math.asin(Math.sin(THREE.MathUtils.degToRad(latDeg)) / Math.sin(LI)); return pass === 'ascending' ? s : P - s; };
   const wrap2P = x => ((x % (2 * P)) + 2 * P) % (2 * P);
-  const REF_PAD = LAUNCH.sites.florida.pads[0], U_REF = uOverPad(REF_PAD.lat_deg, 'ascending');
+  const REF_PAD = LAUNCH.sites.florida.pads[0];
   const DR_ANG = THREE.MathUtils.degToRad(LAUNCH.insertion_downrange_deg);
   function padInfo(siteKey, pad) {
-    const site = LAUNCH.sites[siteKey], u = uOverPad(pad.lat_deg, site.pass);
+    const site = LAUNCH.sites[siteKey], u = uOverPad(pad.lat_deg, ORB.passes[siteKey]);
     const off = THREE.MathUtils.degToRad(pad.lon_deg - REF_PAD.lon_deg) + lonOnPlane(U_REF) - lonOnPlane(u);
     return { siteKey, site, pad, name: pad.name, u, t0: (wrap2P(-off + P) - P) / WIN_RATE };   // its window on day 0, within half a day of the first launch
   }
-  const PADS = { fl: LAUNCH.sites.florida.pads.map(p => padInfo('florida', p)), la: padInfo('louisiana', LAUNCH.sites.louisiana.pads[0]) };
+  onOrbit(() => {
+    LI = THREE.MathUtils.degToRad(ORB.inclination_deg);
+    NODE_RATE = -1.5 * OMEGA * LAUNCH.j2 * (LAUNCH.earth_equatorial_radius_m / A) ** 2 * Math.cos(LI);
+    WIN_RATE = LAUNCH.earth_rotation_rad_s - NODE_RATE;
+    WIN_PERIOD = 2 * P / WIN_RATE;              // about 23 h 36 min at 51.6 deg, 23 h 56 min in the sun-synchronous orbit
+    U_REF = uOverPad(REF_PAD.lat_deg, ORB.passes.florida);
+    PADS = { fl: LAUNCH.sites.florida.pads.map(p => padInfo('florida', p)), la: padInfo('louisiana', LAUNCH.sites.louisiana.pads[0]) };
+  });
   const hash01 = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   // window k of a site is lost to weather (seeded, so every replay is the same); the first launch is never scrubbed
   const scrubbed = (siteNo, k, p) => k > 0 && hash01(siteNo + 7, k) < p;
@@ -2181,10 +2247,10 @@
   }
   const nextWindowAfter = (pi, c) => pi.t0 + Math.ceil((c - pi.t0) / WIN_PERIOD) * WIN_PERIOD;
   // atmospheric drag: altitude lost per second = sqrt(mu a) rho Cd A/m
-  const dragRate = (areaM2, massKg, rho = LAUNCH.drag.density_kg_m3) => Math.sqrt(MU * A) * rho * LAUNCH.drag.cd * areaM2 / massKg;
+  const dragRate = (areaM2, massKg, rho = ORB.density_kg_m3.mean) => Math.sqrt(MU * A) * rho * LAUNCH.drag.cd * areaM2 / massKg;
   function dragOfDesign(key) {                 // frontal area along the flight direction (+x) and mass of the finished design
     if (key === 'module') return { area: (totalLength * 2 * H.outer_radius_m + P * H.outer_radius_m ** 2) / 2, mass: dryMass * 1000 };
-    if (key === 'drum') { const d = builtCache.drum.drum; return { area: 2 * d.R * d.len, mass: d.mass * 1000 }; }
+    if (DESIGNS[key].drum) { const d = builtCache[DKEY].drum; return { area: 2 * d.R * d.len, mass: d.mass * 1000 }; }
     const rg = DESIGNS[key].rg;
     return { area: rg.outerD * 2 * H.outer_radius_m + 2 * rg.floorR * 2 * RING.spoke_radius_m, mass: rg.mass * 1000 };
   }
@@ -2194,7 +2260,7 @@
     return { boosts, at,
       reboostIfLow(c, stackKg) {
         const h = at(c);
-        if (h > LAUNCH.drag.reboost_below_km * 1000) return null;
+        if (h > ORB.reboost_below_km * 1000) return null;
         const dv = SPEED * (ALT - h) / (2 * A);            // two small burns, Hohmann
         const b = { c, from: h, dv, kg: stackKg * (1 - Math.exp(-dv / SHIP_VE)) };
         boosts.push(b); boosts.sort((x, y) => x.c - y.c);
@@ -2245,7 +2311,7 @@
     const from = `${f.slot.padName}`, scr = f.slot.scrubs ? `, after ${f.slot.scrubs} weather scrub${f.slot.scrubs > 1 ? 's' : ''}` : '';
     if (c < f.tL) return `Starship ${n} launches from ${from} at ${fmtUTC(f.tL)}${scr}, then ${fmtH(f.phasingS)} of phasing`;
     if (c < f.tIns) return `Starship ${n} climbing from ${from}`;
-    return `Starship ${n} launched from ${from} at ${fmtUTC(f.tL)}, ${f.phasingS ? `${fmtH(f.phasingS)} of phasing from ${Math.round(f.hp)} km` : 'raising its orbit to 400 km'}`;
+    return `Starship ${n} launched from ${from} at ${fmtUTC(f.tL)}, ${f.phasingS ? `${fmtH(f.phasingS)} of phasing from ${Math.round(f.hp)} km` : `raising its orbit to ${ORB.altitude_km} km`}`;
   }
 
   function makeTimeline(key, built) {
@@ -2586,7 +2652,7 @@
       const kg = t < L.tDocked ? pr.at2km + (pr.dock - pr.at2km) * clamp01((t - L.t0) / ARRIVE)
         : L.reboost && t < L.tDocked + 600 + 900 ? pr.dock - (pr.dock - pr.undock) * clamp01((t - L.tDocked - 600) / 900) : pr.undock;
       shipProp = { kg, max: pr.ins, keep: pr.keep };
-      if (L.reboost && t >= L.tDocked + 600 && t < L.tDocked + 1500) shipLabel = `docked Starship reboosting the station from ${fmt(L.reboost.from / 1000, 1)} km to 400 km (drag)`;
+      if (L.reboost && t >= L.tDocked + 600 && t < L.tDocked + 1500) shipLabel = `docked Starship reboosting the station from ${fmt(L.reboost.from / 1000, 1)} km to ${ORB.altitude_km} km (drag)`;
       S1.ship.matrix.copy(pose.setPosition(p));
       S1.plume.material.opacity = 0.85 * plume;
       S1.plume.visible = plume > 0.01;
@@ -2778,7 +2844,7 @@
     // can be parked at the berths at once; a ship with no free berth holds 2 km out.
     const plan = makeLaunchPlan(build.sites, build.cadence);
     const flights = launches.map((L, n) => flightOf(plan.take(0), n === 0)).sort((a, b) => a.tArr - b.tArr);
-    const drag = dragOfDesign('drum'), alt = makeAltitude(dragRate(drag.area, drag.mass));
+    const drag = dragOfDesign(DKEY), alt = makeAltitude(dragRate(drag.area, drag.mass));
     const ships = [], holds = [], bps = [{ t: 0, c: flights[0].tArr }];
     const calOf = t => {
       let k = bps.length - 1;
@@ -2841,7 +2907,7 @@
     return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tPlant, total, placed, costEv: [] };
   }
   function setupDrumBuild() {
-    const built = builtCache.drum;
+    const built = builtCache[DKEY];
     if (!built.buildRoot) {
       const root = new THREE.Group();
       built.ships = [...Array(DSHIPS).keys()].map(() => { const S1 = buildMergedShip(); root.add(S1.ship); return S1; });
@@ -2857,7 +2923,7 @@
       const pt = built.parts[type];
       setPartOrder(pt, tl.items.filter(it => it.type === type).sort((a, b) => a.placedAt - b.placedAt).map(it => it.i));
     }
-    build.key = 'drum'; build.drum = true; build.tl = tl;
+    build.key = DKEY; build.drum = true; build.tl = tl;
     slider.max = String(Math.ceil(tl.total / 10));
   }
   function bezier(a, c, b, u) {
@@ -2865,13 +2931,13 @@
     return new THREE.Vector3().copy(a).multiplyScalar(v * v).addScaledVector(c, 2 * v * u).addScaledVector(b, u * u);
   }
   function drumStateAt(t) {
-    const tl = build.tl, built = builtCache.drum, d = built.drum;
+    const tl = build.tl, built = builtCache[DKEY], d = built.drum;
     const count = arr => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= t) lo = m + 1; else hi = m; } return lo; };
     const counts = {};
     for (const type of [...built.order, 'tree']) { counts[type] = count(tl.placed[type]); built.parts[type].meshes.forEach(im => { im.count = counts[type]; }); }
     built.person.visible = t >= tl.tPress;
     built.parts.soil.mat.userData.uGreen.value = clamp01((t - tl.tPlant) / (PLANT * 0.9));     // lawns sown with the trees
-    { const w = DRUM.spin_rpm * 2 * P / 60, u = (t - tl.tSpin) / DSPINUP;
+    { const w = DR.spin_rpm * 2 * P / 60, u = (t - tl.tSpin) / DSPINUP;
       ringSpin.rotation.z = spinAngle = t < tl.tSpin ? 0 : u < 1 ? w * DSPINUP * u * u / 2 : w * DSPINUP / 2 + w * (t - tl.tPlant); }
     // Starships: each arrives alone from its own launch window
     built.ships.forEach(S1 => { S1.ship.visible = false; });
@@ -2948,10 +3014,10 @@
     // label
     const N = type => tl.placed[type].length;
     let phase;
-    if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, 1.0 g at 2 rpm`;
+    if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, ${fmt(d.g, 1)} g at ${DR.spin_rpm} rpm`;
     else if (t >= tl.tPlant) phase = `planting trees and sowing lawns ${counts.tree}/${N('tree')}`;
-    else if (t >= tl.tSpin) phase = 'spinning up to 2 rpm';
-    else if (t >= tl.tPress) phase = `pressurising the vaults to ${DRUM.atmosphere_kpa} kPa`;
+    else if (t >= tl.tSpin) phase = `spinning up to ${DR.spin_rpm} rpm`;
+    else if (t >= tl.tPress) phase = `pressurising the vaults to ${DR.atmosphere_kpa} kPa`;
     else if (counts.hub < N('hub')) phase = `hub ${counts.hub}/${N('hub')}`;
     else if (counts.spoke < N('spoke')) phase = `lift shafts ${counts.spoke}/${N('spoke')}`;
     else if (counts.floor < N('floor')) phase = `floor panels ${counts.floor}/${N('floor')}`;
@@ -2989,7 +3055,7 @@
   const bbCost = document.getElementById('bb-cost');
   const bbCostVal = bbCost.querySelector('.fuel-val'), bbCostFill = bbCost.querySelector('.fuel-fill');
   let designKey = null, dragging = false, lastLaunchSaid = '', drumFrame = 0;
-  const BUILD_VIEW = { drum: { r: 1300, az: 0.55, el: 0.35 }, ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
+  const BUILD_VIEW = { drum: { r: 1300, az: 0.55, el: 0.35 }, drum5: { r: 3600, az: 0.55, el: 0.35 }, ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
   const cadBtns = [...document.querySelectorAll('[data-cadence]')];
   function replan() {                          // re-plan, keeping the same point of the build
@@ -3129,7 +3195,7 @@
   const adapt = { start: 0, frames: 0, trial: null, lockedUntil: 0 };
   const perf = { fps: 0, pixelRatio };
   window.__stationPerf = perf;
-  perf.parts = () => builtCache.drum && builtCache.drum.parts;   // for checks: toggle drum parts to profile them
+  perf.parts = () => builtCache[DKEY] && builtCache[DKEY].parts;   // for checks: toggle drum parts to profile them
   perf.walk = () => walk;                                          // for checks: place the walker
   perf.view = () => view;                                          // for checks: point the camera
   perf.sun = () => sun;
@@ -3180,7 +3246,7 @@
     if (design === DESIGNS.none) view.az += dt * 0.03;   // slow drift behind the menu
     if (build.on) buildFrame(dt);
     if (ringSpin && (!build.on || build.t >= build.tl.total)) {   // spin is shown in real time, independent of the orbit time warp
-      spinAngle += dt * (design.drum ? DRUM.spin_rpm : ringRpm) * 2 * P / 60;
+      spinAngle += dt * (design.drum ? DR.spin_rpm : ringRpm) * 2 * P / 60;
       ringSpin.rotation.z = spinAngle;
       shadowDirty = true;
     }
@@ -3197,6 +3263,8 @@
     // inertial things turn at -omega about the orbit normal in the station frame
     const ang = -OMEGA * simT + P * 0.62;
     qOrbit.setFromAxisAngle(zAxis, ang);
+    BETA = betaOn(missionStart + 1000 * (build.on ? build.tl.cal(build.t) : missionT));   // the season (sun-synchronous orbit)
+    sunDir0.set(Math.cos(BETA), 0, Math.sin(BETA));
     earth.quaternion.copy(qOrbit).multiply(tilt);
     sunDir.copy(sunDir0).applyQuaternion(qOrbit);
     earthUniforms.sunDir.value.copy(sunDir);
@@ -3235,11 +3303,11 @@
 
     // camera
     const ce = Math.cos(view.el);
-    if (walk.on && design.drum && builtCache.drum) {
+    if (walk.on && design.drum && builtCache[DKEY]) {
       stepWalk(Math.min(0.1, rawMs / 1000));
       walkCamera();
     } else if (ride && ringSpin && design.drum) {        // standing on the promenade, looking along the street
-      const d = builtCache.drum.drum, th = spinAngle - P / 2;
+      const d = builtCache[DKEY].drum, th = spinAngle - P / 2;
       const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
       const eye = out.clone().multiplyScalar(d.R - 1.8).addScaledVector(tan, -3).setZ(-d.len / 2 + 44);
       const dir = tan.clone().multiplyScalar(Math.cos(view.az) * Math.cos(view.el))

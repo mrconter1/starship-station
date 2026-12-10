@@ -1,7 +1,7 @@
 {
   "name": "Gravity drum, 1 rpm",
-  "status": "A 1.4 km drum turning once a minute: 0.8 g, single-storey city under a 50 m glass vault, open end toward the Sun",
-  "radius_m": 715,
+  "status": "A 1.3 km drum turning once a minute: 0.75 g, single-storey city under a glass vault, open end toward the Sun",
+  "radius_m": 671,
   "spin_rpm": 1,
   "section_length_m": 100,
   "sections_options": [
@@ -14,7 +14,7 @@
   "atmosphere_kpa": 56.5,
   "hull": {
     "material": "carbon-fibre composite, allowable stress 500 MPa",
-    "outer_kg_m2": 207,
+    "outer_kg_m2": 193,
     "floor_deck_kg_m2": 20
   },
   "spoke_radius_m": 2.5,
@@ -26,9 +26,9 @@
     "realistic": 5000
   },
   "basis": {
-    "radius": "0.8 g at 1 rpm needs r = 0.8 g / w^2 = 715 m. One turn a minute is below what almost anyone notices; the floor moves at 75 m/s.",
+    "radius": "0.75 g at 1 rpm needs r = g / w^2 = 671 m. One turn a minute is below what almost anyone notices; the floor moves at 70 m/s.",
     "habitat": "Like design 4: each 100 m section a single-storey city (station/city5.json, 18 neighbourhoods round a 4.5 km street) under its own glass vault, here a half circle 50 m high: for a given span a half circle has the smallest radius, so the least cable tension (p x r = 56.5 kPa x 50 m = 2.8 MN per metre, against 3.2 for the 30 m vault). It is not the lightest: the arch is 157 m long against 122 m, so 29 % more glass, which dominates the mass. Six lift shafts per end per section, one on every third neighbourhood.",
-    "hull": "Hoop tension in the floor = p r + q g r with q = 333 kg/m2 of city, soil and vault weight carried by the floor: 56.5 kPa x 715 m + 333 x 7.85 x 715 = 42.3 MN per metre. Carbon composite at 500 MPa, less its own spin load (rho v^2 = 9 MPa): 8.6 cm, 138 kg/m2, x1.5 for stiffeners, liner and insulation = 207 kg/m2, plus a 20 kg/m2 deck. (p r assumes the floor alone holds the air pressure round the drum, like design 4. Shaping the floor as a shallow arch across the strip, so floor and vault form one closed tube, would cut the pressure part to p x tube area per section, about 2.2 MN per metre: a later optimisation.)",
+    "hull": "Hoop tension in the floor = p r + q g r with q = 333 kg/m2 carried by the floor (121 of city, soil and terraces, 212 of vault): 56.5 kPa x 671 m + 333 x 7.35 x 671 = 39.6 MN per metre. Carbon composite at 500 MPa, less its own spin load (rho v^2 = 8 MPa): 8.0 cm, 129 kg/m2, x1.5 for stiffeners, liner and insulation = 193 kg/m2, plus a 20 kg/m2 deck. (p r assumes the floor alone holds the air pressure round the drum, like design 4. Shaping the floor as a shallow arch across the drum, so floor and vault form one closed tube, would cut the pressure part to p x tube area: a later optimisation.)",
     "orbit": "Dawn-dusk sun-synchronous orbit, 700 km (station/launch.json \"sso\"): the open ends face along the axis, 8 to 32 degrees from the Sun, sunlight nearly all year; 40 t per launch.",
     "atmosphere": "56.5 kPa, NASA's 'exploration atmosphere' (34 % oxygen), lowers the hull load.",
     "vault": "An inflated tension structure: the air pushes the glass outward with 56.5 kPa (5.8 t on every m2), while spin gravity on 125 kg/m2 of glass pulls back with only about 1.1 kPa, so nothing in the vault is in compression across the arch and it needs no ribs. Across the arch (radius 56.7 m) the load is p*r = 3.2 MN per metre; main cables every 8 m round the drum each carry about 26 MN: 15 cm of carbon or aramid fibre at 1.5 GPa working stress (about 4 kg/m2 of vault with fittings). Around the drum the vault is curved the other way and carries almost nothing; light ties and the pane frames hold it in shape. The panes are 4 x 4 m of laminated, chemically strengthened glass, 50 mm thick (plate bending, sigma = 0.29 p b^2 / t^2 with 100 MPa allowed: 125 kg/m2), in slim frames with gaskets (about 6 kg/m2). Smaller panes would be lighter (1 x 2 m: 26 mm, 66 kg/m2) but need a dense grid.",
@@ -49,9 +49,13 @@
     "glass_mm": 50,
     "glass_kg_m2": 125,
     "frames_kg_m2": 6,
-    "cables_kg_m2": 4,
-    "cable_diameter_m": 0.15,
-    "panels_per_launch": 3
+    "cables_kg_m2": 3.8,
+    "cable_diameter_m": 0.139,
+    "panels_per_launch": 3,
+    "span_m": 100,
+    "radius_m": 50.0,
+    "arc_m": 157.1,
+    "cable_tension_MN_per_m": 2.83
   },
   "city": {
     "house_kg_per_m2_floor": 200,
@@ -82,5 +86,7 @@
     "realistic": 5
   },
   "orbit": "sso",
-  "neighbourhoods": 18
+  "neighbourhoods": 18,
+  "gravity_g": 0.75,
+  "city_load_kg_m2": 121
 }

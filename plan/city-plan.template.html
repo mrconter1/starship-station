@@ -8,21 +8,21 @@
 :root {
   --bg: #f6f5f1; --fg: #1d2125; --muted: #5d646b; --card: #ffffff; --line: #d9d6cd;
   --park: #8fc07a; --lawn: #a9d18e; --allot: #c8b866; --housing: #e6c9a8; --house: #b0703f;
-  --centre: #e59a8a; --utility: #9aa6b8; --path: #f1ece0; --plaza: #e9dfc9; --service: #c3c0b8;
+  --centre: #e59a8a; --utility: #9aa6b8; --path: #f1ece0; --plaza: #e9dfc9; --service: #c3c0b8; --view: #7fb7d9;
   --tree: #3f7a39; --spoke: #2e5fa8; --label: #1d2125; --wall: #6a6f75; --glass: #7fb7d9;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #15181b; --fg: #e8e6e1; --muted: #a2a8ae; --card: #1e2226; --line: #33383d;
     --park: #4f7a43; --lawn: #5d8a4c; --allot: #857a3f; --housing: #7d6a55; --house: #c48a5a;
-    --centre: #9e5c50; --utility: #5d6878; --path: #4a4740; --plaza: #5a5445; --service: #3c3b37;
+    --centre: #9e5c50; --utility: #5d6878; --path: #4a4740; --plaza: #5a5445; --service: #3c3b37; --view: #3f6f8f;
     --tree: #2a5426; --spoke: #79a6e8; --label: #f2efe8; --wall: #9aa0a6; --glass: #5f9cc2;
   }
 }
 :root[data-theme="dark"] {
   --bg: #15181b; --fg: #e8e6e1; --muted: #a2a8ae; --card: #1e2226; --line: #33383d;
   --park: #4f7a43; --lawn: #5d8a4c; --allot: #857a3f; --housing: #7d6a55; --house: #c48a5a;
-  --centre: #9e5c50; --utility: #5d6878; --path: #4a4740; --plaza: #5a5445; --service: #3c3b37;
+  --centre: #9e5c50; --utility: #5d6878; --path: #4a4740; --plaza: #5a5445; --service: #3c3b37; --view: #3f6f8f;
   --tree: #2a5426; --spoke: #79a6e8; --label: #f2efe8; --wall: #9aa0a6; --glass: #5f9cc2;
 }
 * { box-sizing: border-box; }
@@ -100,7 +100,7 @@ const CITY = /*CITY*/null;
   const $ = id => document.getElementById(id);
   const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
   const total = c.strip.area_m2, pct = v => 100 * v / total;
-  const green = c.areas_m2.park + c.areas_m2.lawn;
+  const green = c.areas_m2.park + c.areas_m2.lawn + (c.areas_m2.view || 0);
   const g = c.groups = {};
   for (const k in c.areas_m2) { const grp = c.types[k].group; g[grp] = (g[grp] || 0) + c.areas_m2[k]; }
 
@@ -116,7 +116,7 @@ const CITY = /*CITY*/null;
   $('stats').innerHTML = stats.map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
 
   const col = t => `var(--${t === 'lawn' ? 'lawn' : t})`;
-  const order = ['park', 'lawn', 'allot', 'housing', 'centre', 'utility', 'path', 'plaza', 'service'];
+  const order = ['park', 'lawn', 'allot', 'housing', 'centre', 'utility', 'path', 'plaza', 'service', 'view'];
   $('legend').innerHTML = order.map(t => `<span><i style="background:${col(t)}"></i>${c.types[t].label}</span>`).join('') +
     `<span><i style="background:var(--house)"></i>Houses (one storey)</span><span><i style="background:var(--tree);border-radius:50%"></i>Trees</span><span><i style="background:var(--spoke);border-radius:50%"></i>Spoke lift landing</span>`;
 
@@ -151,7 +151,7 @@ const CITY = /*CITY*/null;
       t.setAttribute('transform', `rotate(-90 ${X(x)} ${Y(W / 2)})`);
     }
   }
-  const desc = `Top-down plan of a strip ${fmt(L)} metres long and ${W} metres wide. Down the middle runs a 16 metre promenade with a tree lawn. Along both long edges run 4 metre service lanes against the end walls. Six neighbourhoods of ${fmt(c.layout.neighbourhood_length_m)} metres repeat along the strip, each centred on a spoke avenue with lift plazas at both edges, and separated by green lanes. In each neighbourhood, the north band has row houses, a utility block next to the lift plaza and a large park; the south band has row houses, the neighbourhood centre, more row houses, a pocket park and allotments.`;
+  const desc = `Top-down plan of a strip ${fmt(L)} metres long and ${W} metres wide. Down the middle runs a 16 metre promenade with a tree lawn. Along both long edges run 4 metre service lanes against the end walls. Six neighbourhoods of ${fmt(c.layout.neighbourhood_length_m)} metres repeat along the strip, each centred on a spoke avenue with lift plazas at both edges, and separated by green lanes. In each neighbourhood, the north band has houses, a utility block next to the lift plaza, a park and more houses; the south band has houses, the neighbourhood centre, more houses, a pocket park and allotments. Each street has its own style of one-storey house: terraces, row houses, semi-detached pairs or detached houses. In the first neighbourhood's park a glass floor panel looks straight down into space.`;
 
   // overview: four rows
   const ov = $('overview'), rows = 4, rowL = L / rows, ovS = 1000 / rowL, ovH = W * ovS;
@@ -204,17 +204,17 @@ const CITY = /*CITY*/null;
   tl(VX(W / 2) + 6, VY(v.rise_m / 2), `${v.rise_m} m`, 'start');
   tl(VX(W / 2), fy + 18, `${v.span_m} m between end walls (floor = the drum's rim)`);
   tl(VX(c.layout.spoke_inset_from_end_wall_m) + 14, VY(v.height_at_spoke_m) - 6, `spoke lift, glass ${v.height_at_spoke_m} m up`, 'start');
-  $('vault-text').textContent = `A circular arch, ${v.span_m} m wide, ${v.rise_m} m high, radius ${v.radius_m} m, running all the way round the drum. The air pulls on it with ${v.tension_MN_per_m} MN per metre, a quarter of the ${v.hull_tension_MN_per_m} MN per metre in the drum's rim, so carbon-fibre ribs every ${v.rib_spacing_m} m and a cable net carry the load and the glass panes (${v.pane_m[0]} by ${v.pane_m[1]} m, 26 mm laminated glass) only span the cable mesh. It holds about ${fmt(v.volume_m3 / 1e6, 1)} million m³ and ${fmt(v.air_t)} t of air, against ${fmt(v.annulus20_volume_m3 / 1e6, 1)} million m³ and ${fmt(v.annulus20_air_t)} t for today's 20 m high habitat: about ${fmt(100 * (v.air_t / v.annulus20_air_t - 1))} % more air for a sky ${v.rise_m} m high instead of a ceiling at 20 m. Glass stops almost no cosmic radiation; the shielding (about ${v.shield_target_t_m2} t per m², the Stanford torus figure, for example water) comes later, and then sunlight arrives by mirrors.`;
+  $('vault-text').textContent = `A circular arch, ${v.span_m} m wide, ${v.rise_m} m high, radius ${v.radius_m} m, running all the way round the drum. The air pulls on it with ${v.tension_MN_per_m} MN per metre, a quarter of the ${v.hull_tension_MN_per_m} MN per metre in the drum's rim, but it is an inflated tension structure: the air pushes the glass outward far harder than spin gravity pulls it back (about 1 kPa), so it needs no ribs, only main cables every ${v.cable_spacing_m} m running across the arch and slim frames with gaskets round ${v.pane_m[0]} by ${v.pane_m[1]} m panes of ${v.glass_mm} mm laminated glass. It holds about ${fmt(v.volume_m3 / 1e6, 1)} million m³ and ${fmt(v.air_t)} t of air, against ${fmt(v.annulus20_volume_m3 / 1e6, 1)} million m³ and ${fmt(v.annulus20_air_t)} t for today's 20 m high habitat: about ${fmt(100 * (v.air_t / v.annulus20_air_t - 1))} % more air for a sky ${v.rise_m} m high instead of a ceiling at 20 m. Glass stops almost no cosmic radiation; the shielding (about ${v.shield_target_t_m2} t per m², the Stanford torus figure, for example water) comes later. Water is clear, so a water layer held between two glass skins can shield the city and still let the sunlight straight through; no mirrors.`;
 
   // one neighbourhood in words
   const nl = c.layout.neighbourhood_length_m;
   $('neigh').innerHTML = `<p>Each neighbourhood is ${fmt(nl, 1)} m long and centred on one pair of spokes. Going along the circumference:</p><ul>
     <li><b>Green lane</b>, ${c.layout.green_lane_m} m, between neighbourhoods, crossing the whole width.</li>
-    <li><b>North band</b> (${c.layout.band_depth_m} m deep, between the service lane and the promenade): row houses, then a utility block beside the lift plaza (freight comes down the spokes straight into it), then across the spoke avenue a large park of about ${fmt(110 * 38 / 1000, 1)} thousand m².</li>
+    <li><b>North band</b> (${c.layout.band_depth_m} m deep, between the service lane and the promenade): houses, then a utility block beside the lift plaza (freight comes down the spokes straight into it), then across the spoke avenue a park of about ${fmt(44 * 38 / 1000, 1)} thousand m², then houses again up to the green lane.</li>
     <li><b>Spoke avenue</b>, ${c.layout.spoke_avenue_m} m, crossing from one lift plaza (${c.layout.lift_plaza_m[0]} by ${c.layout.lift_plaza_m[1]} m) to the other; cross streets fall every ${fmt(c.layout.cross_street_spacing_m)} m (avenue, lane, avenue...).</li>
     <li><b>Promenade</b>, ${c.layout.promenade_m} m: two 4 m paths with an ${c.layout.promenade_lawn_m} m tree lawn between, all the way round the drum (${fmt(L)} m, a 20 minute walk).</li>
-    <li><b>South band</b>: row houses, the neighbourhood centre by the avenue (each of the six has a different job: market, school, clinic, library, preschool, workshops and offices), more row houses, a pocket park, and allotments.</li>
-    <li><b>Homes</b>: ${c.housing.type}, ${fmt(c.housing.floor_m2)} m² on one floor, two rows back to back with a 4 m garden lane between their courtyards; fronts face the street. ${fmt(c.housing.homes)} homes, about ${c.housing.people_per_home} people each.</li>
+    <li><b>South band</b>: houses, the neighbourhood centre by the avenue (each of the six has a different job: market, school, clinic, library, preschool, workshops and offices), more houses, a pocket park, and allotments.</li>
+    <li><b>Homes</b>: ${c.housing.type} (${Object.entries(c.housing.styles).map(([k, v]) => `${v} ${k}`).join(', ')}), on average ${fmt(c.housing.floor_m2)} m² on one floor, two rows back to back with a 4 m garden lane between their courtyards; fronts face the street. Walls 3.6 m high outside, rooms 2.7 m high, doors 2.1 m. ${fmt(c.housing.homes)} homes, about ${c.housing.people_per_home} people each.</li>
     <li>No cars: walking, bikes and small electric carts on the service lanes.</li></ul>`;
 
   // why
@@ -223,10 +223,12 @@ const CITY = /*CITY*/null;
     `Food: the allotments (${fmt(c.food.allotments_m2)} m²) grow about ${fmt(100 * c.food.share_grown_here)} % of the food for this section at ${c.food.m2_per_person_for_full_diet} m² per person (SP-413 intensive farming). ${c.food.note}`,
     'Promenade down the middle: everyone is at most about 40 m from it, and it is the one continuous route round the whole drum; trees in two rows give shade and a skyline that curves up out of sight in both directions.',
     'Spokes set the grid: the lift shafts land 6 m in from each end wall, so plazas, freight and utilities cluster there, and each neighbourhood is centred on its own pair of lifts.',
-    'Every neighbourhood has a large park of about 4,200 m², a square and a pocket park, so walking along the promenade you are never more than about 120 m from open green.',
+    'Every neighbourhood has a park of about 1,700 m² by its lifts, a square and a pocket park, and the promenade lawn runs past every street, so you are never more than about 60 m from open green; still, most of the land is town: houses, centres and streets.',
+    'Glass floor viewpoint: one 8 x 16.7 m hull panel in the first park is glass, in a frame of steel beams; you look straight down through the floor and see space and the Earth turning past every 30 seconds. Around its edge the layers show: 30 cm of growing medium, the 2 cm deck and the 3 cm hull. A water shield would later add about 4.5 m here.',
     'Utilities sit against the end walls where the pipes, air ducts and freight lifts already are, away from the quiet middle.',
     'Vault rather than a flat glass ceiling: air pressure pushes outward everywhere, and a curved shell carries that as tension. A flat ceiling 100 m wide cannot hold 56.5 kPa (5.7 tonnes on every square metre) without enormous beams.',
   ];
+  why.unshift(`Sized from how much room people have in real towns, not from a guess per house: ${fmt(c.population)} people is the homes' total floor area (${fmt(c.housing.homes)} homes) divided by ${c.per_person.home_floor_m2} m² of living floor per person, the Swedish average. Space per person here, against real figures:<ul>${c.space_per_person.map(b => `<li><b>${b.what}</b>: ${b.here_m2_per_person != null ? `${b.here_m2_per_person} m² per person` : `${b.here_share_pct} % of the land`} here; ${b.benchmark} (${b.source}).</li>`).join('')}</ul>Every neighbourhood square has a corner shop and café; the first neighbourhood has the shopping street (a small mall with groceries and a pharmacy).`);
   $('why').innerHTML = why.map(s => `<li>${s}</li>`).join('');
   $('sources').textContent = 'Sources: NASA SP-413, Space Settlements: A Design Study (1977), for the settlement density, farming area per person and shielding mass; station/drum.json for the drum. Plan data: station/city.json, generated by plan/make_city.py.';
 })();

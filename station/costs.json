@@ -66,7 +66,7 @@
     "people": {
       "module": 4,
       "ring_per_module": 4,
-      "drum_per_section": 610
+      "drum_per_section": 690
     },
     "resupply_kg_per_person_year": {
       "food (2.39 kg/day packaged)": 870,
@@ -116,7 +116,7 @@
     },
     "basis": {
       "anchor": "The ISS costs NASA $3-4 B a year to operate (NASA OIG), about half of it crew and cargo transport (~$1.7 B), for a crew of about 7 and ~$100 B of hardware. That is ~2.5-3 % of hardware value a year before transport, which anchors the realistic maintenance share.",
-      "people": "Assumed crews: 4 in the single module (Haven-1 class stays, but with ~10x its volume), 4 per ring module (about 120 m3 each, long stays in gravity), and 610 residents per drum section from the city plan (station/city.json).",
+      "people": "Assumed crews: 4 in the single module (Haven-1 class stays, but with ~10x its volume), 4 per ring module (about 120 m3 each, long stays in gravity), and 690 residents per drum section from the city plan (station/city.json).",
       "resupply": "Per person and year, from NASA's Life Support Baseline Values (BVAD): 2.39 kg of packaged food a day (870 kg), water and oxygen make-up with ISS-like 98 % water recovery and partial CO2 reduction (300 kg), nitrogen and leak make-up (100 kg), crew provisions (300 kg), small spares (400 kg): about 2 t. The drum grows a third of its food (city plan). Larger spares: 0.5 % of the hardware mass a year.",
       "flights": "Cargo flights carry 100 t; crew rotate every 6 months on the rings and the module (at least 2 flights a year), every 2 years on the drum, 40 seats per crewed Starship (assumed). A year needs the larger of the cargo and crew flight counts, each at the scenario's launch price.",
       "supplies": "Ground cost of the supplies themselves: $20/kg (goal, bulk food and goods), $50/kg (cheap), $300/kg (realistic, space-qualified packaging and spares).",

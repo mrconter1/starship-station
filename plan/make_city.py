@@ -34,11 +34,17 @@ SB = (PROM_Z1, W - SERVICE)                     # south band 38 m deep
 AVE = 8.0                                       # spoke avenue width (x), crosses the whole width
 LANE = 6.0                                      # green lane between neighbourhoods
 PLAZA = (20.0, 14.0)                            # lift plaza at each spoke landing (x by z)
+PARK_N = 44.0                                   # the park by each lift (north band); the rest of that band is housing
 
 # ---- housing: single-storey row houses with a rear courtyard ----
 LOT_W, LOT_D, BACK_LANE = 7.0, 17.0, 4.0        # 2 x 17 m lots + 4 m back lane = 38 m band
 HOUSE_D = 13.0                                  # 7 x 13 m = 91 m2 floor, one storey; 4 m courtyard behind
-PEOPLE_PER_HOME = 2.2
+LIVING_M2 = 42.0                                # living floor per person: Sweden about 42 m2, EU about 40 m2 (see BENCH)
+# centre plot lengths along the street (38 m deep plots, 3 m set-back): sized from floor per person
+# for about 700 people: school 10 m2 per pupil for ~12 %, preschool ~6 %, clinic and gym ~1 m2,
+# library and hall ~0.8 m2; neighbourhood 1 holds the shopping street (20 m) and offices, neighbourhood 6 workshops and labs
+CENTRE_W = [46, 30, 26, 22, 18, 40]
+INSET = 3.0                                     # building set back inside its plot (halls); small shops 1.5 m
 FOOD_M2_PER_PERSON = 44.0                       # NASA SP-413 intensive agriculture area per person
 
 CENTRES = [
@@ -62,14 +68,16 @@ TYPES = {
     'path':      {'label': 'Walking and cycling paths',               'group': 'Movement'},
     'plaza':     {'label': 'Lift plazas at the spokes',               'group': 'Movement'},
     'service':   {'label': 'Service lanes along the end walls',       'group': 'Movement'},
+    'view':      {'label': 'Glass floor viewpoint (looking down at space)', 'group': 'Green'},
 }
 ORDER = list(TYPES)
 
 zones = []                                      # drawn in order; later wins
 
 
-def Z(kind, x0, x1, z0, z1, name=None):
-    zones.append({'type': kind, 'x0': round(x0, 2), 'x1': round(x1, 2), 'z0': z0, 'z1': z1, **({'name': name} if name else {})})
+def Z(kind, x0, x1, z0, z1, name=None, inset=None):
+    zones.append({'type': kind, 'x0': round(x0, 2), 'x1': round(x1, 2), 'z0': z0, 'z1': z1, **({'name': name} if name else {}),
+                  **({'inset': inset} if inset is not None else {})})
 
 
 houses, trees, landings, labels = [], [], [], []
@@ -85,11 +93,18 @@ for n in range(N_SPOKE):
     Z('housing', w0, a0 - 42, *NB)
     Z('park', a0 - 42, a0 - 36, *NB, name='Green buffer')
     Z('utility', a0 - 36, a0, *NB, name=UTIL[n])
-    Z('park', a1, w1, *NB, name=f'Park {n + 1}')
+    Z('park', a1, a1 + PARK_N, *NB, name=f'Park {n + 1}')
+    Z('housing', a1 + PARK_N, w1, *NB)
     # south band: housing, the neighbourhood centre by the avenue, then housing, a pocket park, allotments
-    Z('housing', w0, a0 - 56, *SB)
-    Z('park', a0 - 56, a0 - 46, *SB, name='Square')
-    Z('centre', a0 - 46, a0, *SB, name=CENTRES[n][0])
+    cw = CENTRE_W[n]                            # each centre sized to its job (see BENCH)
+    Z('housing', w0, a0 - cw - 10, *SB)
+    Z('park', a0 - cw - 10, a0 - cw, *SB, name='Square')
+    Z('centre', a0 - cw - 10, a0 - cw, SB[0], SB[0] + 12, name='Corner shop and cafe', inset=1.5)   # on the square, by the promenade
+    if n == 0:                                  # the town's shopping street, beside offices and workshops
+        Z('centre', a0 - cw, a0 - cw + 20, *SB, name='Shopping street (small mall: groceries, pharmacy, shops)')
+        Z('centre', a0 - cw + 20, a0, *SB, name='Offices and workshops')
+    else:
+        Z('centre', a0 - cw, a0, *SB, name=CENTRES[n][0])
     Z('housing', a1, a1 + 49, *SB)
     Z('park', a1 + 49, a1 + 71, *SB, name='Pocket park')
     Z('allot', a1 + 71, w1, *SB, name='Allotments')
@@ -100,8 +115,16 @@ for n in range(N_SPOKE):
     Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, W - PLAZA[1], W, name='Lift plaza')
     landings += [{'x': round(sx, 2), 'z': SPOKE_INSET}, {'x': round(sx, 2), 'z': W - SPOKE_INSET}]
     labels.append({'x': round(a0 - 18, 1), 'z': (NB[0] + NB[1]) / 2, 'text': UTIL[n]})
-    labels.append({'x': round(a0 - 23, 1), 'z': (SB[0] + SB[1]) / 2, 'text': CENTRES[n][0]})
+    labels.append({'x': round(a0 - cw / 2, 1), 'z': (SB[0] + SB[1]) / 2, 'text': 'Shopping street, offices' if n == 0 else CENTRES[n][0]})
     labels.append({'x': round((a1 + w1) / 2, 1), 'z': (NB[0] + NB[1]) / 2, 'text': f'Park {n + 1}'})
+
+# a glass floor viewpoint: one hull panel replaced by glass, in the park by the first lift
+PW = C / round(C / DR['panel_width_m'])         # hull panels: 176 around, 6 across
+PL = W / round(W / DR['panel_length_m'])
+_pk = round((LH / 2 + AVE / 2 + PARK_N / 2) / PW)
+VIEW = (_pk * PW - PW / 2, _pk * PW + PW / 2, PL, 2 * PL)
+Z('view', VIEW[0], VIEW[1], VIEW[2], VIEW[3], name='Glass floor viewpoint')
+labels.append({'x': round((VIEW[0] + VIEW[1]) / 2, 1), 'z': round(VIEW[3] + 3, 1), 'text': 'Glass floor'})
 
 # promenade along the whole circumference, then the service lanes on top of everything at the walls
 Z('path', 0, C, PROM_Z0, PROM_Z1, name='Promenade')
@@ -118,16 +141,29 @@ for n in range(N_SPOKE):                        # plazas open onto the service l
     Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, W - PLAZA[1], W)
 
 # ---- houses inside each housing zone: two rows back to back, 4 m lane between ----
-for zn in zones:
+# Each street gets a style, so the town has character: terraces of narrow
+# row houses, wider row houses, semi-detached pairs and detached houses with
+# side gardens. One storey everywhere; fronts face the street (the outer edge
+# of the band), courtyards and gardens face the back lane.
+STYLES = [  # name, lot width (m), gap between houses (m), house depth (m)
+    ('terrace', 6.0, 0.4, 12.5),
+    ('row house', 7.0, 0.6, 13.0),
+    ('semi-detached', 9.0, 2.5, 12.0),
+    ('detached', 11.0, 3.5, 11.0),
+]
+for zi, zn in enumerate(zones):
     if zn['type'] != 'housing':
         continue
-    n_lots = int((zn['x1'] - zn['x0'] + 1e-6) // LOT_W)
-    pad = (zn['x1'] - zn['x0'] - n_lots * LOT_W) / 2
-    for k in range(n_lots):
-        x = zn['x0'] + pad + k * LOT_W
-        # front of each house faces the street side (the outer edge of the band), courtyard towards the back lane
-        houses.append({'x': round(x + 0.3, 2), 'z': zn['z0'], 'w': LOT_W - 0.6, 'd': HOUSE_D})
-        houses.append({'x': round(x + 0.3, 2), 'z': zn['z1'] - HOUSE_D, 'w': LOT_W - 0.6, 'd': HOUSE_D})
+    for side in (0, 1):
+        name, lot, gap, depth = STYLES[(zi * 2 + side) % len(STYLES)]
+        span = zn['x1'] - zn['x0']
+        n_lots = int((span + 1e-6) // lot)
+        pad = (span - n_lots * lot) / 2
+        for k in range(n_lots):
+            x = zn['x0'] + pad + k * lot
+            d = depth - (0.5 if (k * 7 + zi) % 3 == 0 else 0)          # a little variety along the street
+            z = zn['z0'] if side == 0 else zn['z1'] - d
+            houses.append({'x': round(x + gap / 2, 2), 'z': z, 'w': round(lot - gap, 2), 'd': d, 'style': name})
 
 # ---- trees: rows on the promenade lawn and avenues, scattered in parks ----
 for k in range(int(C // 8)):
@@ -143,6 +179,8 @@ for zn in zones:
         for _ in range(4):
             trees.append({'x': round(rnd.uniform(zn['x0'] + 2, zn['x1'] - 2), 1),
                           'z': round(rnd.uniform(zn['z0'] + 2, zn['z1'] - 2), 1), 'r': 2.0})
+
+trees = [t for t in trees if not (VIEW[0] - 2 < t['x'] < VIEW[1] + 2 and VIEW[2] - 2 < t['z'] < VIEW[3] + 2)]
 
 # ---- measure areas by rasterising (0.25 m cells; the strip wraps at x = C) ----
 CELL = 0.25
@@ -163,9 +201,45 @@ total = NX * NZ * CELL * CELL
 areas = {k: counts[i] * CELL * CELL for i, k in enumerate(ORDER)}
 
 homes = len(houses)
-people = round(homes * PEOPLE_PER_HOME / 10) * 10
-green = areas['park'] + areas['lawn']
-floor_home = (LOT_W - 0.6) * HOUSE_D
+home_floor = sum(h['w'] * h['d'] for h in houses)
+people = round(home_floor / LIVING_M2 / 10) * 10   # sized from living space per person, not people per home
+
+# ---- space per person, against real towns ----
+def hall_floor(pred):
+    out = 0.0
+    for zn in zones:
+        if zn['type'] in ('centre', 'utility') and pred(zn):
+            i = zn.get('inset', INSET)
+            out += max(0, zn['x1'] - zn['x0'] - 2 * i) * max(0, zn['z1'] - zn['z0'] - 2 * i)
+    return out
+retail = hall_floor(lambda zn: zn.get('name', '').startswith(('Corner shop', 'Shopping street', 'Market')))
+school = hall_floor(lambda zn: 'School' in zn.get('name', '') or 'Preschool' in zn.get('name', ''))
+health = hall_floor(lambda zn: 'Clinic' in zn.get('name', ''))
+civic = hall_floor(lambda zn: 'Library' in zn.get('name', ''))
+work = hall_floor(lambda zn: 'Workshops' in zn.get('name', '') or 'Offices' in zn.get('name', ''))
+util_floor = hall_floor(lambda zn: zn['type'] == 'utility')
+streets = areas['path'] + areas['plaza'] + areas['service']
+pp = lambda v: round(v / people, 1)
+BENCH = [
+    {'what': 'Living floor', 'here_m2_per_person': pp(home_floor), 'benchmark': 'Sweden about 42 m2, EU about 40 m2 per person',
+     'source': 'Statistics Sweden (SCB), living space per person; Eurostat/EEA housing statistics'},
+    {'what': 'Shops (retail floor)', 'here_m2_per_person': pp(retail), 'benchmark': 'Europe about 1.2-1.8 m2, US about 2-2.5 m2 per person',
+     'source': 'European retail density reports (Cushman & Wakefield, JLL); ICSC/CoStar for the US (about 23 sq ft per person)'},
+    {'what': 'Schools and preschool', 'here_m2_per_person': pp(school), 'benchmark': 'about 8-12 m2 per pupil, pupils about 12 % of people: 1-1.5 m2 per person',
+     'source': 'typical European school building norms; Swedish age structure (ages 1-16)'},
+    {'what': 'Clinic and gym', 'here_m2_per_person': pp(health), 'benchmark': 'primary care about 0.2-0.5 m2 per person (assumption, a health centre per 5,000-10,000 people)',
+     'source': 'assumption'},
+    {'what': 'Offices and workshops', 'here_m2_per_person': pp(work), 'benchmark': 'about 10-15 m2 per office worker; most work here is remote or in the utilities',
+     'source': 'European office space benchmarks'},
+    {'what': 'Library and community hall', 'here_m2_per_person': pp(civic), 'benchmark': 'about 0.5-1 m2 per person (assumption)', 'source': 'assumption'},
+    {'what': 'Green space (parks, lawns, viewpoint)', 'here_m2_per_person': pp(areas['park'] + areas['lawn'] + areas['view']),
+     'benchmark': 'WHO: at least 9 m2 per person, about 50 m2 as an ideal', 'source': 'WHO urban green space figures as widely cited'},
+    {'what': 'Streets, paths and plazas (share of land)', 'here_share_pct': round(100 * streets / total, 1),
+     'benchmark': 'walkable cities about 20-30 % of land; UN-Habitat recommends about 30 % for streets',
+     'source': 'UN-Habitat (2014), A New Strategy of Sustainable Neighbourhood Planning: Five Principles'},
+]
+green = areas['park'] + areas['lawn'] + areas['view']
+floor_home = sum(h['w'] * h['d'] for h in houses) / len(houses)
 
 # ---- the glass vault over the strip ----
 SPAN, RISE = W, 30.0
@@ -184,7 +258,7 @@ vault = {
     'air_t': round(vault_vol * air_rho / 1000, -1),
     'annulus20_volume_m3': round(annulus_vol, -3), 'annulus20_air_t': round(annulus_vol * air_rho / 1000, -1),
     'tension_MN_per_m': round(P * VR / 1e6, 2), 'hull_tension_MN_per_m': round(P * R / 1e6, 2),
-    'rib_spacing_m': 4.0, 'pane_m': [1.0, 2.0],
+    'cable_spacing_m': DR['vault']['cable_spacing_m'], 'pane_m': DR['vault']['pane_m'], 'glass_mm': DR['vault']['glass_mm'],
     'shield_target_t_m2': 4.5,
 }
 
@@ -196,11 +270,13 @@ city = {
                'promenade_m': PROM_Z1 - PROM_Z0, 'promenade_lawn_m': LAWN_Z1 - LAWN_Z0, 'spoke_avenue_m': AVE,
                'green_lane_m': LANE, 'cross_street_spacing_m': round(LH / 2, 1), 'lift_plaza_m': list(PLAZA),
                'spoke_inset_from_end_wall_m': SPOKE_INSET, 'band_depth_m': NB[1] - NB[0]},
-    'housing': {'type': 'single-storey row houses, 7 m wide, with a 4 m rear courtyard', 'lot_m': [LOT_W, LOT_D],
-                'floor_m2': round(floor_home), 'homes': homes, 'people_per_home': PEOPLE_PER_HOME, 'storeys': 1},
+    'housing': {'type': 'single-storey houses in four street styles: terraces (6 m lots), row houses (7 m), semi-detached (9 m) and detached (11 m), courtyards and gardens behind', 'styles': {st[0]: sum(1 for h in houses if h['style'] == st[0]) for st in STYLES}, 'lot_m': [LOT_W, LOT_D],
+                'floor_m2': round(floor_home), 'homes': homes, 'people_per_home': round(people / homes, 2), 'storeys': 1,
+                'wall_m': 3.6, 'room_height_m': 2.7, 'door_m': 2.1},
     'population': people,
     'per_person': {'total_m2': round(total / people), 'green_m2': round(green / people),
-                   'home_floor_m2': round(floor_home / PEOPLE_PER_HOME)},
+                   'home_floor_m2': round(home_floor / people)},
+    'space_per_person': BENCH,
     'food': {'allotments_m2': round(areas['allot']), 'm2_per_person_for_full_diet': FOOD_M2_PER_PERSON,
              'share_grown_here': round(areas['allot'] / (people * FOOD_M2_PER_PERSON), 2),
              'note': 'The rest comes from a dedicated farm section (about one section in four), with layered growing under lamps where single-storey rules do not apply.'},

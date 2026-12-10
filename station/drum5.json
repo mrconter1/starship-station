@@ -8,6 +8,7 @@
     1,
     2
   ],
+  "default_sections": 2,
   "panel_width_m": 8,
   "panel_length_m": 16.67,
   "atmosphere_kpa": 56.5,

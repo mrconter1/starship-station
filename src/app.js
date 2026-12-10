@@ -782,6 +782,7 @@
     };
   }
   let drumSections = DR.sections_options[0];
+  let lastDrumKey = null;
   function drumTexture(lineColor, fill, ru, rv) {
     return canvasTexture(256, 256, (g, w, h) => {
       g.fillStyle = fill; g.fillRect(0, 0, w, h);
@@ -1427,7 +1428,8 @@
     setOrbit(design.orbit || 'leo');
     if (design.drum) {
       useDrum(key);
-      if (!DR.sections_options.includes(drumSections)) { drumSections = DR.sections_options[0]; if (builtCache[key]) builtCache[key] = null; }
+      if (key !== lastDrumKey) { lastDrumKey = key; drumSections = DR.default_sections ?? DR.sections_options[0]; }   // each drum opens with its own default
+      if (!DR.sections_options.includes(drumSections)) drumSections = DR.sections_options[0];
       secBtns.forEach(b => { b.hidden = !DR.sections_options.includes(+b.dataset.sections); b.setAttribute('aria-pressed', String(+b.dataset.sections === drumSections)); });
       if (builtCache[key] && builtCache[key].drum.n !== drumSections) builtCache[key] = null;
     }

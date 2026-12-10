@@ -1,8 +1,9 @@
 """City plan for one 100 m section of the gravity drum, unrolled as a strip.
 
-    python plan/make_city.py
+    python plan/make_city.py                      (design 4: station/drum.json)
+    python plan/make_city.py --design 5           (design 5: station/drum5.json)
 
-writes station/city.json (the plan as data: zones, houses, trees, landings,
+writes station/city.json (city5.json for design 5) (the plan as data: zones, houses, trees, landings,
 vault, and the area table measured from the geometry) and plan/city-plan.html
 (the top-down plan page, self-contained). The strip wraps: x = 0 and
 x = circumference are the same line on the drum.
@@ -12,18 +13,22 @@ Coordinates: x along the circumference (m, 0..C), z across the section
 the zones at 0.25 m, later zones drawn over earlier ones, so overlaps are
 never counted twice.
 """
-import json, math, random
+import json, math, random, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DR = json.loads((ROOT / 'station' / 'drum.json').read_text(encoding='utf-8'))
+SUFFIX = '5' if '--design' in sys.argv and sys.argv[sys.argv.index('--design') + 1] == '5' else ''
+DR = json.loads((ROOT / 'station' / f'drum{SUFFIX}.json').read_text(encoding='utf-8'))
 
 R = DR['radius_m']
 W = DR['section_length_m']                      # 100 m across
 C = 2 * math.pi * R                             # 1,407.4 m around
-N_SPOKE = DR['spokes_per_section_end']                  # spokes at (j + 0.5) * 360/6 deg, 6 m in from each end wall
+N_SPOKE = DR['spokes_per_section_end']                  # lift shafts per end wall, 6 m in from it
+N_NB = DR.get('neighbourhoods', N_SPOKE)        # neighbourhoods round the strip (design 4: one per spoke pair)
+SPOKE_EVERY = N_NB // N_SPOKE                   # a lift pair on every n-th neighbourhood
 SPOKE_INSET = 6.0
-LH = C / N_SPOKE                                # one neighbourhood per spoke pair: 234.6 m
+LH = C / N_NB                                   # neighbourhood length: 234.6 m (design 4), 249.6 m (design 5)
+GRAVITY_G = (DR['spin_rpm'] * 2 * math.pi / 60) ** 2 * R / 9.80665
 
 # ---- section across the strip (z) ----
 SERVICE = 4.0                                   # service lane along each end wall
@@ -83,7 +88,9 @@ def Z(kind, x0, x1, z0, z1, name=None, inset=None):
 houses, trees, landings, labels = [], [], [], []
 rnd = random.Random(7)
 
-for n in range(N_SPOKE):
+for n in range(N_NB):
+    m = n % 6                                   # the six kinds of centre and plant room repeat round the strip
+    lift = n % SPOKE_EVERY == 0
     o = n * LH                                  # neighbourhood starts at the green lane
     sx = o + LH / 2                             # spoke landing x
     a0, a1 = sx - AVE / 2, sx + AVE / 2         # spoke avenue
@@ -92,30 +99,32 @@ for n in range(N_SPOKE):
     # north band: housing then utilities next to the lift plaza; east of the avenue a park
     Z('housing', w0, a0 - 42, *NB)
     Z('park', a0 - 42, a0 - 36, *NB, name='Green buffer')
-    Z('utility', a0 - 36, a0, *NB, name=UTIL[n])
+    Z('utility', a0 - 36, a0, *NB, name=UTIL[m])
     Z('park', a1, a1 + PARK_N, *NB, name=f'Park {n + 1}')
     Z('housing', a1 + PARK_N, w1, *NB)
     # south band: housing, the neighbourhood centre by the avenue, then housing, a pocket park, allotments
-    cw = CENTRE_W[n]                            # each centre sized to its job (see BENCH)
+    cw = CENTRE_W[m]                            # each centre sized to its job (see BENCH)
     Z('housing', w0, a0 - cw - 10, *SB)
     Z('park', a0 - cw - 10, a0 - cw, *SB, name='Square')
     Z('centre', a0 - cw - 10, a0 - cw, SB[0], SB[0] + 12, name='Corner shop and cafe', inset=1.5)   # on the square, by the promenade
-    if n == 0:                                  # the town's shopping street, beside offices and workshops
+    if m == 0:                                  # the town's shopping street, beside offices and workshops
         Z('centre', a0 - cw, a0 - cw + 20, *SB, name='Shopping street (small mall: groceries, pharmacy, shops)')
         Z('centre', a0 - cw + 20, a0, *SB, name='Offices and workshops')
     else:
-        Z('centre', a0 - cw, a0, *SB, name=CENTRES[n][0])
+        Z('centre', a0 - cw, a0, *SB, name=CENTRES[m][0])
     Z('housing', a1, a1 + 49, *SB)
     Z('park', a1 + 49, a1 + 71, *SB, name='Pocket park')
     Z('allot', a1 + 71, w1, *SB, name='Allotments')
     # movement
     Z('path', a0, a1, 0, W, name='Spoke avenue')
     Z('path', o - LANE / 2, o + LANE / 2, 0, W, name='Green lane')
-    Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, 0, PLAZA[1], name='Lift plaza')
-    Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, W - PLAZA[1], W, name='Lift plaza')
-    landings += [{'x': round(sx, 2), 'z': SPOKE_INSET}, {'x': round(sx, 2), 'z': W - SPOKE_INSET}]
-    labels.append({'x': round(a0 - 18, 1), 'z': (NB[0] + NB[1]) / 2, 'text': UTIL[n]})
-    labels.append({'x': round(a0 - cw / 2, 1), 'z': (SB[0] + SB[1]) / 2, 'text': 'Shopping street, offices' if n == 0 else CENTRES[n][0]})
+    pl = 'Lift plaza' if lift else 'Avenue square'
+    Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, 0, PLAZA[1], name=pl)
+    Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, W - PLAZA[1], W, name=pl)
+    if lift:
+        landings += [{'x': round(sx, 2), 'z': SPOKE_INSET}, {'x': round(sx, 2), 'z': W - SPOKE_INSET}]
+    labels.append({'x': round(a0 - 18, 1), 'z': (NB[0] + NB[1]) / 2, 'text': UTIL[m]})
+    labels.append({'x': round(a0 - cw / 2, 1), 'z': (SB[0] + SB[1]) / 2, 'text': 'Shopping street, offices' if m == 0 else CENTRES[m][0]})
     labels.append({'x': round((a1 + w1) / 2, 1), 'z': (NB[0] + NB[1]) / 2, 'text': f'Park {n + 1}'})
 
 # a glass floor viewpoint: one hull panel replaced by glass, in the park by the first lift
@@ -129,13 +138,13 @@ labels.append({'x': round((VIEW[0] + VIEW[1]) / 2, 1), 'z': round(VIEW[3] + 3, 1
 # promenade along the whole circumference, then the service lanes on top of everything at the walls
 Z('path', 0, C, PROM_Z0, PROM_Z1, name='Promenade')
 Z('lawn', 0, C, LAWN_Z0, LAWN_Z1, name='Promenade tree lawn')
-for n in range(N_SPOKE):                        # the avenues and lanes cut through the lawn
+for n in range(N_NB):                           # the avenues and lanes cut through the lawn
     o, sx = n * LH, n * LH + LH / 2
     Z('path', sx - AVE / 2, sx + AVE / 2, LAWN_Z0, LAWN_Z1)
     Z('path', o - LANE / 2, o + LANE / 2, LAWN_Z0, LAWN_Z1)
 Z('service', 0, C, 0, SERVICE, name='Service lane')
 Z('service', 0, C, W - SERVICE, W, name='Service lane')
-for n in range(N_SPOKE):                        # plazas open onto the service lane
+for n in range(N_NB):                           # plazas open onto the service lane
     sx = n * LH + LH / 2
     Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, 0, PLAZA[1])
     Z('plaza', sx - PLAZA[0] / 2, sx + PLAZA[0] / 2, W - PLAZA[1], W)
@@ -242,7 +251,7 @@ green = areas['park'] + areas['lawn'] + areas['view']
 floor_home = sum(h['w'] * h['d'] for h in houses) / len(houses)
 
 # ---- the glass vault over the strip ----
-SPAN, RISE = W, 30.0
+SPAN, RISE = W, float(DR['vault']['rise_m'])
 VR = (SPAN / 2) ** 2 / (2 * RISE) + RISE / 2   # circle through both wall tops and the crown
 seg = VR * VR * math.acos((VR - RISE) / VR) - (VR - RISE) * math.sqrt(2 * VR * RISE - RISE * RISE)
 P = DR['atmosphere_kpa'] * 1000
@@ -265,8 +274,8 @@ vault = {
 city = {
     'name': 'Drum section city plan',
     'note': 'One 100 m section of the gravity drum, unrolled. x runs around the circumference and wraps (x = 0 meets x = circumference); z runs across the section from end wall A (0) to end wall B (100). Single-storey buildings only, so daylight from the vault reaches every street and garden.',
-    'strip': {'length_m': round(C, 1), 'width_m': W, 'area_m2': round(total), 'radius_m': R, 'gravity_g': 1.0, 'spin_rpm': DR['spin_rpm']},
-    'layout': {'neighbourhoods': N_SPOKE, 'neighbourhood_length_m': round(LH, 1), 'service_lane_m': SERVICE,
+    'strip': {'length_m': round(C, 1), 'width_m': W, 'area_m2': round(total), 'radius_m': R, 'gravity_g': round(GRAVITY_G, 2), 'spin_rpm': DR['spin_rpm']},
+    'layout': {'neighbourhoods': N_NB, 'lift_every_neighbourhoods': SPOKE_EVERY, 'neighbourhood_length_m': round(LH, 1), 'service_lane_m': SERVICE,
                'promenade_m': PROM_Z1 - PROM_Z0, 'promenade_lawn_m': LAWN_Z1 - LAWN_Z0, 'spoke_avenue_m': AVE,
                'green_lane_m': LANE, 'cross_street_spacing_m': round(LH / 2, 1), 'lift_plaza_m': list(PLAZA),
                'spoke_inset_from_end_wall_m': SPOKE_INSET, 'band_depth_m': NB[1] - NB[0]},
@@ -287,10 +296,10 @@ city = {
     'zones': zones, 'houses': houses, 'trees': trees, 'landings': landings, 'labels': labels,
     'vault': vault,
 }
-(ROOT / 'station' / 'city.json').write_text(json.dumps(city, indent=1), encoding='utf-8')
+(ROOT / 'station' / f'city{SUFFIX}.json').write_text(json.dumps(city, indent=1), encoding='utf-8')
 
 tpl = (ROOT / 'plan' / 'city-plan.template.html').read_text(encoding='utf-8')
-(ROOT / 'plan' / 'city-plan.html').write_text(tpl.replace('/*CITY*/null', json.dumps(city, separators=(',', ':'))), encoding='utf-8')
+(ROOT / 'plan' / f'city-plan{SUFFIX}.html').write_text(tpl.replace('/*CITY*/null', json.dumps(city, separators=(',', ':'))), encoding='utf-8')
 
 print(f'strip {C:.1f} x {W} m = {total:,.0f} m2; homes {homes}, people {people}, trees {len(trees)}')
 for k in ORDER:

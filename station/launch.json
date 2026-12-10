@@ -1,17 +1,25 @@
 {
   "note": "Where and when a Starship can launch to the station, how it gets there, and what it burns. Used by the construction playback.",
   "inclination_deg": 51.6,
-  "j2": 1.08263e-3,
+  "j2": 0.00108263,
   "earth_equatorial_radius_m": 6378137,
-  "earth_rotation_rad_s": 7.2921159e-5,
+  "earth_rotation_rad_s": 7.2921159e-05,
   "sites": {
     "florida": {
       "label": "Florida",
       "pass": "ascending",
       "azimuth": "north-east, over the Atlantic",
       "pads": [
-        { "name": "LC-39A", "lat_deg": 28.608, "lon_deg": -80.604 },
-        { "name": "SLC-37", "lat_deg": 28.531, "lon_deg": -80.566 }
+        {
+          "name": "LC-39A",
+          "lat_deg": 28.608,
+          "lon_deg": -80.604
+        },
+        {
+          "name": "SLC-37",
+          "lat_deg": 28.531,
+          "lon_deg": -80.566
+        }
       ],
       "launches_per_window": 1,
       "weather_scrub": 0.2
@@ -22,7 +30,12 @@
       "azimuth": "south-east, over the Gulf",
       "first_launch_year": 2029,
       "pads": [
-        { "name": "Pecan Island pad", "lat_deg": 29.6, "lon_deg": -92.4, "count": 10 }
+        {
+          "name": "Pecan Island pad",
+          "lat_deg": 29.6,
+          "lon_deg": -92.4,
+          "count": 10
+        }
       ],
       "launches_per_window": 10,
       "spacing_s": 60,
@@ -45,7 +58,7 @@
     "deorbit_dv_m_s": 120,
     "stack_propellant_t": 5000,
     "ch4_mass_share": 0.217,
-    "ch4_usd_per_kg": 0.40,
+    "ch4_usd_per_kg": 0.4,
     "lox_usd_per_kg": 0.13
   },
   "drag": {
@@ -62,13 +75,81 @@
     "phasing": "After insertion at about 220 km the Starship trails the station by some phase angle and catches up because a lower orbit is faster (about 4 degrees per orbit). Real cargo ships take 1 to 2 days; a small phase angle is handled with a higher, slower phasing orbit, at least about 3 hours.",
     "starship": "Starship V3 numbers are not published in full. Assumed: ship dry mass about 150 t, Raptor Vacuum Isp 380 s, 35 t kept for landing, 20 t margin. The stack loads more than 5,000 t of methalox (V3 propellant rehearsal).",
     "propellant_price": "Methane about $0.40/kg (natural gas plus liquefaction), liquid oxygen about $0.13/kg; at an oxidiser-to-fuel ratio of 3.6 that is about $1 M per flight, in line with Musk's $0.9 M (2019) and 'below $500k' targets.",
-    "drag": "Altitude loss per second = sqrt(mu a) x rho x Cd x A/m, with A the area facing the flight direction. Docked Starships reboost the station when it has sunk below 398 km."
+    "drag": "Altitude loss per second = sqrt(mu a) x rho x Cd x A/m, with A the area facing the flight direction. Docked Starships reboost the station when it has sunk below 398 km.",
+    "sso": "A dawn-dusk sun-synchronous orbit flies along the line between day and night. J2 turns its plane eastward by 0.9856 degrees a day, exactly as fast as the Sun moves along the ecliptic, so the orbit normal keeps pointing roughly at the Sun all year. At 700 km that needs an inclination of 98.16 degrees (cos i = -rho_dot / (1.5 n J2 (Re/a)^2)). The angle between the Sun and the orbit plane (beta) is asin(sin(i + delta)) with delta the Sun's declination: 81.8 degrees at the equinoxes, 74.7 in December and 58.4 at the June solstice. Earth only hides the Sun when beta is below asin(Re/a) = 64.3 degrees: from about 7 May to 6 August, up to 18.7 minutes of each 98.6-minute orbit. The rest of the year the station is in sunlight all the time.",
+    "sso_launch": "The orbit is retrograde (98 degrees), so only southward launches reach it, on the descending pass, once a day per pad. Florida: the 'polar corridor' south along the coast that Falcon 9 has used since 2020, with a dogleg to pass Cuba; Starship pads in Florida (LC-39A, SLC-37) are not approved for polar launches yet (assumption: the environmental reviews cover eastward launches). Starbase Louisiana (2029+) is meant for exactly this: launches south over the Gulf. Starbase Texas could fly south too, but over Mexico's coast: not assumed.",
+    "sso_payload": "Payload to 700 km SSO, estimated with the rocket equation on the ship (dry 150 t, about 1,600 t of propellant, Raptor Vacuum Isp 380 s, 70 t kept for rendezvous, deorbit and landing), calibrated so 100 t reaches the 51.6 degree LEO: the launch loses the Earth's rotation (+289 m/s of help flying north-east at 51.6 degrees, -66 m/s flying south-south-west to 98 degrees) and climbs 300 km higher (+164 m/s): about 520 m/s more, 51 t from Louisiana. Florida's dogleg past Cuba costs about 100 m/s more: about 43 t. The drums pack 40 t per launch (adapter and margin).",
+    "sso_drag": "At 700 km the air is 50 to 100 times thinner than at 400 km: about 1e-14 (quiet Sun) to 3e-13 kg/m3 (solar maximum), 5e-14 used. Drag is nearly negligible; reboosts are rare.",
+    "sso_risks": "Radiation is higher at 700 km (closer to the inner belt and the South Atlantic Anomaly, and a polar orbit spends time at high latitudes with less geomagnetic shielding): the 4.5 t/m2 water shield becomes more important. The 700-850 km band holds the most debris in low orbit (old Soviet and Chinese rocket bodies, the 2007 and 2009 debris clouds), so micrometeoroid and debris shielding and tracking matter more there.",
+    "sso_attitude": "A spinning drum keeps its axis fixed in space (gyroscope). In the dawn-dusk orbit its axis points along the orbit normal, 8 to 32 degrees from the Sun. The orbit plane turns once a year with the Sun; the drum follows by itself: gravity gradient on the spinning, disc-like drum makes its axis circle the orbit normal every 9 days (design 5), 19 days (design 4, one section) or 38 days (four sections), much faster than the plane turns, so the axis stays with the normal (an adiabatic invariant). Turning the axis with thrusters instead would cost thousands of tonnes of propellant a year."
   },
   "sources": [
     "https://en.wikipedia.org/wiki/Nodal_precession",
     "https://www.space.com/space-exploration/private-spaceflight/spacex-announces-enormous-usd100-billion-starbase-louisiana-starship-launch-site",
     "https://techcrunch.com/2026/08/25/spacex-will-build-a-second-100b-starbase-spaceport-in-louisiana/",
     "https://newspaceeconomy.ca/2026/04/16/detailed-review-of-starship-v3/",
-    "https://www.tikr.com/blog/musk-starships-fuel-bill-will-drop-below-500k-a-flight-with-payload-over-200-tons"
-  ]
+    "https://www.tikr.com/blog/musk-starships-fuel-bill-will-drop-below-500k-a-flight-with-payload-over-200-tons",
+    "https://en.wikipedia.org/wiki/Sun-synchronous_orbit",
+    "https://en.wikipedia.org/wiki/Beta_angle",
+    "https://www.spacex.com/updates (polar corridor, Falcon 9 SAOCOM 1B, 2020)"
+  ],
+  "orbits": {
+    "leo": {
+      "label": "400 km, 51.6 degrees",
+      "altitude_km": 400,
+      "inclination_deg": 51.6,
+      "beta_deg": 20,
+      "passes": {
+        "florida": "ascending",
+        "louisiana": "descending"
+      },
+      "azimuths": {
+        "florida": "north-east, over the Atlantic",
+        "louisiana": "south-east, over the Gulf"
+      },
+      "payload_t": 100,
+      "pack_t": 90,
+      "density_kg_m3": {
+        "quiet": 1e-12,
+        "mean": 2.5e-12,
+        "active": 1e-11
+      },
+      "reboost_below_km": 398
+    },
+    "sso": {
+      "label": "dawn-dusk sun-synchronous, 700 km, 98.16 degrees",
+      "altitude_km": 700,
+      "inclination_deg": 98.16,
+      "ltan_h": 18,
+      "passes": {
+        "florida": "descending",
+        "louisiana": "descending"
+      },
+      "azimuths": {
+        "florida": "south along the coast (the polar corridor), then a dogleg past Cuba",
+        "louisiana": "south over the Gulf (about 189 degrees)"
+      },
+      "payload_t": 43,
+      "payload_louisiana_t": 51,
+      "pack_t": 40,
+      "density_kg_m3": {
+        "quiet": 1e-14,
+        "mean": 5e-14,
+        "active": 3e-13
+      },
+      "reboost_below_km": 698,
+      "eclipse": {
+        "beta_star_deg": 64.3,
+        "beta_min_deg": 58.4,
+        "beta_max_deg": 81.8,
+        "season": "about 7 May to 6 August (Sun declination above 17.6 degrees)",
+        "max_min": 18.7
+      },
+      "gravity_gradient": {
+        "drum4_period_days": 18.6,
+        "drum4x4_period_days": 38.4,
+        "drum5_period_days": 9.0
+      }
+    }
+  }
 }

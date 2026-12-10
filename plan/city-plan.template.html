@@ -85,7 +85,7 @@ ul { padding-left: 20px; }
   </section>
 </div>
 
-<h2>One neighbourhood (repeats six times)</h2>
+<h2 id="nb-title">One neighbourhood</h2>
 <div id="neigh"></div>
 
 <h2>Why it is laid out like this</h2>
@@ -164,7 +164,8 @@ const CITY = /*CITY*/null;
     drawStrip(ov, r * rowL, (r + 1) * rowL, ovS, 0, oy, false);
     const a = el('text', { x: 1008, y: oy + ovH / 2 + 4, 'font-size': 11 }, ov); a.textContent = r < rows - 1 ? 'continues' : 'joins row 1';
   }
-  $('overview-note').textContent = `Each row is about ${fmt(rowL)} m of the circumference. The blue dots are the twelve spoke lift landings, six at each end wall.`;
+  $('overview-note').textContent = `Each row is about ${fmt(rowL)} m of the circumference. The blue dots are the ${c.landings.length} spoke lift landings, ${c.landings.length / 2} at each end wall.`;
+  $('nb-title').textContent = `One neighbourhood (repeats ${c.layout.neighbourhoods} times${c.layout.lift_every_neighbourhoods > 1 ? `; every ${c.layout.lift_every_neighbourhoods === 3 ? 'third' : c.layout.lift_every_neighbourhoods + 'th'} has the lift shafts, the others a square` : ''})`;
 
   // detail
   function drawDetail(s) {
@@ -204,7 +205,7 @@ const CITY = /*CITY*/null;
   tl(VX(W / 2) + 6, VY(v.rise_m / 2), `${v.rise_m} m`, 'start');
   tl(VX(W / 2), fy + 18, `${v.span_m} m between end walls (floor = the drum's rim)`);
   tl(VX(c.layout.spoke_inset_from_end_wall_m) + 14, VY(v.height_at_spoke_m) - 6, `spoke lift, glass ${v.height_at_spoke_m} m up`, 'start');
-  $('vault-text').textContent = `A circular arch, ${v.span_m} m wide, ${v.rise_m} m high, radius ${v.radius_m} m, running all the way round the drum. The air pulls on it with ${v.tension_MN_per_m} MN per metre, a quarter of the ${v.hull_tension_MN_per_m} MN per metre in the drum's rim, but it is an inflated tension structure: the air pushes the glass outward far harder than spin gravity pulls it back (about 1 kPa), so it needs no ribs, only main cables every ${v.cable_spacing_m} m running across the arch and slim frames with gaskets round ${v.pane_m[0]} by ${v.pane_m[1]} m panes of ${v.glass_mm} mm laminated glass. It holds about ${fmt(v.volume_m3 / 1e6, 1)} million m³ and ${fmt(v.air_t)} t of air, against ${fmt(v.annulus20_volume_m3 / 1e6, 1)} million m³ and ${fmt(v.annulus20_air_t)} t for today's 20 m high habitat: about ${fmt(100 * (v.air_t / v.annulus20_air_t - 1))} % more air for a sky ${v.rise_m} m high instead of a ceiling at 20 m. Glass stops almost no cosmic radiation; the shielding (about ${v.shield_target_t_m2} t per m², the Stanford torus figure, for example water) comes later. Water is clear, so a water layer held between two glass skins can shield the city and still let the sunlight straight through; no mirrors.`;
+  $('vault-text').textContent = `A circular arch, ${v.span_m} m wide, ${v.rise_m} m high, radius ${v.radius_m} m, running all the way round the drum. The air pulls on it with ${v.tension_MN_per_m} MN per metre, against ${v.hull_tension_MN_per_m} MN per metre in the drum's rim (pressure alone), but it is an inflated tension structure: the air pushes the glass outward far harder than spin gravity pulls it back (about 1 kPa), so it needs no ribs, only main cables every ${v.cable_spacing_m} m running across the arch and slim frames with gaskets round ${v.pane_m[0]} by ${v.pane_m[1]} m panes of ${v.glass_mm} mm laminated glass. It holds about ${fmt(v.volume_m3 / 1e6, 1)} million m³ and ${fmt(v.air_t)} t of air, against ${fmt(v.annulus20_volume_m3 / 1e6, 1)} million m³ and ${fmt(v.annulus20_air_t)} t for today's 20 m high habitat: about ${fmt(100 * (v.air_t / v.annulus20_air_t - 1))} % more air for a sky ${v.rise_m} m high instead of a ceiling at 20 m. Glass stops almost no cosmic radiation; the shielding (about ${v.shield_target_t_m2} t per m², the Stanford torus figure, for example water) comes later. Water is clear, so a water layer held between two glass skins can shield the city and still let the sunlight straight through; no mirrors.`;
 
   // one neighbourhood in words
   const nl = c.layout.neighbourhood_length_m;
@@ -213,7 +214,7 @@ const CITY = /*CITY*/null;
     <li><b>North band</b> (${c.layout.band_depth_m} m deep, between the service lane and the promenade): houses, then a utility block beside the lift plaza (freight comes down the spokes straight into it), then across the spoke avenue a park of about ${fmt(44 * 38 / 1000, 1)} thousand m², then houses again up to the green lane.</li>
     <li><b>Spoke avenue</b>, ${c.layout.spoke_avenue_m} m, crossing from one lift plaza (${c.layout.lift_plaza_m[0]} by ${c.layout.lift_plaza_m[1]} m) to the other; cross streets fall every ${fmt(c.layout.cross_street_spacing_m)} m (avenue, lane, avenue...).</li>
     <li><b>Promenade</b>, ${c.layout.promenade_m} m: two 4 m paths with an ${c.layout.promenade_lawn_m} m tree lawn between, all the way round the drum (${fmt(L)} m, a 20 minute walk).</li>
-    <li><b>South band</b>: houses, the neighbourhood centre by the avenue (each of the six has a different job: market, school, clinic, library, preschool, workshops and offices), more houses, a pocket park, and allotments.</li>
+    <li><b>South band</b>: houses, the neighbourhood centre by the avenue (six kinds, repeating round the drum: market, school, clinic, library, preschool, workshops and offices), more houses, a pocket park, and allotments.</li>
     <li><b>Homes</b>: ${c.housing.type} (${Object.entries(c.housing.styles).map(([k, v]) => `${v} ${k}`).join(', ')}), on average ${fmt(c.housing.floor_m2)} m² on one floor, two rows back to back with a 4 m garden lane between their courtyards; fronts face the street. Walls 3.6 m high outside, rooms 2.7 m high, doors 2.1 m. ${fmt(c.housing.homes)} homes, about ${c.housing.people_per_home} people each.</li>
     <li>No cars: walking, bikes and small electric carts on the service lanes.</li></ul>`;
 

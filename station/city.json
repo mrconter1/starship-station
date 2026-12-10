@@ -11,6 +11,7 @@
  },
  "layout": {
   "neighbourhoods": 6,
+  "lift_every_neighbourhoods": 1,
   "neighbourhood_length_m": 234.6,
   "service_lane_m": 4.0,
   "promenade_m": 16.0,

@@ -21,7 +21,7 @@ DR = json.loads((ROOT / 'station' / 'drum.json').read_text(encoding='utf-8'))
 R = DR['radius_m']
 W = DR['section_length_m']                      # 100 m across
 C = 2 * math.pi * R                             # 1,407.4 m around
-N_SPOKE = DR['spokes_per_end']                  # spokes at (j + 0.5) * 360/6 deg, 6 m in from each end wall
+N_SPOKE = DR['spokes_per_section_end']                  # spokes at (j + 0.5) * 360/6 deg, 6 m in from each end wall
 SPOKE_INSET = 6.0
 LH = C / N_SPOKE                                # one neighbourhood per spoke pair: 234.6 m
 
@@ -174,7 +174,7 @@ seg = VR * VR * math.acos((VR - RISE) / VR) - (VR - RISE) * math.sqrt(2 * VR * R
 P = DR['atmosphere_kpa'] * 1000
 air_rho = P * 0.0291 / (8.314 * 293)            # 34 % O2 / 66 % N2, molar mass about 29.1 g/mol, 20 C
 vault_vol = seg * 2 * math.pi * (R - (RISE * 0.42))   # centroid of the arch section sits about 0.42 x rise above the floor
-annulus_vol = math.pi * (R ** 2 - (R - DR['habitat_height_m']) ** 2) * W
+annulus_vol = math.pi * (R ** 2 - (R - 20) ** 2) * W      # the earlier 20 m high habitat, for comparison
 h_at = lambda z: math.sqrt(VR ** 2 - (z - SPAN / 2) ** 2) - (VR - RISE)
 vault = {
     'span_m': SPAN, 'rise_m': RISE, 'radius_m': round(VR, 1),
@@ -184,7 +184,7 @@ vault = {
     'air_t': round(vault_vol * air_rho / 1000, -1),
     'annulus20_volume_m3': round(annulus_vol, -3), 'annulus20_air_t': round(annulus_vol * air_rho / 1000, -1),
     'tension_MN_per_m': round(P * VR / 1e6, 2), 'hull_tension_MN_per_m': round(P * R / 1e6, 2),
-    'rib_spacing_m': 4.0, 'pane_m': [2.0, 4.0],
+    'rib_spacing_m': 4.0, 'pane_m': [1.0, 2.0],
     'shield_target_t_m2': 4.5,
 }
 

@@ -6474,8 +6474,8 @@
   "hull_tension_MN_per_m": 12.66,
   "rib_spacing_m": 4.0,
   "pane_m": [
-   2.0,
-   4.0
+   1.0,
+   2.0
   ],
   "shield_target_t_m2": 4.5
  }

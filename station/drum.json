@@ -1,32 +1,80 @@
 {
   "name": "Gravity drum",
-  "status": "Wide spinning drum built from repeating 100 m sections",
+  "status": "Wide spinning drum of 100 m sections, each a single-storey city under a glass vault",
   "radius_m": 224,
   "spin_rpm": 2,
-  "habitat_height_m": 20,
   "section_length_m": 100,
-  "sections_options": [1, 2, 4],
+  "sections_options": [
+    1,
+    2,
+    4
+  ],
   "panel_width_m": 8,
   "panel_length_m": 16.67,
   "atmosphere_kpa": 56.5,
   "hull": {
     "material": "carbon-fibre composite, allowable stress 500 MPa",
     "outer_kg_m2": 61,
-    "ceiling_kg_m2": 80,
-    "end_wall_kg_m2": 61,
     "floor_deck_kg_m2": 20
   },
-  "spokes_per_end": 6,
   "spoke_radius_m": 2,
   "hub_radius_m": 8,
   "launch_payload_t": 90,
-  "structure_usd_per_kg": { "goal": 300, "cheap": 800, "realistic": 5000 },
+  "structure_usd_per_kg": {
+    "goal": 300,
+    "cheap": 800,
+    "realistic": 5000
+  },
   "basis": {
     "radius": "1 g at 2 rpm (comfortable for nearly everyone) needs r = g / w^2 = 224 m.",
-    "habitat": "The pressurised habitat is an annulus 20 m tall at the rim, not the whole drum: pressurising a 448 m drum completely would need enormous end walls.",
+    "habitat": "Each 100 m section is a single-storey city (station/city.json) under its own glass barrel vault, 100 m wide and 30 m high, running all the way round. The vaults of neighbouring sections meet the floor at the section edges. Not the whole drum is pressurised: filling the full 448 m drum would need about 10,600 t of air per section, the vault about 1,920 t.",
     "atmosphere": "56.5 kPa, NASA's 'exploration atmosphere' (34 % oxygen), lowers the hull load.",
-    "hull": "Hoop stress p*r/t: 56.5 kPa x 224 m / 500 MPa = 2.5 cm of composite, about 40 kg/m2, x1.5 for stiffeners, liner and insulation = 61 kg/m2. The ceiling is pushed in by the air and must resist buckling, so it is heavier.",
-    "shielding": "Not included. Radiation shielding at this size is thousands of tonnes per section (water or lunar material) and would be added later.",
-    "cost": "Structure $/kg per scenario is an estimate (industrial composite structure assembled in orbit), not a sourced price."
+    "hull": "Hoop stress p*r/t: 56.5 kPa x 224 m / 500 MPa = 2.5 cm of composite, about 40 kg/m2, x1.5 for stiffeners, liner and insulation = 61 kg/m2, plus a 20 kg/m2 floor deck.",
+    "vault": "Circular arch of radius 56.7 m: the air pulls on it with p*r = 3.2 MN per metre. Carbon ribs every 4 m and a cable net with a 1 x 2 m mesh carry that (500 MPa: 6.4 mm of carbon per metre, about 20 kg/m2 with joints). Each 1 x 2 m pane spans 1 m against 56.5 kPa: plate bending sigma = 0.5 p b^2 / t^2 with 40 MPa allowed in laminated, toughened glass gives t = 26 mm, 66 kg/m2. Larger 2 x 4 m panes would need about 52 mm and twice the mass.",
+    "city": "Single-storey prefab houses of light frame and panels, about 200 kg per m2 of floor (flat-packed, five to a Starship, assembled by the tugs' robot arms); neighbourhood centres 250 kg/m2 and utility halls (life support machinery) 500 kg/m2 of footprint; growing medium 0.25 m deep at about 600 kg/m3 (150 kg/m2), laid dry and watered after pressurising; paving 15 kg/m2 on the floor deck; young trees about 0.3 t each with their root ball, planted after spin-up.",
+    "shielding": "Not included. Glass stops almost no cosmic radiation. About 4.5 t per m2 (water, or later lunar material) is needed over the vault and under the floor, tens of thousands of tonnes per section; then sunlight is brought in by mirrors. In the 3D view the city is lit from a light line along the hub, standing in for that mirror light.",
+    "cost": "Structure $/kg (hull, vault, hub, spokes) and city $/kg (houses, halls) per scenario are estimates, not sourced prices; soil is priced as a bulk material."
+  },
+  "spokes_per_section_end": 6,
+  "vault": {
+    "rise_m": 30,
+    "rows": 12,
+    "rib_spacing_m": 4,
+    "pane_m": [
+      1,
+      2
+    ],
+    "glass_mm": 26,
+    "glass_kg_m2": 66,
+    "ribs_and_net_kg_m2": 20,
+    "panels_per_launch": 24
+  },
+  "city": {
+    "house_kg_per_m2_floor": 200,
+    "house_wall_m": 3.6,
+    "house_roof_rise_m": 1.8,
+    "houses_per_launch": 5,
+    "centre_kg_m2": 250,
+    "centre_height_m": 6,
+    "utility_kg_m2": 500,
+    "utility_height_m": 7,
+    "building_inset_m": 3,
+    "building_chunk_m": 4,
+    "soil_kg_m2": 150,
+    "soil_depth_m": 0.25,
+    "paving_kg_m2": 15,
+    "tile_max_m": 8,
+    "tree_t": 0.3,
+    "planting_days": 4
+  },
+  "city_usd_per_kg": {
+    "goal": 100,
+    "cheap": 300,
+    "realistic": 1500
+  },
+  "soil_usd_per_kg": {
+    "goal": 0.5,
+    "cheap": 1,
+    "realistic": 5
   }
 }

@@ -18,7 +18,6 @@
     "floor_deck_kg_m2": 20
   },
   "spoke_radius_m": 2.5,
-  "hub_radius_m": 10,
   "launch_payload_t": 40,
   "structure_usd_per_kg": {
     "goal": 300,
@@ -35,7 +34,8 @@
     "city": "Single-storey prefab houses of light frame and panels, about 200 kg per m2 of floor (flat-packed, five to a Starship, assembled by the tugs' robot arms); neighbourhood centres 250 kg/m2 and utility halls (life support machinery) 500 kg/m2 of footprint; growing medium 0.25 m deep at about 600 kg/m3 (150 kg/m2), laid dry and watered after pressurising; paving 15 kg/m2 on the floor deck; young trees about 0.3 t each with their root ball, planted after spin-up.",
     "shielding": "Not included. Glass stops almost no cosmic radiation. About 4.5 t per m2 is needed over the vault and under the floor, tens of thousands of tonnes per section. Over the vault it can be water held between two glass skins: water is clear, so sunlight still comes straight through the glass (no mirrors). Under the floor it can be water or, later, lunar material.",
     "cost": "Structure $/kg (hull, vault, hub, spokes) and city $/kg (houses, halls) per scenario are estimates, not sourced prices; soil is priced as a bulk material.",
-    "attitude": "Its axis follows the orbit normal by itself: gravity gradient makes it circle the normal every 9 days, far faster than the plane turns (once a year), see station/launch.json."
+    "attitude": "Its axis follows the orbit normal by itself: gravity gradient makes it circle the normal every 9 days, far faster than the plane turns (once a year), see station/launch.json.",
+    "terrain": "Gentle procedural terrain, at most 3.2 m of relief and never steeper than 1:28, built up from the floor deck with lightweight fill (EPS geofoam blocks, about 30 kg/m3, as used under roads), plus hills in parks, sunken plazas with stairs and 1:12 ramps, and allotment terraces with retaining walls (about 250 kg per m2 of wall face). Ponds hold 0.5 m of water on a liner (520 kg/m2)."
   },
   "spokes_per_section_end": 6,
   "vault": {
@@ -74,7 +74,10 @@
     "paving_kg_m2": 15,
     "tile_max_m": 8,
     "tree_t": 0.3,
-    "planting_days": 4
+    "planting_days": 4,
+    "fill_kg_m3": 30,
+    "pond_kg_m2": 520,
+    "wall_kg_m2": 250
   },
   "city_usd_per_kg": {
     "goal": 100,
@@ -89,5 +92,19 @@
   "orbit": "sso",
   "neighbourhoods": 18,
   "gravity_g": 0.75,
-  "city_load_kg_m2": 121
+  "city_load_kg_m2": 121,
+  "hub_link": "rim",
+  "rim_berths": {
+    "count": 6,
+    "cradle_t": 80,
+    "tank_t": 330,
+    "ballast_water_t": 300,
+    "cradle_len_m": 60,
+    "ship_arrival_t": 260,
+    "catch_speed_m_s": 70.3,
+    "catch_force_MN": [
+      1.1,
+      1.9
+    ]
+  }
 }

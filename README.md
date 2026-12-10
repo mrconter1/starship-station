@@ -32,24 +32,54 @@ to the address to skip it; `#ring2` for design 3):
    spokes end at side ports on four modules. 137 m, 0.30 g at 2 rpm,
    28 launches, ~1,111 t, about 67 hours of assembly. (Design 2 is kept as
    the earlier version; git tag `v2-ring-with-nodes`.)
-4. **Gravity drum** (`station/drum.json`) - the long-term, larger shape: a
-   448 m drum spinning at 2 rpm for 1.0 g, built from repeating 100 m
-   sections. Each section is 1,407 m around x 100 m = 14.1 ha of floor, with
-   a 20 m high pressurised habitat at the rim (56.5 kPa exploration
-   atmosphere), hull panels of 8 x 16.7 m flat-packed in Starships (176
-   around x 6 per section), about 24,500 t and 272 launches for the first
-   section, no radiation shielding yet. Sections 1/2/4 buttons; Ride along
-   stands you on the floor. **Construction** plays the whole build: Starships
-   parked at ten berths off the open ends, each arriving alone from its own
-   launch window, 20 assembly tugs (two per berth) flying every part into place - hub, spoke lift shafts, the floor ring by
-   ring, the interior (prefab blocks in three sizes that fit a Starship bay:
-   6 m, 12 m and 16 m long, the largest with panoramic windows, stacked into
-   two- and three-storey compartments, about 470 per section), the ceiling,
-   the end walls - then pressurising and a 24 h spin-up. The playback packs
-   at most 12 parts per ship, so one section takes 363 launches: about
-   day 449 with Florida's one launch a day, about day 45 with Starbase
-   Louisiana added (2029+). They do not all arrive at once: only about one
-   launch per pad per day can reach the station's orbit plane.
+4. **Gravity drum** (`station/drum.json`, city in `station/city.json`) - the
+   long-term, larger shape: a 448 m drum spinning at 2 rpm for 1.0 g, built
+   from repeating 100 m sections. Each section is a **single-storey city**
+   for about 610 people, wrapped round the floor: the top-down plan
+   (`plan/city-plan.html`, made by `plan/make_city.py`) is a strip 1,407 m
+   around x 100 m across, six neighbourhoods of row houses with courtyards,
+   neighbourhood centres and utility halls, parks (31 % green), allotments,
+   a promenade with a tree lawn all the way round, lift plazas where the
+   spokes come down, 740 trees. No stacked storeys, so light reaches every
+   street and garden.
+   - **Roof: a glass barrel vault** per section, 100 m wide and 30 m high
+     (radius 56.7 m), running all the way round and coming down to the floor
+     at the section edges. Air pulls on it with 3.2 MN per metre, carried by
+     carbon ribs every 4 m and a cable net; the glass is 1 x 2 m panes of
+     26 mm laminated glass, each in its own frame (mullion and gaskets) on
+     the net, visible from outside and from the street. (2 x 4 m panes would
+     need about 52 mm glass and twice the glass mass.) 2.8 million m3 and
+     1,920 t of air per section; filling the whole drum would take about
+     10,600 t.
+   - **Light**: glass stops almost no cosmic radiation, so the long-term
+     plan is about 4.5 t per m2 of water over the vault and under the floor
+     (not built yet); then sunlight comes in by mirrors. The view lights the
+     city from a light line along the hub, standing in for that mirror light,
+     with a soft sky glow on walls and trees.
+   - **Mass and launches** per section: about 45,500 t (structure 26,600 t,
+     of it glass vault 13,500 t; houses, halls and paving 10,700 t; growing
+     medium 8,000 t; trees 220 t) and 642 launches: each part type packs on
+     its own (90 t, and only as many as fit the bay: 5 flat-packed houses,
+     24 vault panels, 60 tree crates).
+   - **Walk** (button, or F): first person on the city floor at 1.7 m eye
+     height, turning with the drum, so the street curves up ahead and the
+     far side of the city hangs overhead through the glass. W/A/S/D or the
+     arrow keys walk (Shift runs), click to capture the mouse and look
+     round, or drag; Escape stops. Houses, halls, lift shafts and tree trunks
+     block the way. The screen reader hears where you are, e.g. "Park 2,
+     neighbourhood 2".
+   - Sections 1/2/4 buttons; Ride along stands you on the promenade.
+     **Construction** plays the whole build: Starships parked at ten berths
+     off the open ends, each arriving alone from its own launch window, 20
+     assembly tugs (two per berth) flying every part into place - hub, lift
+     shafts, the floor ring by ring, paving, growing medium (laid dry), halls,
+     houses, the glass vault from the edges up to the crown - then tree crates
+     into the hub, pressurising (the mirror light comes on), a 24 h spin-up,
+     and four days of planting trees and sowing lawns. One section: about
+     day 810 with Florida's one launch a day, about day 70 with Starbase
+     Louisiana added (2029+); about 55 minutes to watch at 3000x
+     (Florida). They do not all arrive at once: only about one launch per
+     pad per day can reach the station's orbit plane.
 
 **Construction** (either design, or add `/build` to the address, e.g.
 `#ring/build`) plays the assembly, planned in real seconds with simple physics
@@ -145,10 +175,13 @@ power and avionics at year 15 (40 % of hardware value), and the totals over
 | Single module (4 people) | $41 M | $82 M | $342 M |
 | Ring, corner nodes (96) | $90 M | $209 M | $931 M |
 | Ring, tilted ports (96) | $89 M | $204 M | $904 M |
-| Drum, 1 section (610) | $310 M | $949 M | $6.71 B |
+| Drum, 1 section (610) | $357 M | $1.14 B | $8.02 B |
 
 Over 30 years (realistic): module $10.6 B, rings $37-39 B, drum section
-$397 B; per person-year $89 M, $13-14 M and $22 M.
+$511 B; per person-year $89 M, $13-14 M and $28 M. The drum section's build
+cost (realistic $210 B, stated goals $16 B) counts the structure at $/kg, the
+city (houses, halls, paving) at its own $/kg, soil and trees as bulk goods,
+and its 20 assembly tugs.
 
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.
 **Cutaway** opens the hull to show the empty interior, **Starship bay fit**

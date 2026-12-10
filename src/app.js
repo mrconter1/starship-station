@@ -603,27 +603,144 @@
   }
 
   // ---------- design 4: the gravity drum ----------
-  // A wide cylinder spinning about its axis (z). The pressurised habitat is an
-  // annulus at the rim: a floor (the outer hull), a 20 m high ceiling (the
-  // inner hull, lit as an artificial sky), and end walls. It is built from
-  // repeating 100 m sections of hull panels (8 m x 16.7 m, flat-packed in a
-  // Starship bay); each section adds 1.4 km of curved street 100 m wide.
-  const DR = DRUM;
-  function drumGeom(n) {
-    const R = DR.radius_m, Hh = DR.habitat_height_m, len = n * DR.section_length_m, rc = R - Hh;
-    const w = DR.spin_rpm * 2 * P / 60;
-    const outerA = 2 * P * R * len, ceilA = 2 * P * rc * len, endA = 2 * P * (R * R - rc * rc) / 2;   // two end walls
-    const shell = (outerA * DR.hull.outer_kg_m2 + ceilA * DR.hull.ceiling_kg_m2 + endA * DR.hull.end_wall_kg_m2
-      + outerA * DR.hull.floor_deck_kg_m2) / 1000;                       // tonnes
-    const spokes = 2 * DR.spokes_per_end, spokeLen = rc - DR.hub_radius_m;
-    const spokeMass = spokes * spokeLen * 2 * P * DR.spoke_radius_m * 40 / 1000;   // light pressurised lift shafts
-    const total = shell + spokeMass;
+  // A wide cylinder spinning about its axis (z), built from repeating 100 m
+  // sections. Each section is a single-storey city (station/city.json: a strip
+  // 1,407 m around x 100 m across, wrapped round the floor) under its own glass
+  // barrel vault, 30 m high, that comes down to the floor at the section edges.
+  // The floor is the outer hull, 8 m x 16.7 m panels flat-packed in a Starship
+  // bay. A hub runs along the axis; in every section six lift shafts (spokes)
+  // come down to the lift plazas at each side of the strip.
+  const DR = DRUM, DV = DR.vault, DC = DR.city;
+  const CITY_L = CITY.strip.length_m, CITY_W = CITY.strip.width_m, CITY_NB = CITY.layout.neighbourhood_length_m;
+  const VAULT_R = CITY.vault.radius_m, VAULT_RISE = DV.rise_m, VAULT_PHI = Math.asin(CITY_W / 2 / VAULT_R);
+  const vaultPt = phi => ({ z: CITY_W / 2 + VAULT_R * Math.sin(phi), h: VAULT_R * Math.cos(phi) - (VAULT_R - VAULT_RISE) });
+  const CITY_TYPES = Object.keys(CITY.types);
+  const GREEN = new Set(['park', 'lawn', 'allot']);
+  const SPOKES = DR.spokes_per_section_end;
+  // the city on a 0.5 m grid (zones drawn in order, later ones win, as in
+  // plan/make_city.py), merged into ground tiles at most 8 m long, plus a
+  // grid of where a walker cannot go (houses, halls, lift shafts, tree trunks)
+  let cityCache = null;
+  function cityLayout() {
+    if (cityCache) return cityCache;
+    const NX = Math.round(CITY_L / 0.5), NZ = Math.round(CITY_W / 0.5), cx = CITY_L / NX, cz = CITY_W / NZ;
+    const grid = new Uint8Array(NX * NZ).fill(CITY_TYPES.indexOf('park')), zoneOf = new Int16Array(NX * NZ).fill(-1);
+    const cell = (i, j) => j * NX + ((i % NX) + NX) % NX;
+    CITY.zones.forEach((zn, zi) => {
+      const t = CITY_TYPES.indexOf(zn.type);
+      const i0 = Math.round(zn.x0 / cx), i1 = Math.round(zn.x1 / cx), j0 = Math.max(0, Math.round(zn.z0 / cz)), j1 = Math.min(NZ, Math.round(zn.z1 / cz));
+      for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) { const k = cell(i, j); grid[k] = t; zoneOf[k] = zn.name ? zi : -1; }
+    });
+    const used = new Uint8Array(NX * NZ), tiles = [], maxI = Math.round(DC.tile_max_m / cx);
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i;
+      if (used[k]) continue;
+      const t = grid[k];
+      let w = 1, h = 1;
+      while (i + w < NX && w < maxI && !used[k + w] && grid[k + w] === t) w++;
+      grow: while (j + h < NZ) { const r = (j + h) * NX + i; for (let q = 0; q < w; q++) if (used[r + q] || grid[r + q] !== t) break grow; h++; }
+      for (let jj = j; jj < j + h; jj++) used.fill(1, jj * NX + i, jj * NX + i + w);
+      tiles.push({ type: CITY_TYPES[t], x0: i * cx, x1: (i + w) * cx, z0: j * cz, z1: (j + h) * cz });
+    }
+    const halls = [];
+    for (const zn of CITY.zones) if (zn.type === 'centre' || zn.type === 'utility') {
+      const ins = DC.building_inset_m, x0 = zn.x0 + ins, x1 = zn.x1 - ins;
+      const nC = Math.max(1, Math.round((x1 - x0) / DC.building_chunk_m)), w = (x1 - x0) / nC;
+      for (let c = 0; c < nC; c++) halls.push({ kind: zn.type, name: zn.name, x0: x0 + c * w, x1: x0 + (c + 1) * w, z0: zn.z0 + ins, z1: zn.z1 - ins });
+    }
+    const blocked = new Uint8Array(NX * NZ);
+    const block = (x0, x1, z0, z1) => {
+      for (let j = Math.max(0, Math.floor(z0 / cz)); j < Math.min(NZ, Math.ceil(z1 / cz)); j++)
+        for (let i = Math.floor(x0 / cx); i < Math.ceil(x1 / cx); i++) blocked[cell(i, j)] = 1;
+    };
+    CITY.houses.forEach(h => block(h.x - 0.2, h.x + h.w + 0.2, h.z - 0.2, h.z + h.d + 0.2));
+    halls.forEach(b => block(b.x0 - 0.2, b.x1 + 0.2, b.z0 - 0.2, b.z1 + 0.2));
+    CITY.landings.forEach(l => block(l.x - DR.spoke_radius_m - 0.3, l.x + DR.spoke_radius_m + 0.3, l.z - DR.spoke_radius_m - 0.3, l.z + DR.spoke_radius_m + 0.3));
+    CITY.trees.forEach(tr => block(tr.x - 0.35, tr.x + 0.35, tr.z - 0.35, tr.z + 0.35));
+    const cellAt = (x, z) => cell(Math.floor(x / cx), Math.min(NZ - 1, Math.max(0, Math.floor(z / cz))));
+    return (cityCache = { NX, NZ, cx, cz, grid, zoneOf, tiles, halls, blocked, cellAt });
+  }
+  // every part of a drum of n sections, in build order, as plain numbers
+  // (placement and mass); buildDrum turns them into instances, drumGeom
+  // weighs them and packs them into launches, the timeline flies them
+  const specCache = {};
+  function drumSpecs(n) {
+    if (specCache[n]) return specCache[n];
+    const R = DR.radius_m, len = n * DR.section_length_m, C = cityLayout();
+    const secZ = s => -len / 2 + s * DR.section_length_m;           // world z of a section's edge (city z = 0)
+    const T = {};
+    const add = (type, cap, items) => { T[type] = { cap, items }; };
+    // hub: 16 m segments along the axis, built from the middle outwards
+    const hubLen = len + 60, nHub = Math.ceil(hubLen / 16), hubSeg = hubLen / nHub;
+    add('hub', 12, [...Array(nHub).keys()].sort((a, b) => Math.abs(a - (nHub - 1) / 2) - Math.abs(b - (nHub - 1) / 2))
+      .map(i => ({ z: -hubLen / 2 + (i + 0.5) * hubSeg, len: hubSeg, mass: 40 })));
+    // spokes: lift shafts from the hub down to the lift plazas, innermost segments first
+    const spokeLen = R - DR.hub_radius_m, nSpk = Math.ceil(spokeLen / 14.5), spkSeg = spokeLen / nSpk;
+    const spkMass = spkSeg * 2 * P * DR.spoke_radius_m * 40 / 1000;
+    const spokes = [];
+    for (let s2 = 0; s2 < nSpk; s2++) for (let sec = 0; sec < n; sec++) for (const l of CITY.landings)
+      spokes.push({ a: l.x / R, z: secZ(sec) + l.z, r: DR.hub_radius_m + (s2 + 0.5) * spkSeg, len: spkSeg, mass: spkMass });
+    add('spoke', 12, spokes);
+    // floor = outer hull: rings of panels from the middle of the drum outwards
     const panelsAround = Math.round(2 * P * R / DR.panel_width_m), panelRings = Math.round(DR.section_length_m / DR.panel_length_m);
+    const plen = DR.section_length_m / panelRings, dA = 2 * P / panelsAround;
+    const floorMass = 2 * P * R / panelsAround * plen * (DR.hull.outer_kg_m2 + DR.hull.floor_deck_kg_m2) / 1000;
+    const rowsZ = [...Array(panelRings * n).keys()].map(i => -len / 2 + (i + 0.5) * plen).sort((a, b) => Math.abs(a) - Math.abs(b));
+    const floor = [];
+    for (const z of rowsZ) for (let k = 0; k < panelsAround; k++) floor.push({ a: k * dA, z, mass: floorMass });
+    add('floor', 12, floor);
+    // the city, section by section: paving, soil (laid dry), halls, houses
+    const perSec = (fn) => { const out = []; for (let sec = 0; sec < n; sec++) fn(sec, out); return out; };
+    const tileOf = (sec, t, kg) => ({ sec, z0w: secZ(sec), x0: t.x0, x1: t.x1, z0: t.z0, z1: t.z1, type: t.type,
+      mass: (t.x1 - t.x0) * (t.z1 - t.z0) * kg / 1000 });
+    add('paving', 40, perSec((sec, out) => C.tiles.forEach(t => { if (!GREEN.has(t.type)) out.push(tileOf(sec, t, DC.paving_kg_m2)); })));
+    add('soil', 12, perSec((sec, out) => C.tiles.forEach(t => { if (GREEN.has(t.type)) out.push(tileOf(sec, t, DC.soil_kg_m2)); })));
+    add('hall', 12, perSec((sec, out) => C.halls.forEach(b => out.push({ sec, z0w: secZ(sec), ...b,
+      mass: (b.x1 - b.x0) * (b.z1 - b.z0) * (b.kind === 'utility' ? DC.utility_kg_m2 : DC.centre_kg_m2) / 1000 }))));
+    add('house', DC.houses_per_launch, perSec((sec, out) => CITY.houses.forEach(h => out.push({ sec, z0w: secZ(sec), ...h,
+      mass: h.w * h.d * DC.house_kg_per_m2_floor / 1000 }))));
+    // the glass vault: one panel per rib bay (4 m) and row, from both edges up to the crown
+    const bays = Math.round(2 * P * R / DV.rib_spacing_m), dPhi = 2 * VAULT_PHI / DV.rows;
+    const rowsUp = [...Array(DV.rows).keys()].sort((a, b) => Math.abs(a - (DV.rows - 1) / 2) - Math.abs(b - (DV.rows - 1) / 2)).reverse();
+    const vault = [];
+    for (const row of rowsUp) for (let sec = 0; sec < n; sec++) for (let k = 0; k < bays; k++) {
+      const p0 = vaultPt(-VAULT_PHI + row * dPhi), p1 = vaultPt(-VAULT_PHI + (row + 1) * dPhi);
+      const L = Math.hypot(p1.z - p0.z, p1.h - p0.h), hm = (p0.h + p1.h) / 2, w = 2 * P * (R - hm) / bays;
+      vault.push({ sec, a: (k + 0.5) * 2 * P / bays, zm: secZ(sec) + (p0.z + p1.z) / 2, hm, L, w,
+        dz: (p1.z - p0.z) / L, dh: (p1.h - p0.h) / L, mass: w * L * (DV.glass_kg_m2 + DV.ribs_and_net_kg_m2) / 1000 });
+    }
+    add('vault', DV.panels_per_launch, vault);
+    // trees: carried down the lift shafts and planted after spin-up (not flown by the tugs)
+    add('tree', 60, perSec((sec, out) => CITY.trees.forEach(tr => out.push({ sec, z0w: secZ(sec), ...tr, mass: DC.tree_t }))));
+    const order = ['hub', 'spoke', 'floor', 'paving', 'soil', 'hall', 'house', 'vault'];
+    return (specCache[n] = { T, order, panelsAround, panelRings, plen, dA, bays, rowsZ });
+  }
+  // launches: each part type packs on its own (at most 90 t, and at most `cap`
+  // parts that fit the bay), so a launch never mixes, e.g., glass and soil
+  function packLaunches(items, cap) {
+    const out = [];
+    let cur = null;
+    for (const it of items) {
+      if (!cur || cur.mass + it.mass > DR.launch_payload_t || cur.items.length >= cap) { cur = { mass: 0, items: [] }; out.push(cur); }
+      cur.items.push(it); cur.mass += it.mass;
+    }
+    return out;
+  }
+  function drumGeom(n) {
+    const R = DR.radius_m, len = n * DR.section_length_m;
+    const w = DR.spin_rpm * 2 * P / 60;
+    const sp = drumSpecs(n), sum = type => sp.T[type].items.reduce((s, it) => s + it.mass, 0);
+    const structure = sum('hub') + sum('spoke') + sum('floor') + sum('vault');
+    const city = sum('paving') + sum('hall') + sum('house'), soil = sum('soil'), trees = sum('tree');
+    const launchesOf = type => packLaunches(sp.T[type].items, sp.T[type].cap).length;
+    const launchBy = Object.fromEntries([...sp.order, 'tree'].map(t => [t, launchesOf(t)]));
     return {
-      n, R, Hh, len, rc, w, g: w * w * R / 9.80665, floorArea: 2 * P * R * len,
-      volume: P * (R * R - rc * rc) * len, mass: total, launches: Math.ceil(total / DR.launch_payload_t),
-      panelsAround, panelRings, floorPanels: panelsAround * panelRings * n, rimSpeed: w * R,
-      sectionFloor: 2 * P * R * DR.section_length_m,
+      n, R, len, w, g: w * w * R / 9.80665, floorArea: 2 * P * R * len, sectionFloor: 2 * P * R * DR.section_length_m,
+      volume: n * CITY.vault.volume_m3, airT: n * CITY.vault.air_t, people: n * CITY.population,
+      structure, city, soil, trees, vaultMass: sum('vault'), mass: structure + city + soil + trees,
+      launches: Object.values(launchBy).reduce((a, b) => a + b, 0), launchBy,
+      panelsAround: sp.panelsAround, panelRings: sp.panelRings, floorPanels: sp.T.floor.items.length,
+      vaultPanels: sp.T.vault.items.length, rimSpeed: w * R,
     };
   }
   let drumSections = DR.sections_options[0];
@@ -635,146 +752,250 @@
       g.globalAlpha = 1;
     }, ru, rv);
   }
-  // Prefab blocks for the interior: three sizes that fit a Starship bay
-  // (cross-section inside the 8 m envelope, at most 16 m long), stackable into
-  // two- and three-storey compartments. The large one has panoramic windows.
-  const BLOCKS = {
-    S: { size: [6, 5, 5], mass: 6, label: 'small block' },
-    M: { size: [12, 5.5, 5.5], mass: 12, label: 'medium block' },
-    L: { size: [16, 5.5, 5.5], mass: 16, label: 'large block, panoramic windows' },
-  };
-  function windowTexture(kind) {
-    return canvasTexture(256, 256, (g, w, h) => {
-      g.fillStyle = '#e8e3d8'; g.fillRect(0, 0, w, h);
+  // tileable value noise (two octaves), for grass, soil and paving variation
+  const cityNoiseTex = (() => {
+    const N = 128, data = new Uint8Array(N * N * 4), rnd = seeded(4242);
+    const layer = (g) => { const v = Array.from({ length: g * g }, rnd); return (x, y) => {
+      const fx = x * g / N, fy = y * g / N, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+      const s = u => u * u * (3 - 2 * u), at = (i, j) => v[((j % g) + g) % g * g + ((i % g) + g) % g];
+      const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * s(tx), b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * s(tx);
+      return a + (b - a) * s(ty); }; };
+    const l1 = layer(8), l2 = layer(32), l3 = layer(128);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const v = 0.5 * l1(x, y) + 0.3 * l2(x, y) + 0.2 * l3(x, y), k = (y * N + x) * 4;
+      data[k] = data[k + 1] = data[k + 2] = Math.round(255 * v); data[k + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, N, N);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.needsUpdate = true;
+    return t;
+  })();
+  // ground material: per-instance colour (land use), broken up by noise laid in
+  // drum coordinates (metres around, metres along) so it is seamless round the
+  // drum; soil can be bare (brown) until the lawns are sown (uGreen)
+  function groundMat(green) {
+    const m = mat({ color: 0xffffff, roughness: green ? 0.95 : 0.85, metalness: 0 });
+    m.userData.uGreen = { value: 1 };
+    m.customProgramCacheKey = () => 'cityground' + green;
+    const period = CITY_L;                     // noise periods divide the circumference: no seam
+    m.onBeforeCompile = sh => {
+      sh.uniforms.cityNoise = { value: cityNoiseTex };
+      sh.uniforms.uGreen = m.userData.uGreen;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCity;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vec4 cityP = instanceMatrix * vec4(transformed, 1.0);
+#else
+  vec4 cityP = vec4(transformed, 1.0);
+#endif
+  vCity = vec2((atan(cityP.y, cityP.x) / 6.2831853 + 0.5) * ${period.toFixed(3)}, cityP.z);`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vCity;\nuniform sampler2D cityNoise;\nuniform float uGreen;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  ${green ? 'diffuseColor.rgb = mix(vec3(0.30, 0.22, 0.15), diffuseColor.rgb, uGreen);' : ''}
+  float cn = texture2D(cityNoise, vCity * vec2(${(176 / period).toFixed(6)}, 0.125)).r * 0.55
+           + texture2D(cityNoise, vCity * vec2(${(704 / period).toFixed(6)}, 0.5)).r * 0.45;
+  diffuseColor.rgb *= ${green ? '0.62 + 0.75 * cn' : '0.82 + 0.36 * cn'};`);
+    };
+    return m;
+  }
+  function facadeTexture(kind) {
+    return canvasTexture(256, 128, (g, w, h) => {
+      g.fillStyle = '#f2efe8'; g.fillRect(0, 0, w, h);
       const glass = (x, y, ww, hh) => {
-        const gr = g.createLinearGradient(x, y, x + ww, y + hh);
-        gr.addColorStop(0, '#24425e'); gr.addColorStop(1, '#9cc0da');
+        const gr = g.createLinearGradient(x, y, x, y + hh);
+        gr.addColorStop(0, '#5b7890'); gr.addColorStop(1, '#2a3a48');
         g.fillStyle = gr; g.fillRect(x, y, ww, hh);
-        g.strokeStyle = '#6b6f75'; g.lineWidth = 4; g.strokeRect(x, y, ww, hh);
+        g.strokeStyle = '#d8d4cc'; g.lineWidth = 3; g.strokeRect(x, y, ww, hh);
       };
-      if (kind === 'L') {                       // floor-to-ceiling glass, slim mullions
-        glass(8, 14, 240, 228);
-        g.fillStyle = '#6b6f75';
-        for (let x = 8; x <= 248; x += 48) g.fillRect(x - 2, 14, 4, 228);
-        g.fillRect(8, 126, 240, 4);
-      } else if (kind === 'M') {
-        for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) glass(14 + c * 60, 18 + r * 78, 44, 52);
-      } else {
-        glass(28, 40, 76, 64); glass(152, 40, 76, 64);
-        g.fillStyle = '#7a5a3a'; g.fillRect(106, 140, 44, 116);   // a door
+      if (kind === 'front') {                     // a house front: door, two windows
+        glass(22, 34, 56, 46); glass(170, 34, 64, 46);
+        g.fillStyle = '#6d4c33'; g.fillRect(110, 40, 34, 88);
+      } else if (kind === 'back') {               // garden side: a glazed door and a wide window
+        glass(30, 30, 90, 98); glass(150, 34, 80, 46);
+      } else {                                    // halls: a ribbon of glass with mullions
+        glass(0, 28, w, 64);
+        g.fillStyle = '#d8d4cc'; for (let x = 0; x < w; x += 32) g.fillRect(x, 28, 4, 64);
       }
     }, 1, 1);
   }
+  function roofGeometry(w, d, rise, over) {     // a gable roof: ridge along x, slopes to the front and the back
+    const x0 = -w / 2 - over, x1 = w / 2 + over, z0 = -d / 2 - over, z1 = d / 2 + over;
+    const v = [
+      [x0, 0, z0], [x1, 0, z0], [x1, rise, 0], [x0, 0, z0], [x1, rise, 0], [x0, rise, 0],   // front slope
+      [x1, 0, z1], [x0, 0, z1], [x0, rise, 0], [x1, 0, z1], [x0, rise, 0], [x1, rise, 0],   // back slope
+      [x0, 0, z1], [x0, 0, z0], [x0, rise, 0], [x1, 0, z0], [x1, 0, z1], [x1, rise, 0],     // gables
+    ].flat();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(v.length / 3 * 2).fill(0), 2));
+    g.computeVertexNormals();
+    return g;
+  }
+  function mergeGeos(geos) {                    // non-indexed concatenation (position, normal, uv)
+    const gs = geos.map(g => (g.index ? g.toNonIndexed() : g));
+    const out = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'uv']) {
+      const size = gs[0].attributes[name].itemSize, arr = new Float32Array(gs.reduce((s, g) => s + g.attributes[name].array.length, 0));
+      let off = 0;
+      for (const g of gs) { arr.set(g.attributes[name].array, off); off += g.attributes[name].array.length; }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, size));
+    }
+    return out;
+  }
+  // one vault panel (4 m rib bay x ~10 m of arch) holds 4 x 5 panes of 1 x 2 m,
+  // each in its own frame: an 8 cm aluminium mullion with a dark gasket each
+  // side, clamped onto the cable net that runs along the frame lines.
+  // Edges carry half a frame, the neighbouring panel the other half.
+  const glassNetTex = canvasTexture(512, 512, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const sky = g.createLinearGradient(0, 0, w, h);                  // faint tint and a soft reflection
+    sky.addColorStop(0, 'rgba(214, 230, 242, 0.16)'); sky.addColorStop(0.5, 'rgba(190, 210, 228, 0.07)'); sky.addColorStop(1, 'rgba(214, 230, 242, 0.13)');
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    const bar = (x0, y0, x1, y1, half) => {                           // mullion + gaskets, as a filled band
+      const wd = half ? 7 : 14, gk = 3;
+      const horiz = y0 === y1;
+      const rect = (off, size, col) => { g.fillStyle = col; horiz ? g.fillRect(x0, y0 + off, x1 - x0, size) : g.fillRect(x0 + off, y0, size, y1 - y0); };
+      const a = half && (horiz ? y0 > 0 : x0 > 0) ? -wd : half ? 0 : -wd / 2;
+      rect(a - gk, wd + 2 * gk, 'rgba(22, 24, 28, 0.92)');            // gasket
+      rect(a, wd, 'rgba(168, 174, 182, 0.97)');                        // frame
+    };
+    for (let i = 0; i <= 4; i++) bar(i * w / 4, 0, i * w / 4, h, i === 0 || i === 4);
+    for (let i = 0; i <= 5; i++) bar(0, i * h / 5, w, i * h / 5, i === 0 || i === 5);
+  }, 1, 1);
+  // light inside: sunlight brought in by mirrors and spread from a light line
+  // along the hub (the 3D view puts one light on the axis, shining outward)
+  const axisLight = new THREE.PointLight(0xfff3e2, 0, 0, 0), AXIS_LIGHT = 2.6;
+  // the light under the vault is also diffuse, from the whole glass sky, so
+  // walls and the undersides of trees are never black: a soft glow on the
+  // city's materials stands in for that, and follows the mirror light
+  const cityGlow = [];
+  function glow(m, color, k) { m.emissive = new THREE.Color(color); m.userData.glow = k; m.emissiveIntensity = k; cityGlow.push(m); return m; }
+  function setCityLight(f) { axisLight.intensity = AXIS_LIGHT * f; cityGlow.forEach(m => { m.emissiveIntensity = m.userData.glow * f; }); }
   function buildDrum(n) {
-    const d = drumGeom(n);
+    const d = drumGeom(n), sp = drumSpecs(n), R = d.R;
     const group = new THREE.Group(), spin = new THREE.Group();
     group.add(spin);
-    const dA = 2 * P / d.panelsAround, plen = DR.section_length_m / d.panelRings;
-    const ceilAround = Math.round(2 * P * d.rc / DR.panel_width_m), dAc = 2 * P / ceilAround;
-    // a curved hull panel centred at angle -pi/2; an instance turns it into place
-    const panelGeo = (r, arc) => new THREE.CylinderGeometry(r, r, plen, 3, 1, true, -arc / 2, arc).rotateX(P / 2);
-    const at = (angle, z, r = 0) => new THREE.Matrix4().makeRotationZ(angle + P / 2).setPosition(0, 0, z);
+    spin.add(axisLight);
+    setCityLight(1);
     const parts = {};                         // type -> { meshes: [InstancedMesh], place: [Matrix4], ... }
-    function part(type, geos, mats, place, extra) {
+    function part(type, geos, mats, place, extra = {}) {
       const meshes = geos.map((g, i) => {
         const im = new THREE.InstancedMesh(g, mats[i], Math.max(1, place.length));
-        place.forEach((m4, k) => im.setMatrixAt(k, m4));
         im.count = place.length;
-        im.castShadow = i === 0; im.receiveShadow = true;
-        im.computeBoundingSphere();
+        im.castShadow = extra.shadow ? extra.shadow(i) : i === 0; im.receiveShadow = true;
         spin.add(im);
         return im;
       });
       parts[type] = { meshes, place, geo: geos[0], mat: mats[0], ...extra };
+      setPartOrder(parts[type], place.map((_, k) => k));
+      meshes.forEach(im => im.computeBoundingSphere());
     }
-    // hub: 16 m segments along the axis, built from the middle outwards
-    const hubLen = d.len + 60, nHub = Math.ceil(hubLen / 16), hubSeg = hubLen / nHub;
-    const hubOrder = [...Array(nHub).keys()].sort((a, b) => Math.abs(a - (nHub - 1) / 2) - Math.abs(b - (nHub - 1) / 2));
-    part('hub', [new THREE.CylinderGeometry(DR.hub_radius_m, DR.hub_radius_m, hubSeg - 0.2, 40).rotateX(P / 2)],
+    // the frame of a point on the floor: x around (with the spin), y up toward the axis, z along the axis
+    const floorFrame = (a, z, r = R) => { const c = Math.cos(a), s = Math.sin(a);
+      return new THREE.Matrix4().makeBasis(new THREE.Vector3(-s, c, 0), new THREE.Vector3(-c, -s, 0), new THREE.Vector3(0, 0, 1)).setPosition(c * r, s * r, z); };
+    const scaled = (m4, sx, sy, sz) => m4.multiply(new THREE.Matrix4().makeScale(sx, sy, sz));
+    // hub
+    part('hub', [new THREE.CylinderGeometry(DR.hub_radius_m, DR.hub_radius_m, sp.T.hub.items[0].len - 0.2, 40).rotateX(P / 2)],
       [mat({ map: domeTex, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })],
-      hubOrder.map(i => new THREE.Matrix4().makeTranslation(0, 0, -hubLen / 2 + (i + 0.5) * hubSeg)),
-      { mass: 40, label: 'hub segment', approach: () => new THREE.Vector3(0, 0, 1), radius: DR.hub_radius_m });
-    // spokes (lift shafts): innermost segments first on every spoke
-    const spokeLen = d.rc - DR.hub_radius_m, nSpk = Math.ceil(spokeLen / 14.5), spkSeg = spokeLen / nSpk;
-    const spokePlace = [];
-    for (let s2 = 0; s2 < nSpk; s2++) for (const zEnd of [-1, 1]) for (let j = 0; j < DR.spokes_per_end; j++) {
-      const a = (j + 0.5) * 2 * P / DR.spokes_per_end;
-      spokePlace.push(new THREE.Matrix4().makeTranslation(0, 0, zEnd * (d.len / 2 - 6))
-        .multiply(new THREE.Matrix4().makeRotationZ(a - P / 2)).multiply(new THREE.Matrix4().makeTranslation(0, DR.hub_radius_m + (s2 + 0.5) * spkSeg, 0)));
-    }
-    part('spoke', [new THREE.CylinderGeometry(DR.spoke_radius_m, DR.spoke_radius_m, spkSeg - 0.15, 20)],
-      [mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })], spokePlace,
-      { mass: 3, label: 'spoke segment', approach: m4 => new THREE.Vector3(0, 0, Math.sign(new THREE.Vector3().setFromMatrixPosition(m4).z) || 1), radius: DR.spoke_radius_m });
-    // floor = outer hull: rings of panels from the middle of the drum outwards
-    const rowsZ = [...Array(d.panelRings * n).keys()].map(i => -d.len / 2 + (i + 0.5) * plen).sort((a, b) => Math.abs(a) - Math.abs(b));
-    const floorPlace = [];
-    for (const z of rowsZ) for (let k = 0; k < d.panelsAround; k++) floorPlace.push(at(k * dA, z));
+      sp.T.hub.items.map(it => new THREE.Matrix4().makeTranslation(0, 0, it.z)),
+      { label: 'hub segment', approach: () => new THREE.Vector3(0, 0, 1), radius: DR.hub_radius_m, center: new THREE.Vector3() });
+    // spokes
+    part('spoke', [new THREE.CylinderGeometry(DR.spoke_radius_m, DR.spoke_radius_m, sp.T.spoke.items[0].len - 0.15, 20)],
+      [mat({ color: 0xe4dfd4, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })],
+      sp.T.spoke.items.map(it => new THREE.Matrix4().makeTranslation(0, 0, it.z).multiply(new THREE.Matrix4().makeRotationZ(it.a - P / 2))
+        .multiply(new THREE.Matrix4().makeTranslation(0, it.r, 0))),
+      { label: 'spoke segment', approach: m4 => new THREE.Vector3(0, 0, Math.sign(new THREE.Vector3().setFromMatrixPosition(m4).z) || 1),
+        radius: DR.spoke_radius_m, center: new THREE.Vector3() });
+    // floor = outer hull, a bare deck inside until the city is laid on it
+    const panelGeo = (r, arc) => new THREE.CylinderGeometry(r, r, sp.plen, 3, 1, true, -arc / 2, arc).rotateX(P / 2);
     const radialOut = m4 => { const p3 = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(m4).multiply(new THREE.Matrix4().makeTranslation(0, -1, 0))); p3.z = 0; return p3.normalize(); };
-    part('floor', [panelGeo(d.R, dA), panelGeo(d.R - 0.05, dA)],
+    part('floor', [panelGeo(R, sp.dA), panelGeo(R - 0.03, sp.dA)],
       [mat({ map: drumTexture('#9aa1aa', '#d9dce0', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.FrontSide }),
-       mat({ map: drumTexture('#5b6b4c', '#6f8a55', 1, 1), roughness: 0.95, metalness: 0, side: THREE.BackSide, emissive: new THREE.Color(0x3e5530) })],
-      floorPlace, { mass: 10.8, label: 'floor panel', approach: m4 => radialOut(m4), radius: 1, centerR: d.R });
-    // interior: streets of prefab blocks, lower storeys first
-    const rnd = seeded(77), blockLots = { S: [], M: [], L: [] };
-    const lotArc = 24 / d.R, nLots = Math.floor(2 * P / lotArc);
-    for (let sec = 0; sec < n; sec++) {
-      const zc = -d.len / 2 + (sec + 0.5) * DR.section_length_m;
-      for (const off of [-41, -31, -21, 21, 31, 41]) for (let lot = 0; lot < nLots; lot++) {
-        if (rnd() < 0.25) continue;                                   // a park
-        const r0 = rnd(), type = r0 < 0.3 ? 'L' : r0 < 0.7 ? 'M' : 'S';
-        const levels = 1 + Math.floor(rnd() * (type === 'L' ? 2 : 3));
-        const th = (lot + 0.5) * lotArc;
-        const c = Math.cos(th), s = Math.sin(th);
-        for (let lv = 0; lv < levels; lv++) {
-          const hgt = BLOCKS[type].size[1];
-          const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(-s, c, 0), new THREE.Vector3(-c, -s, 0), new THREE.Vector3(0, 0, 1));
-          const m4 = basis.setPosition(c * (d.R - lv * hgt), s * (d.R - lv * hgt), zc + off);
-          blockLots[type].push({ m4, lv, th });
-        }
-      }
-    }
-    for (const type of ['S', 'M', 'L']) {
-      const [lx, ly, lz] = BLOCKS[type].size;
-      const lots = blockLots[type].sort((a, b) => a.lv - b.lv || a.th - b.th);
-      const wMat = mat({ map: windowTexture(type), roughness: 0.55, metalness: 0.1, emissive: new THREE.Color(type === 'L' ? 0x3a3020 : 0x2a2620) });
-      part('block' + type, [new THREE.BoxGeometry(lx, ly, lz).translate(0, ly / 2, 0)], [wMat], lots.map(l => l.m4),
-        { mass: BLOCKS[type].mass, label: BLOCKS[type].label, approach: m4 => radialOut(m4).negate(), radius: ly });
-    }
-    // ceiling: structure seen from the axis, light panels seen from the floor
-    const ceilPlace = [];
-    for (const z of rowsZ) for (let k = 0; k < ceilAround; k++) ceilPlace.push(at(k * dAc, z));
-    part('ceiling', [panelGeo(d.rc, dAc), panelGeo(d.rc + 0.05, dAc)],
-      [mat({ map: drumTexture('#aab1ba', '#c7ccd2', 1, 1), roughness: 0.6, metalness: 0.3, side: THREE.BackSide }),
-       mat({ color: 0xf4f1e8, emissive: new THREE.Color(0xbfc8d8), emissiveIntensity: 0.55, roughness: 0.9, side: THREE.FrontSide })],
-      ceilPlace, { mass: 9.7, label: 'ceiling panel', approach: m4 => radialOut(m4).negate(), radius: 1 });
-    // end walls: annular panels at both ends
-    const endPlace = [];
-    for (const zEnd of [-1, 1]) for (let k = 0; k < d.panelsAround; k++) {
-      endPlace.push(new THREE.Matrix4().makeRotationZ(k * dA).setPosition(0, 0, zEnd * d.len / 2));
-    }
-    part('end', [new THREE.RingGeometry(d.rc, d.R, 2, 1, -dA / 2, dA)],
-      [mat({ map: drumTexture('#9aa1aa', '#d4d8dd', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide })],
-      endPlace, { mass: 9.8, label: 'end wall panel', approach: m4 => new THREE.Vector3(0, 0, Math.sign(new THREE.Vector3().setFromMatrixPosition(m4).z) || 1), radius: 1,
-        centerR: (d.rc + d.R) / 2 });
-    // see-through bulkheads between 100 m sections (installed with the end walls)
-    const bulk = new THREE.Group();
-    const bulkMat = mat({ color: 0xb8bec6, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
-    for (let k = 1; k < n; k++) {
-      const ring = new THREE.Mesh(new THREE.RingGeometry(d.rc, d.R, d.panelsAround, 1), bulkMat);
-      ring.position.z = -d.len / 2 + k * DR.section_length_m;
-      bulk.add(ring);
-    }
-    spin.add(bulk);
-    // one person standing on the floor next to where the ride-along camera stands
+       mat({ map: drumTexture('#8a8f96', '#b4b8bd', 1, 1), roughness: 0.9, metalness: 0.1, side: THREE.BackSide })],
+      sp.T.floor.items.map(it => new THREE.Matrix4().makeRotationZ(it.a + P / 2).setPosition(0, 0, it.z)),
+      { label: 'floor panel', approach: m4 => radialOut(m4), radius: 1, center: new THREE.Vector3(0, -R, 0) });
+    // ground: paving and soil tiles, coloured by land use
+    const LAND = { park: 0x5b8a3a, lawn: 0x679a41, allot: 0x6e6a34, housing: 0xb8b0a0, centre: 0xcac3b5, utility: 0x9c9b96,
+      path: 0xd9d2c3, plaza: 0xe3ddcf, service: 0x85868a };
+    const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+    const tilePlace = (list, hgt) => list.map(t => scaled(floorFrame((t.x0 + t.x1) / 2 / R, t.z0w + (t.z0 + t.z1) / 2, R - 0.035), t.x1 - t.x0, hgt, t.z1 - t.z0));
+    const vary = (hex, k, amt) => { const r = seeded(k * 7919 + 13); return new THREE.Color(hex).offsetHSL((r() - 0.5) * amt * 0.1, (r() - 0.5) * amt * 0.2, (r() - 0.5) * amt * 0.12); };
+    const up = m4 => new THREE.Vector3().setFromMatrixColumn(m4, 1).normalize();
+    part('paving', [unitBox], [groundMat(false)], tilePlace(sp.T.paving.items, 0.06),
+      { label: 'paving slabs', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false,
+        colors: [sp.T.paving.items.map((t, k) => vary(LAND[t.type], k, 0.4))] });
+    part('soil', [unitBox], [groundMat(true)], tilePlace(sp.T.soil.items, DC.soil_depth_m),
+      { label: 'growing medium', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false,
+        colors: [sp.T.soil.items.map((t, k) => vary(LAND[t.type], k, 0.6))] });
+    // halls: neighbourhood centres and utility plant rooms, one storey, built from 4 m modules
+    const hallTex = facadeTexture('hall'), hallWall = glow(mat({ map: hallTex, emissiveMap: hallTex, roughness: 0.6, metalness: 0.05 }), 0xffffff, 0.32);
+    const hallRoof = mat({ color: 0xd0d2d4, roughness: 0.75, metalness: 0.2 });
+    part('hall', [unitBox], [[hallWall, hallWall, hallRoof, hallRoof, hallWall, hallWall]],
+      sp.T.hall.items.map(b => scaled(floorFrame((b.x0 + b.x1) / 2 / R, b.z0w + (b.z0 + b.z1) / 2, R - 0.06), b.x1 - b.x0 - 0.05,
+        b.kind === 'utility' ? DC.utility_height_m : DC.centre_height_m, b.z1 - b.z0)),
+      { label: 'hall module', approach: up, radius: 4, center: new THREE.Vector3(0, 0.5, 0),
+        colors: [sp.T.hall.items.map((b, k) => vary(b.kind === 'utility' ? 0xb9bcc0 : 0xf1e6d2, k, 0.3))] });
+    // houses: walls with a door and windows to the street, a gable roof
+    const h0 = CITY.houses[0], wallH = DC.house_wall_m;
+    const fTex = facadeTexture('front'), bTex = facadeTexture('back');
+    const frontMat = glow(mat({ map: fTex, emissiveMap: fTex, roughness: 0.8, metalness: 0 }), 0xffffff, 0.32);
+    const backMat = glow(mat({ map: bTex, emissiveMap: bTex, roughness: 0.8, metalness: 0 }), 0xffffff, 0.32);
+    const sideMat = glow(mat({ color: 0xf2efe8, roughness: 0.85, metalness: 0 }), 0xf2efe8, 0.3);
+    const roofMat = mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide });
+    const houseGeo = new THREE.BoxGeometry(h0.w, wallH, h0.d).translate(0, wallH / 2, 0);
+    const roofGeo = roofGeometry(h0.w, h0.d, DC.house_roof_rise_m, 0.35).translate(0, wallH, 0);
+    const ROOFS = [0x9c4f36, 0xa85d3c, 0x4b5058, 0x3d4247, 0x4f6a3a, 0x7b3a2c];
+    const WALLS = [0xf3efe6, 0xefe2c8, 0xe9d9c4, 0xdfe4e6, 0xf0dcd2, 0xe4e8dc];
+    part('house', [houseGeo, roofGeo], [[sideMat, sideMat, sideMat, sideMat, frontMat, backMat], roofMat],
+      sp.T.house.items.map(h => {
+        const m4 = floorFrame((h.x + h.w / 2) / R, h.z0w + h.z + h.d / 2, R - 0.06);
+        return h.z + h.d / 2 > CITY_W / 2 ? m4 : m4.multiply(new THREE.Matrix4().makeRotationY(P));   // front to the street
+      }),
+      { label: 'house kit', approach: up, radius: 4, center: new THREE.Vector3(0, wallH / 2, 0), shadow: () => true,
+        colors: [sp.T.house.items.map((h, k) => new THREE.Color(WALLS[k % WALLS.length]).lerp(new THREE.Color(0xffffff), 0.2)),
+          sp.T.house.items.map((h, k) => vary(ROOFS[Math.floor(seeded(k + 99)() * ROOFS.length)], k, 0.3))] });
+    // the vault: glass on a cable net, a carbon rib along one edge and a purlin across
+    const vaultFrame = it => {
+      const c = Math.cos(it.a), s = Math.sin(it.a);
+      const X = new THREE.Vector3(-s, c, 0), U = new THREE.Vector3(-c, -s, 0), Z = new THREE.Vector3(0, 0, 1);
+      const Tp = U.clone().multiplyScalar(it.dh).addScaledVector(Z, it.dz), Y = U.clone().multiplyScalar(it.dz).addScaledVector(Z, -it.dh);
+      return new THREE.Matrix4().makeBasis(X, Y, Tp).setPosition(c * (R - it.hm), s * (R - it.hm), it.zm)
+        .multiply(new THREE.Matrix4().makeScale(it.w, 1, 1));
+    };
+    const L0 = sp.T.vault.items[0].L;
+    const glassGeo = new THREE.PlaneGeometry(1, L0).rotateX(-P / 2);
+    const ribGeo = mergeGeos([new THREE.BoxGeometry(0.08, 0.45, L0 + 0.1).translate(-0.5, -0.2, 0),
+      new THREE.BoxGeometry(1, 0.22, 0.12).translate(0, -0.12, -L0 / 2)]);
+    const glassMat = mat({ map: glassNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
+    part('vault', [ribGeo, glassGeo], [mat({ color: 0x2b2e33, roughness: 0.45, metalness: 0.3 }), glassMat],
+      sp.T.vault.items.map(vaultFrame),
+      { label: 'vault panel', approach: up, radius: 2, center: new THREE.Vector3(), shadow: i => i === 0 });
+    // trees: a trunk and a low-poly crown, size and colour varied
+    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 3.2, 6).translate(0, 1.6, 0);
+    const crownGeo = new THREE.IcosahedronGeometry(2.5, 1).scale(1, 1.15, 1).translate(0, 5.2, 0);
+    const TREES = [0x3f6e2f, 0x4c7d34, 0x35602a, 0x5a8a3a, 0x466b2b, 0x6b8f3d];
+    part('tree', [trunkGeo, crownGeo], [glow(mat({ color: 0x5b4636, roughness: 0.9 }), 0x5b4636, 0.3), glow(mat({ color: 0xffffff, roughness: 0.85, flatShading: true }), 0x3d5a2a, 0.35)],
+      sp.T.tree.items.map((tr, k) => { const sc = tr.r / 2.5 * (0.85 + 0.3 * seeded(k + 7)());
+        return scaled(floorFrame(tr.x / R, tr.z0w + tr.z, R - 0.25).multiply(new THREE.Matrix4().makeRotationY(k * 2.4)), sc, sc, sc); }),
+      { label: 'tree', shadow: () => true, colors: [null, sp.T.tree.items.map((t, k) => vary(TREES[k % TREES.length], k, 0.5))] });
+    // one person standing on the promenade next to where the ride-along camera stands
     const person = makeHuman('stand');
     const holder = new THREE.Group();
     const th0 = -P / 2 + 0.012;
-    holder.position.set(Math.cos(th0) * (d.R - 0.93), Math.sin(th0) * (d.R - 0.93), 1.5);
+    holder.position.set(Math.cos(th0) * (d.R - 1.02), Math.sin(th0) * (d.R - 1.02), -d.len / 2 + 44);
     holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-Math.cos(th0), -Math.sin(th0), 0));
     holder.add(person);
     spin.add(holder);
-    const order = ['hub', 'spoke', 'floor', 'blockS', 'blockM', 'blockL', 'ceiling', 'end'];
-    return { group, spin, drum: d, parts, order, bulk, person: holder };
+    return { group, spin, drum: d, parts, order: sp.order, person: holder };
+  }
+  // write a part's instances in the given order of its places (so that a count reveals the first ones)
+  function setPartOrder(pt, idxs) {
+    pt.meshes.forEach((im, i) => {
+      const cols = pt.colors && pt.colors[i];
+      idxs.forEach((src, k) => { im.setMatrixAt(k, pt.place[src]); if (cols) im.setColorAt(k, cols[src]); });
+      im.instanceMatrix.needsUpdate = true;
+      if (cols) im.instanceColor.needsUpdate = true;
+    });
   }
 
   // ---------- lights ----------
@@ -1045,6 +1266,11 @@
     if (!pointers.has(e.pointerId)) return;
     const [px, py] = pointers.get(e.pointerId);
     pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (walk.on) {                             // walking: drag to look (or click to capture the mouse)
+      walk.yaw += (e.clientX - px) * 0.004;
+      walk.pitch = THREE.MathUtils.clamp(walk.pitch - (e.clientY - py) * 0.004, -1.4, 1.4);
+      return;
+    }
     if (pointers.size === 1) {
       view.az -= (e.clientX - px) * 0.006;
       view.el = THREE.MathUtils.clamp(view.el + (e.clientY - py) * 0.006, -1.5, 1.5);
@@ -1059,6 +1285,7 @@
   canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
   canvas.addEventListener('dblclick', () => Object.assign(view, DEFAULT_VIEW));
   window.addEventListener('keydown', e => {
+    if (walk.on) return;                       // walking uses the arrow keys itself
     const k = { ArrowLeft: () => view.az += 0.08, ArrowRight: () => view.az -= 0.08,
       ArrowUp: () => view.el = Math.min(1.5, view.el + 0.08), ArrowDown: () => view.el = Math.max(-1.5, view.el - 0.08),
       '+': () => zoom(0.9), '-': () => zoom(1.1) }[e.key];
@@ -1114,6 +1341,7 @@
   function cabinLight() { interiorLight.intensity = design === DESIGNS.module ? (cutaway ? 30 : 12) : 0; }
   function selectDesign(key) {
     if (build.on) setBuild(false, false);
+    if (walk.on) setWalk(false);
     designKey = key;
     design = DESIGNS[key];
     const built = builtCache[key] || (builtCache[key] = design.build());
@@ -1177,6 +1405,99 @@
     else { if (viewBeforeRide) Object.assign(view, viewBeforeRide); camera.up.set(0, 1, 0); }
   }
   btnRide.addEventListener('click', () => setRide(!ride));
+  // ---------- walk: first person on the drum floor ----------
+  // You stand 1.7 m tall on the city floor and turn with the drum: "down" is
+  // outward, away from the axis, so the street curves up ahead and the far
+  // side of the city hangs overhead. W/A/S/D or the arrow keys walk (Shift
+  // runs), the mouse looks around (click to capture it), Escape stops.
+  // Houses, halls, lift shafts and tree trunks block the way, and so does
+  // the vault where it comes down to the floor at the section edges.
+  const walk = { on: false, x: 0, z: 44, sec: 0, yaw: 0, pitch: 0, keys: new Set(), place: '', saidAt: 0, locked: false };
+  let viewBeforeWalk = null;
+  const btnWalk = document.getElementById('btn-walk');
+  const EYE = 1.7, WALK_V = 1.4, RUN_V = 4.0;
+  function walkPlace(x, z) {                   // what is here: the zone and the neighbourhood, for the screen reader
+    const C = cityLayout(), k = C.cellAt(((x % CITY_L) + CITY_L) % CITY_L, z), zi = C.zoneOf[k];
+    const type = CITY_TYPES[C.grid[k]], nb = Math.floor((((x % CITY_L) + CITY_L) % CITY_L) / CITY_NB) + 1;
+    const what = zi >= 0 ? CITY.zones[zi].name : CITY.types[type].label.replace(/ \(.*\)$/, '');
+    return `${what}, neighbourhood ${nb}${builtCache.drum && builtCache.drum.drum.n > 1 ? `, section ${walk.sec + 1}` : ''}`;
+  }
+  function walkBlocked(x, z) {
+    if (z < 1.0 || z > CITY_W - 1.0) return true;           // the vault meets the floor here
+    const C = cityLayout();
+    return C.blocked[C.cellAt(((x % CITY_L) + CITY_L) % CITY_L, z)] === 1;
+  }
+  function setWalk(on) {
+    if (on === walk.on) return;
+    if (on && !(design && design.drum && builtCache.drum)) return;
+    if (on) {
+      if (build.on) setBuild(false);
+      setRide(false);
+      viewBeforeWalk = { ...view };
+      Object.assign(walk, { x: 1052, z: 44, sec: 0, yaw: 0, pitch: 0.05, place: '' });   // on the promenade, facing along it
+      view.r = 2;
+    } else {
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      if (viewBeforeWalk) Object.assign(view, viewBeforeWalk);
+      camera.up.set(0, 1, 0);
+      walk.keys.clear();
+    }
+    walk.on = on;
+    btnWalk.setAttribute('aria-pressed', String(on));
+    document.body.classList.toggle('walking', on);
+    srEl.textContent = on ? `Walking in the drum city, on the promenade. W A S D or the arrow keys to walk, Shift to run, click and move the mouse to look, Escape to stop. ${walkPlace(walk.x, walk.z)}.`
+      : 'Stopped walking';
+  }
+  btnWalk.addEventListener('click', () => setWalk(!walk.on));
+  canvas.addEventListener('click', () => { if (walk.on && document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock(); });
+  document.addEventListener('pointerlockchange', () => {
+    if (document.pointerLockElement === canvas) walk.locked = true;
+    else if (walk.locked) { walk.locked = false; if (walk.on) setWalk(false); }   // Escape releases the mouse and ends the walk
+  });
+  document.addEventListener('mousemove', e => {
+    if (!walk.on || document.pointerLockElement !== canvas) return;
+    walk.yaw += e.movementX * 0.0025;
+    walk.pitch = THREE.MathUtils.clamp(walk.pitch - e.movementY * 0.0025, -1.4, 1.4);
+  });
+  const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
+  window.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('input, textarea, select')) return;
+    if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) { setWalk(!walk.on); e.preventDefault(); return; }
+    if (!walk.on) return;
+    if (e.key === 'Escape') { setWalk(false); e.preventDefault(); return; }
+    if (WALK_KEYS.has(e.code)) { walk.keys.add(e.code); e.preventDefault(); }
+  });
+  window.addEventListener('keyup', e => { walk.keys.delete(e.code); });
+  window.addEventListener('blur', () => walk.keys.clear());
+  function stepWalk(dt) {
+    const K = walk.keys, run = K.has('ShiftLeft') || K.has('ShiftRight');
+    if (K.has('ArrowLeft')) walk.yaw -= 1.6 * dt;
+    if (K.has('ArrowRight')) walk.yaw += 1.6 * dt;
+    const fwd = (K.has('KeyW') || K.has('ArrowUp') ? 1 : 0) - (K.has('KeyS') || K.has('ArrowDown') ? 1 : 0);
+    const side = (K.has('KeyD') ? 1 : 0) - (K.has('KeyA') ? 1 : 0);
+    if (fwd || side) {
+      const v = (run ? RUN_V : WALK_V) * dt / Math.hypot(fwd, side);
+      const cy = Math.cos(walk.yaw), sy = Math.sin(walk.yaw);
+      const dx = v * (fwd * cy - side * sy), dz = v * (fwd * sy + side * cy);
+      if (!walkBlocked(walk.x + dx, walk.z + dz)) { walk.x += dx; walk.z += dz; }
+      else if (!walkBlocked(walk.x + dx, walk.z)) walk.x += dx;          // slide along walls
+      else if (!walkBlocked(walk.x, walk.z + dz)) walk.z += dz;
+      walk.x = ((walk.x % CITY_L) + CITY_L) % CITY_L;
+    }
+    const now = performance.now(), place = walkPlace(walk.x, walk.z);
+    if (place !== walk.place && now - walk.saidAt > 1200) { walk.place = place; walk.saidAt = now; srEl.textContent = place; }
+  }
+  function walkCamera() {                      // eye in the drum's turning frame, then turned with it
+    const d = builtCache.drum.drum, th = walk.x / d.R + spinAngle;
+    const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
+    const ground = GREEN.has(CITY_TYPES[cityLayout().grid[cityLayout().cellAt(walk.x, walk.z)]]) ? 0.28 : 0.09;
+    const eye = out.clone().multiplyScalar(d.R - ground - EYE).setZ(-d.len / 2 + walk.sec * DR.section_length_m + walk.z);
+    const cp = Math.cos(walk.pitch);
+    const dir = tan.clone().multiplyScalar(Math.cos(walk.yaw) * cp).addScaledVector(zAxis, Math.sin(walk.yaw) * cp).addScaledVector(out, -Math.sin(walk.pitch));
+    camera.position.copy(eye);
+    camera.up.copy(out).negate();
+    camera.lookAt(_tgt.copy(eye).add(dir));
+  }
   function setRpm(r) {
     ringRpm = r;
     rpmBtns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.rpm === r)));
@@ -1191,6 +1512,11 @@
   const fmt = (v, d = 1) => v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
   const okCls = b => (b ? 'ok' : 'warn');
   let metEl, lightEl;
+  function landUse() {                        // shares of the city strip by group (station/city.json)
+    const tot = Object.values(CITY.areas_m2).reduce((x, y) => x + y, 0), g = {};
+    for (const [k, v] of Object.entries(CITY.areas_m2)) { const n = CITY.types[k].group; g[n] = (g[n] || 0) + v; }
+    return Object.entries(g).map(([n, v]) => `${n.toLowerCase()} ${fmt(100 * v / tot, 0)} %`).join(' · ');
+  }
   function renderSpecs() {
     if (design === DESIGNS.none) return;
     let rows;
@@ -1214,15 +1540,19 @@
     <dt>Comfort</dt><dd class="ok">fine for nearly all</dd>
     <dt>Floor per section</dt><dd>${fmt(2 * P * d.R, 0)} × ${DR.section_length_m} m = ${ha(d.sectionFloor)}</dd>
     <dt>Floor area</dt><dd>${ha(d.floorArea)}</dd>
-    <dt>Habitat height</dt><dd>${DR.habitat_height_m} m</dd>
-    <dt>Pressurised volume</dt><dd>${fmt(d.volume / 1e6, 2)} million m³</dd>
+    <dt>People</dt><dd>${fmt(d.people, 0)} <small>(${fmt(CITY.population, 0)} per section, ${CITY.housing.homes} single-storey homes each)</small></dd>
+    <dt>Land use</dt><dd><small>${landUse()}</small></dd>
+    <dt>Per person</dt><dd><small>${CITY.per_person.total_m2} m² of city, ${CITY.per_person.green_m2} m² green</small></dd>
+    <dt>Food grown inside</dt><dd><small>${fmt(100 * CITY.food.share_grown_here, 0)} % (allotments); the rest from a farm section</small></dd>
+    <dt>Roof</dt><dd><small>glass vault ${CITY.vault.span_m} m wide, ${DV.rise_m} m high; carbon ribs every ${DV.rib_spacing_m} m, ${DV.pane_m[0]} × ${DV.pane_m[1]} m panes of ${DV.glass_mm} mm glass</small></dd>
+    <dt>Air</dt><dd>${fmt(d.volume / 1e6, 1)} million m³, ${fmt(d.airT, 0)} t</dd>
     <dt>Atmosphere</dt><dd>${DR.atmosphere_kpa} kPa, 34 % O₂</dd>
     <dt>Floor speed</dt><dd>${fmt(d.rimSpeed, 1)} m/s</dd>
     <dt>Hull panel</dt><dd>${DR.panel_width_m} × ${DR.panel_length_m} m</dd>
-    <dt>Panels per section</dt><dd>${d.panelsAround} around × ${d.panelRings}</dd>
-    <dt>Structure (est.)</dt><dd>${fmt(d.mass, 0)} t</dd>
-    <dt>Launches</dt><dd>${fmt(d.launches, 0)}</dd>
-    <dt>Radiation shielding</dt><dd class="warn">not included</dd>`;
+    <dt>Panels per section</dt><dd>${d.panelsAround} around × ${d.panelRings}; ${fmt(d.vaultPanels / d.n, 0)} vault panels</dd>
+    <dt>Mass (est.)</dt><dd>${fmt(d.mass, 0)} t <small>(structure ${fmt(d.structure, 0)} t, of it glass vault ${fmt(d.vaultMass, 0)} t; city ${fmt(d.city, 0)} t; soil ${fmt(d.soil, 0)} t; trees ${fmt(d.trees, 0)} t)</small></dd>
+    <dt>Launches</dt><dd>${fmt(d.launches, 0)} <small>(${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')})</small></dd>
+    <dt>Radiation shielding</dt><dd class="warn">not included (about ${CITY.vault.shield_target_t_m2} t/m² of water over the vault and under the floor, later)</dd>`;
     } else {
       const rg = design.rg;
       const w = ringRpm * 2 * P / 60, gFloor = w * w * rg.floorR / 9.80665;
@@ -1247,9 +1577,11 @@
     const rg = design.rg;
     let opsHtml = '';
     if (design.drum) {                          // the drum: launches plus structure priced per kg
-      const d = builtCache.drum.drum, perKg = DR.structure_usd_per_kg[costScenario];
-      const tot = d.launches * pr.launch + d.mass * 1000 * perKg;
-      opsHtml = opsRows('drum', tot, d.mass * 1000 * perKg);
+      const d = builtCache.drum.drum, perKg = DR.structure_usd_per_kg[costScenario], cityKg = DR.city_usd_per_kg[costScenario], soilKg = DR.soil_usd_per_kg[costScenario];
+      const nTugs = DSHIPS * DTUGS_PER;
+      const hw = d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug;
+      const tot = d.launches * pr.launch + hw + (d.soil + d.trees) * 1000 * soilKg;
+      opsHtml = opsRows('drum', tot, hw);
       rows += `
     <div class="sep"></div>
     <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
@@ -1257,7 +1589,10 @@
     <dt>Per launch</dt><dd>${money(pr.launch)} <small>(fuel ${money(pr.launchFuel)} by the one-third rule)</small></dd>
     <dt>Propellant burned</dt><dd><small>${fmt(LAUNCH.starship.stack_propellant_t, 0)} t methalox ≈ ${money(flightPropUsd)} per flight at bulk prices</small></dd>
     <dt>Launches × ${fmt(d.launches, 0)}</dt><dd>${money(d.launches * pr.launch)}</dd>
-    <dt>Structure at $${fmt(perKg, 0)}/kg</dt><dd>${money(d.mass * 1000 * perKg)}</dd>
+    <dt>Structure at $${fmt(perKg, 0)}/kg</dt><dd>${money(d.structure * 1000 * perKg)}</dd>
+    <dt>City at $${fmt(cityKg, 0)}/kg</dt><dd>${money(d.city * 1000 * cityKg)} <small>(houses, halls, paving)</small></dd>
+    <dt>Soil and trees at $${fmt(soilKg, 1)}/kg</dt><dd>${money((d.soil + d.trees) * 1000 * soilKg)}</dd>
+    <dt>Assembly tugs × ${nTugs}</dt><dd>${money(nTugs * pr.tug)}</dd>
     <dt><strong>Total (est.)</strong></dt><dd><strong>${money(tot)}</strong></dd>
     <dt>Per 100 m section</dt><dd>${money(tot / d.n)}</dd>`;
     } else {
@@ -2311,12 +2646,13 @@
   // Starships park at ten berths around the open ends of the drum, each arriving
   // alone from its own launch window (one a day from Florida); each berth has
   // two assembly tugs. Parts are flown from the bays to their
-  // places: hub, spokes, the floor ring by ring, the prefab blocks (lowest
-  // storeys first), the ceiling, the end walls; then the habitat is
-  // pressurised and the drum spun up.
+  // places: hub, lift shafts, the floor ring by ring, then the city of each
+  // section (paving, dry growing medium, halls, flat-packed houses) and last
+  // the glass vault from the edges up to the crown. Then the vaults are
+  // pressurised, the drum spun up, and trees planted and lawns sown.
   const DSHIPS = 10, DTUGS_PER = 2;
   const DDOORS = 300, DGRAB = 240, DFINAL = 200, DBERTH = 300;
-  const PRESSURISE = 6 * 3600, DSPINUP = 24 * 3600;
+  const PRESSURISE = 6 * 3600, DSPINUP = 24 * 3600, PLANT = DC.planting_days * 86400;
   function buildSimpleTug() {
     const g = new THREE.Group();
     const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o; };
@@ -2339,25 +2675,20 @@
   }
   function makeDrumTimeline(built) {
     const d = built.drum, endZ = d.len / 2;
-    const centerOf = { hub: new THREE.Vector3(), spoke: new THREE.Vector3(), floor: new THREE.Vector3(0, -d.R, 0),
-      ceiling: new THREE.Vector3(0, -d.rc, 0), end: new THREE.Vector3((d.rc + d.R) / 2, 0, 0),
-      blockS: new THREE.Vector3(0, BLOCKS.S.size[1] / 2, 0), blockM: new THREE.Vector3(0, BLOCKS.M.size[1] / 2, 0), blockL: new THREE.Vector3(0, BLOCKS.L.size[1] / 2, 0) };
-    const items = [];
+    const sp = drumSpecs(d.n), launches = [], items = [];
     for (const type of built.order) {
-      const pt = built.parts[type];
+      const pt = built.parts[type], its = [];
       pt.place.forEach((m4, i) => {
-        const tq = new THREE.Quaternion().setFromRotationMatrix(m4);
-        const tc = centerOf[type].clone().applyMatrix4(m4);
-        items.push({ type, i, m4, tq, tc, appr: pt.approach(m4).normalize(), mass: pt.mass, placedAt: Infinity });
+        const pos = new THREE.Vector3(), tq = new THREE.Quaternion(), sc = new THREE.Vector3();
+        m4.decompose(pos, tq, sc);
+        const tc = pt.center.clone().applyMatrix4(m4);
+        const it = { type, i, m4, tq, sc, tc, appr: pt.approach(m4).normalize(), mass: sp.T[type].items[i].mass, placedAt: Infinity };
+        items.push(it); its.push(it);
       });
+      launches.push(...packLaunches(its, sp.T[type].cap));   // each type packs on its own (mass, and what fits the bay)
     }
-    // pack items into launches (90 t, at most 12 parts), in build order
-    const launches = [];
-    let cur = null;
-    for (const it of items) {
-      if (!cur || cur.mass + it.mass > DR.launch_payload_t || cur.items.length >= 12) { cur = { mass: 0, items: [] }; launches.push(cur); }
-      cur.items.push(it); cur.mass += it.mass;
-    }
+    // young trees in crates: unloaded into the hub airlock, planted after spin-up
+    packLaunches(sp.T.tree.items, sp.T.tree.cap).forEach(L => launches.push({ mass: L.mass, items: [], crates: L.items.length }));
     // berths: ten parking spots off the two open ends, spread round the drum
     const berths = [...Array(DSHIPS).keys()].map(b => {
       const a = (b + 0.5) * 2 * P / DSHIPS, zs = b % 2 ? 1 : -1;
@@ -2418,7 +2749,8 @@
         lastLeave = Math.max(lastLeave, j.tLeave);
         endAll = Math.max(endAll, j.tFree);
       });
-      sh.tClose = lastLeave + 120; sh.tGone = sh.tClose + DDOORS + LEAVE;
+      sh.crates = L.crates || 0;
+      sh.tClose = sh.crates ? sh.tOpen + 3600 : lastLeave + 120; sh.tGone = sh.tClose + DDOORS + LEAVE;
       berthFree[b] = sh.tGone;
       endAll = Math.max(endAll, sh.tGone);
       sh.reboost = alt.reboostIfLow(calOf(sh.tDocked), delivered + L.mass * 1000 + SHIP.dry_t * 1000);
@@ -2429,10 +2761,12 @@
     tugs.forEach(tug => tug.jobs.sort((a, b) => a.tGrab - b.tGrab));
     ships.sort((a, b) => a.t0 - b.t0);
     const clock = endAll;
-    const tPress = clock, tSpin = clock + PRESSURISE, total = tSpin + DSPINUP;
+    const tPress = clock, tSpin = clock + PRESSURISE, tPlant = tSpin + DSPINUP, total = tPlant + PLANT;
     const placed = {};
     for (const type of built.order) placed[type] = items.filter(it => it.type === type).map(it => it.placedAt).sort((a, b) => a - b);
-    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, total, placed, costEv: [] };
+    const nTree = built.parts.tree.place.length;      // planted evenly through the planting days
+    placed.tree = [...Array(nTree).keys()].map(k => tPlant + (k + 1) / nTree * PLANT * 0.9);
+    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tPlant, total, placed, costEv: [] };
   }
   function setupDrumBuild() {
     const built = builtCache.drum;
@@ -2449,8 +2783,7 @@
     // instances in placement order, so a count reveals what exists at time t
     for (const type of built.order) {
       const pt = built.parts[type];
-      const ordered = tl.items.filter(it => it.type === type).sort((a, b) => a.placedAt - b.placedAt);
-      pt.meshes.forEach(im => { ordered.forEach((it, k) => im.setMatrixAt(k, it.m4)); im.instanceMatrix.needsUpdate = true; });
+      setPartOrder(pt, tl.items.filter(it => it.type === type).sort((a, b) => a.placedAt - b.placedAt).map(it => it.i));
     }
     build.key = 'drum'; build.drum = true; build.tl = tl;
     slider.max = String(Math.ceil(tl.total / 10));
@@ -2463,11 +2796,12 @@
     const tl = build.tl, built = builtCache.drum, d = built.drum;
     const count = arr => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= t) lo = m + 1; else hi = m; } return lo; };
     const counts = {};
-    for (const type of built.order) { counts[type] = count(tl.placed[type]); built.parts[type].meshes.forEach(im => { im.count = counts[type]; }); }
-    built.bulk.visible = counts.end >= tl.placed.end.length;
+    for (const type of [...built.order, 'tree']) { counts[type] = count(tl.placed[type]); built.parts[type].meshes.forEach(im => { im.count = counts[type]; }); }
     built.person.visible = t >= tl.tPress;
-    if (t < tl.tSpin) ringSpin.rotation.z = spinAngle = 0;
-    else if (t < tl.total) { const u = (t - tl.tSpin) / DSPINUP, w = DRUM.spin_rpm * 2 * P / 60; ringSpin.rotation.z = spinAngle = w * DSPINUP * u * u / 2; }
+    built.parts.soil.mat.userData.uGreen.value = clamp01((t - tl.tPlant) / (PLANT * 0.9));     // lawns sown with the trees
+    setCityLight(clamp01((t - tl.tPress) / 3600));                                          // the mirror light comes on with the air
+    { const w = DRUM.spin_rpm * 2 * P / 60, u = (t - tl.tSpin) / DSPINUP;
+      ringSpin.rotation.z = spinAngle = t < tl.tSpin ? 0 : u < 1 ? w * DSPINUP * u * u / 2 : w * DSPINUP / 2 + w * (t - tl.tPlant); }
     // Starships: each arrives alone from its own launch window
     built.ships.forEach(S1 => { S1.ship.visible = false; });
     let shipsActive = 0, shipLabel = '', shipProp = null, newest = null;
@@ -2530,7 +2864,7 @@
         const centerLocal = new THREE.Vector3().copy(it.tc).sub(new THREE.Vector3().setFromMatrixPosition(it.m4)).applyQuaternion(it.tq.clone().invert());
         const origin = c.clone().sub(centerLocal.applyQuaternion(q));
         C.geometry = pt.geo; C.material = pt.mat;
-        C.matrix.compose(origin, q, new THREE.Vector3(1, 1, 1));
+        C.matrix.compose(origin, q, it.sc);
         C.visible = true;
         pos = c.clone().addScaledVector(it.appr, (pt.radius || 1) + 4);
         look = c;
@@ -2542,17 +2876,20 @@
     });
     // label
     const N = type => tl.placed[type].length;
-    const blocks = counts.blockS + counts.blockM + counts.blockL, nBlocks = N('blockS') + N('blockM') + N('blockL');
     let phase;
-    if (t >= tl.total) phase = 'complete: 1.0 g at 2 rpm';
+    if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, 1.0 g at 2 rpm`;
+    else if (t >= tl.tPlant) phase = `planting trees and sowing lawns ${counts.tree}/${N('tree')}`;
     else if (t >= tl.tSpin) phase = 'spinning up to 2 rpm';
-    else if (t >= tl.tPress) phase = `pressurising the habitat to ${DRUM.atmosphere_kpa} kPa`;
+    else if (t >= tl.tPress) phase = `pressurising the vaults to ${DRUM.atmosphere_kpa} kPa`;
     else if (counts.hub < N('hub')) phase = `hub ${counts.hub}/${N('hub')}`;
-    else if (counts.spoke < N('spoke')) phase = `spokes ${counts.spoke}/${N('spoke')}`;
+    else if (counts.spoke < N('spoke')) phase = `lift shafts ${counts.spoke}/${N('spoke')}`;
     else if (counts.floor < N('floor')) phase = `floor panels ${counts.floor}/${N('floor')}`;
-    else if (blocks < nBlocks) phase = `interior blocks ${blocks}/${nBlocks}`;
-    else if (counts.ceiling < N('ceiling')) phase = `ceiling panels ${counts.ceiling}/${N('ceiling')}`;
-    else phase = `end walls ${counts.end}/${N('end')}`;
+    else if (counts.paving < N('paving')) phase = `paving ${counts.paving}/${N('paving')}`;
+    else if (counts.soil < N('soil')) phase = `growing medium, laid dry ${counts.soil}/${N('soil')}`;
+    else if (counts.hall < N('hall')) phase = `centres and utility halls ${counts.hall}/${N('hall')}`;
+    else if (counts.house < N('house')) phase = `houses ${counts.house}/${N('house')}`;
+    else if (counts.vault < N('vault')) phase = `glass vault panels ${counts.vault}/${N('vault')}`;
+    else phase = 'tree crates into the hub';
     const hold = tl.holds.find(h => t >= h.t0 && t < h.t1);
     const c = tl.cal(t);
     let launched = 0;
@@ -2560,6 +2897,7 @@
     const head = hold ? `Waiting ${fmtH(hold.days * 86400 * (hold.t1 - t) / (hold.t1 - hold.t0))} · ${launchLine(hold.f, hold.n, c)}`
       : t < tl.tPress ? `Launch ${launched} of ${tl.flights.length} · ${shipsActive} Starship${shipsActive === 1 ? '' : 's'} at the drum · ${busy} of ${tl.tugs.length} tugs working` : 'Gravity drum';
     if (shipLabel && !hold && t < tl.tPress) phase = `${shipLabel}; ${phase}`;
+    else if (!hold && t < tl.tPress && tl.ships.some(sh => sh.crates && t >= sh.tOpen && t < sh.tClose)) phase = `unloading tree crates into the hub airlock; ${phase}`;
     else if (newest && !hold && t < newest.tDocked) phase += ` (${launchLine(newest.f, newest.n, tl.cal(newest.t0))})`;
     build.fuel = null;
     build.shipProp = shipProp;
@@ -2621,6 +2959,7 @@
     if (on) {
       if (!build.on) {
         setRide(false);
+        setWalk(false);
         setupBuild(designKey);
         setWarp(3000);                          // construction is days to months long; start it at the fastest speed
         build.on = true; build.t = 0; build.playing = true;
@@ -2631,8 +2970,8 @@
       const built = builtCache[build.key];
       if (build.parts) build.parts.root.visible = false;
       if (build.drum) {                          // the finished drum again: every part in place
-        for (const type of built.order) built.parts[type].meshes.forEach(im => { im.count = built.parts[type].place.length; });
-        built.bulk.visible = true; built.person.visible = true;
+        for (const pt of Object.values(built.parts)) pt.meshes.forEach(im => { im.count = pt.place.length; });
+        built.parts.soil.mat.userData.uGreen.value = 1; setCityLight(1); built.person.visible = true;
         if (built.buildRoot) built.buildRoot.visible = false;
         build.drum = false;
       } else if (!!builtCache[build.key].rg) {
@@ -2719,6 +3058,7 @@
   const adapt = { start: 0, frames: 0, trial: null, lockedUntil: 0 };
   const perf = { fps: 0, pixelRatio };
   window.__stationPerf = perf;
+  perf.parts = () => builtCache.drum && builtCache.drum.parts;   // for checks: toggle drum parts to profile them
 
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
@@ -2808,10 +3148,13 @@
 
     // camera
     const ce = Math.cos(view.el);
-    if (ride && ringSpin && design.drum) {        // standing on the drum floor, looking along the street
+    if (walk.on && design.drum && builtCache.drum) {
+      stepWalk(Math.min(0.1, rawMs / 1000));
+      walkCamera();
+    } else if (ride && ringSpin && design.drum) {        // standing on the promenade, looking along the street
       const d = builtCache.drum.drum, th = spinAngle - P / 2;
       const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
-      const eye = out.clone().multiplyScalar(d.R - 1.7).addScaledVector(tan, -3);
+      const eye = out.clone().multiplyScalar(d.R - 1.8).addScaledVector(tan, -3).setZ(-d.len / 2 + 44);
       const dir = tan.clone().multiplyScalar(Math.cos(view.az) * Math.cos(view.el))
         .addScaledVector(zAxis, Math.sin(view.az) * Math.cos(view.el)).addScaledVector(out, -Math.sin(view.el));
       camera.position.copy(eye);

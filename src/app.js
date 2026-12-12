@@ -1828,12 +1828,13 @@ void main() {
   oM = vec4(M, viewDist(pUv, z)); oAdd = vec4(Add, traced); oUv = vec4(uvR - pUv, 0.0, 1.0);
 }`,
   });
+  const waterReady = { at: 0, on: false };       // the trace compiled (see the start, at the end of this file)
   const waterJoinU = { tColor: waterU.tColor, tDepth: waterU.tDepth, tM: { value: null }, tAdd: { value: null }, tUv: { value: null },
-    uExposure: waterU.uExposure, uScreen: waterU.uScreen, uProjInv: waterU.uProjInv, uNL: waterU.uNL };
+    uExposure: waterU.uExposure, uScreen: waterU.uScreen, uProjInv: waterU.uProjInv, uNL: waterU.uNL, uFade: { value: 0 } };
   const waterJoinMat = new THREE.ShaderMaterial({
     uniforms: waterJoinU, depthTest: false, depthWrite: false,
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
-    fragmentShader: `uniform sampler2D tColor, tDepth, tM, tAdd, tUv; uniform float uExposure, uScreen; uniform mat4 uProjInv; uniform int uNL;
+    fragmentShader: `uniform sampler2D tColor, tDepth, tM, tAdd, tUv; uniform float uExposure, uScreen, uFade; uniform mat4 uProjInv; uniform int uNL;
 varying vec2 vUv;
 // how far the thing seen at uv is (the sky: as far as a half float holds), to match traced pixels by depth
 float viewDist(vec2 uv, float z) {
@@ -1843,7 +1844,7 @@ float viewDist(vec2 uv, float z) {
 }
 ${SCREEN_FNS}
 void main() {
-  if (uNL == 0) { vec3 c0 = sceneAA(vUv); gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(c0)) : c0, 1.0); return; }
+  if (uNL == 0 || uFade <= 0.0) { vec3 c0 = sceneAA(vUv); gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(c0)) : c0, 1.0); return; }
   ivec2 fp = ivec2(gl_FragCoord.xy), hs = textureSize(tM, 0);
   float z = viewDist(vUv, texelFetch(tDepth, fp, 0).x);
   // the traced pixels round this one: the one at the nearest depth (relative, so far and near both work)
@@ -1855,8 +1856,8 @@ void main() {
   }
   vec4 A = texelFetch(tAdd, best, 0);
   vec3 col;
-  if (A.w > 0.5) col = texture2D(tColor, vUv + texelFetch(tUv, best, 0).xy).rgb * texelFetch(tM, best, 0).rgb + A.rgb;
-  else col = sceneAA(vUv);
+  col = sceneAA(vUv);
+  if (A.w > 0.5) col = mix(col, texture2D(tColor, vUv + texelFetch(tUv, best, 0).xy).rgb * texelFetch(tM, best, 0).rgb + A.rgb, uFade);
   gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(col)) : col, 1.0);
 }`,
   });
@@ -1868,7 +1869,7 @@ void main() {
   const waterEnvHalfMat = waterHalfMat.clone(); waterEnvHalfMat.uniforms = envU;
   const waterEnvJoinMat = waterJoinMat.clone();
   waterEnvJoinMat.uniforms = { tColor: envU.tColor, tDepth: envU.tDepth, tM: { value: null }, tAdd: { value: null }, tUv: { value: null },
-    uExposure: envU.uExposure, uScreen: envU.uScreen, uProjInv: envU.uProjInv, uNL: envU.uNL };
+    uExposure: envU.uExposure, uScreen: envU.uScreen, uProjInv: envU.uProjInv, uNL: envU.uNL, uFade: waterJoinU.uFade };
   const waterQuad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), waterJoinMat);
   waterQuad.frustumCulled = false;
   const waterScene = new THREE.Scene(); waterScene.add(waterQuad);
@@ -1876,6 +1877,15 @@ void main() {
   // the picture is drawn into this (with its depth), then the pass draws it to the screen
   // (one target per picture size, the last three kept: walking draws a smaller picture, and making a new
   // 5 million pixel target each time Walk was left cost a frame of 170 ms at 2880 x 1800)
+  // Compile for the target a thing is really drawn into: three.js makes a program per output (the screen:
+  // tone-mapped sRGB; a target: linear light), so compiling with the screen as the output, as before, made
+  // every program again at its first real draw, in one blocking frame (1.7 s at the start of a drum, 4 s
+  // when the water's trace was first used).
+  function compileInto(rt, obj, cam) {
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(rt);
+    try { return renderer.compileAsync(obj, cam); } finally { renderer.setRenderTarget(prev); }
+  }
   const sceneRTs = [];
   const _rtSize = new THREE.Vector2();
   function sceneTarget() {
@@ -1908,7 +1918,7 @@ void main() {
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     waterU.tColor.value = rt.texture; waterU.tDepth.value = rt.depthTexture;
-    if (waterU.uNL.value) {                                    // (no water anywhere: the join only smooths edges and tone-maps)
+    if (waterU.uNL.value && waterReady.on) {                  // (no water, or its program still compiling: the join only smooths edges and tone-maps)
       const ht = halfTarget(rt.width, rt.height);
       setPassCamera(waterU, camera, ht.height);                // (a traced pixel stands for four: the cables' share is for that size)
       halfPass(waterHalfMat, ht, waterJoinU);
@@ -3501,7 +3511,7 @@ void main() {
     const f = envState.face, inside = walk.on && !!walk.eye && !!(design.drum || design.torus);
     const pos = inside ? walk.eye : _envAt.set(0, 0, 0);
     envBgCam.position.copy(pos); envBgCam.updateMatrixWorld(true);
-    if (inside && waterLayers.length) {          // walking under the vault: the surroundings as seen through the water
+    if (inside && waterLayers.length && waterReady.on) {   // walking under the vault: the surroundings as seen through the water
       envNearCam.position.copy(pos); envNearCam.updateMatrixWorld(true);
       envFaceThroughWater(envCube, f, envBgCam.children[f], envNearCam.children[f]);
     } else {
@@ -3656,7 +3666,7 @@ void main() {
         if (last) { rt.scissorTest = false; geo.dispose(); m.dispose(); }
       });
     }
-    return { texture: rt.texture, steps, compile: () => renderer.compileAsync(s, cam.children[0]) };
+    return { texture: rt.texture, steps, compile: () => compileInto(rt, s, cam.children[0]) };
   }
   const cubeMax = renderer.capabilities.maxCubemapSize;
   const surfaceBake = cubeBaker(SURFACE_BAKE, Math.min(1536, cubeMax));
@@ -3869,7 +3879,8 @@ void main() {
   function prebuildRing() {
     for (const k of ['ring', 'ring2']) {
       if (!builtCache[k]) builtCache[k] = DESIGNS[k].build();
-      renderer.compileAsync(builtCache[k].group, camera, scene).catch(() => {});
+      { const prev = renderer.getRenderTarget(); renderer.setRenderTarget(sceneTarget());   // (into the scene's target: see compileInto)
+        try { renderer.compileAsync(builtCache[k].group, camera, scene).catch(() => {}); } finally { renderer.setRenderTarget(prev); } }
     }
   }
   function cabinLight() { interiorLight.intensity = design === DESIGNS.module ? (cutaway ? 30 : 12) : 0; }
@@ -4054,7 +4065,7 @@ void main() {
       try { return fn(); } finally { scene.fog = fog0; renderer.shadowMap.type = type0; glass.castShadow = cast0; farSun.visible = far0; tms.forEach((m, i) => { m.castShadow = tc0[i]; }); }
     };
     perf.walkWarm = false; warmBusy = true;
-    asWalking(() => Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(scene, envNearCam.children[0])])).catch(() => {}).then(() => {   // and the reflections' town
+    asWalking(() => Promise.all([compileInto(sceneTarget(), scene, camera), compileInto(sceneTarget(), scene, envNearCam.children[0])])).catch(() => {}).then(() => {   // and the reflections' town
       // the programs are linked; drawing them once, into a single pixel at the start of a frame
       // (the frame then draws over it), makes the driver finish them, so the first walking
       // frame has nothing left to do
@@ -5972,6 +5983,10 @@ void main() {
 
   function frame(now) {
     renderer.info.reset();
+    if (waterReady.at) {                         // the water's trace is compiled: fade it in over a second
+      if (!waterReady.on) { waterReady.on = true; perf.waterReadyMs = Math.round(now); }
+      waterJoinU.uFade.value = perf.waterFade = Math.min(1, (now - waterReady.at) / 1000);
+    }
     const rawMs = Math.max(0, now - last);
     if (frameLogN >= 0 && frameLogN < frameLog.length) frameLog[frameLogN++] = rawMs;
     const dt = paused ? 0 : Math.min(0.1, rawMs / 1000);   // paused: everything holds still
@@ -6147,15 +6162,20 @@ void main() {
   // compile every shader off the main thread where the browser allows it, then start
   let fadeStart = 0;
   // the Earth's shaders start compiling first, in the background, while the design is built
-  const earthCompiled = Promise.all([renderer.compileAsync(bg, bgCamera), surfaceBake.compile(), cloudBake.compile()]);
+  const earthCompiled = Promise.all([compileInto(sceneTarget(), bg, bgCamera), surfaceBake.compile(), cloudBake.compile()]);
   routeFromHash();
   statusLine.textContent = 'Preparing Earth...';
-  // the water's programs too (the trace is large: compiled on the first walking frame, the one-step pass
-  // the reflections use froze the page for up to half a minute on this laptop's driver)
+  // The water's trace is a large program: this laptop's driver takes 4 to 30 s to compile it, and the first
+  // frame used to wait for it. Now the picture starts at once without the water's optics (the glass is
+  // clear, the town already in the water's light), the trace compiles in the background (the browser's
+  // parallel compile), and when it is ready the water fades in over a second.
   const waterWarm = new THREE.Scene();
-  [waterHalfMat, waterJoinMat].forEach(m => { const q = new THREE.Mesh(waterQuad.geometry, m); q.frustumCulled = false; waterWarm.add(q); });
-  Promise.all([renderer.compileAsync(scene, camera), earthCompiled, renderer.compileAsync(waterWarm, waterCam)])
+  { const q = new THREE.Mesh(waterQuad.geometry, waterHalfMat); q.frustumCulled = false; waterWarm.add(q); }
+  const joinWarm = new THREE.Scene();
+  { const q = new THREE.Mesh(waterQuad.geometry, waterJoinMat); q.frustumCulled = false; joinWarm.add(q); }
+  Promise.all([compileInto(sceneTarget(), scene, camera), earthCompiled, compileInto(null, joinWarm, waterCam)])
     .catch(() => {})
     .then(() => { last = performance.now(); perf.firstFrameMs = Math.round(last); requestAnimationFrame(frame);
+      { const rt = sceneTarget(); compileInto(halfTarget(rt.width, rt.height), waterWarm, waterCam).catch(() => {}).then(() => { waterReady.at = performance.now(); }); }
       if (walkBuilt()) warmWalk(walkBuilt()); });
 })();

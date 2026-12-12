@@ -112,8 +112,11 @@ class Run:
         t = time.time()
         self.page.goto(PAGE.as_uri() + "#" + design)
         self.page.wait_for_function("() => window.__stationPerf && window.__stationPerf.bakeMs > 0", timeout=180000)
+        # the water's optics start once their program is compiled in the background (seconds after the first
+        # frame), and its first use still stalls a frame on this driver: measure after that, but note it
+        self.page.wait_for_function("() => window.__stationPerf.waterFade >= 1", timeout=180000)
         self.js(DRIVERS)
-        info = self.js("() => ({ firstFrameMs: window.__stationPerf.firstFrameMs, earthMs: window.__stationPerf.bakeMs })")
+        info = self.js("() => ({ firstFrameMs: window.__stationPerf.firstFrameMs, earthMs: window.__stationPerf.bakeMs, waterMs: window.__stationPerf.waterReadyMs })")
         info["readyS"] = round(time.time() - t, 1)
         if not self.loads:
             info["gpu"] = self.js("""() => { const g = document.createElement('canvas').getContext('webgl2');
@@ -292,7 +295,7 @@ def table(run, gated):
         print(f"water rays, shader and CPU against tools/water_ref.py: worst difference {run.optics_worst_ray:.5f}")
         for name, want, sh, cpu in run.ray_rows:
             print(f"  {name:30} reference T {want}  shader {sh}  cpu {cpu}")
-    print("load: " + "; ".join(f"{d} first frame {i['firstFrameMs']} ms, Earth +{i['earthMs']} ms" for d, i in run.loads.items()))
+    print("load: " + "; ".join(f"{d} first frame {i['firstFrameMs']} ms, Earth +{i['earthMs']} ms, water at {i.get('waterMs')} ms" for d, i in run.loads.items()))
     return bad
 
 

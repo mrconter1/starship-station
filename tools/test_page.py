@@ -1,8 +1,8 @@
 """Drive dist/station.html in a hidden (headless) Chromium and check that it holds 30 fps.
 
     python build.py
-    python tools/test_page.py            every design; drum5 also at 2880 x 1800 and uncapped
-    python tools/test_page.py --quick    drum5 only, at 1920 x 1080 and 2880 x 1800
+    python tools/test_page.py            every design; drum5 and drum6 also at 2880 x 1800 and uncapped
+    python tools/test_page.py --quick    drum5 and drum6 only, at 1920 x 1080 and 2880 x 1800
     python tools/test_page.py --full     every design in all three set-ups
 
 For each design it loads the page, orbits and zooms the camera, plays the
@@ -32,7 +32,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "dist" / "station.html"
 OUT = ROOT / "test-out"
-DESIGNS = ["module", "ring", "ring2", "drum", "drum5"]
+DESIGNS = ["module", "ring", "ring2", "drum", "drum5", "drum6"]
 MIN_FPS, MAX_WALK_FREEZE_MS = 30, 100
 # On a 60 Hz screen a 30 fps frame lasts 33.3 ms, and the timer reads 33 to 34: judge the 1 % low with that margin.
 MIN_LOW = 1000 / 34.5
@@ -188,8 +188,9 @@ class Run:
             self.check_optics()
         self.phase("overview", 3)
         self.phase("orbit and zoom", 5, drive="orbit")
-        if design == "drum5":                               # nearly edge-on from outside: the vault's glass, the rim, the solar band
-            self.js("() => { const v = window.__stationPerf.view(); window.__v0 = { ...v }; v.az = 1.38; v.el = 0.06; v.r = 1500; }")
+        if design in ("drum5", "drum6"):                    # nearly edge-on from outside: the glass, the rim, the solar band or collar
+            r = 1500 if design == "drum5" else 900
+            self.js(f"() => {{ const v = window.__stationPerf.view(); window.__v0 = {{ ...v }}; v.az = 1.38; v.el = 0.06; v.r = {r}; }}")
             self.phase("edge-on outside", 2)
             self.js("() => Object.assign(window.__stationPerf.view(), window.__v0)")
         if design.startswith("drum"):
@@ -206,6 +207,10 @@ class Run:
             self.phase("jog and look round", 5, drive="look")
             self.page.keyboard.up("ShiftLeft")
             self.page.keyboard.up("KeyW")
+            if design == "drum6":                           # the torus: the ring curving up ahead, the far side overhead through the glass
+                self.js("() => { const w = window.__stationPerf.walk(); w.x = 470; w.z = 6.1; w.yaw = 0; w.pitch = 0.9; }")   # in a park, looking along the ring
+                self.phase("walk look up at the far side", 1.5)
+                self.js("() => { const w = window.__stationPerf.walk(); w.pitch = 0.05; }")
             if design == "drum5":                           # the town in sunlight: the Sun 12 to 15 degrees over the floor, long shadows near and far
                 try:
                     self.page.wait_for_function("() => window.__stationPerf.sunUp() > 0.2", timeout=70000)
@@ -293,14 +298,14 @@ def table(run, gated):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--quick", action="store_true", help="drum5 only, at both judged sizes with the frame cap")
+    ap.add_argument("--quick", action="store_true", help="drum5 and drum6 only, at both judged sizes with the frame cap")
     ap.add_argument("--full", action="store_true", help="every design in all three set-ups")
     ap.add_argument("--designs", help="comma-separated designs instead of all")
     a = ap.parse_args()
     if not PAGE.exists():
         sys.exit("dist/station.html is missing: run python build.py first")
-    designs = a.designs.split(",") if a.designs else ["drum5"] if a.quick else DESIGNS
-    extra = designs if a.full else [d for d in designs if d == "drum5"] or designs[-1:]
+    designs = a.designs.split(",") if a.designs else ["drum5", "drum6"] if a.quick else DESIGNS
+    extra = designs if a.full else [d for d in designs if d in ("drum5", "drum6")] or designs[-1:]
     setups = [("1080p capped", 1920, 1080, True, designs, True), ("2880x1800 capped", 2880, 1800, True, extra, True)]
     if not a.quick:
         setups += [("1080p uncapped", 1920, 1080, False, extra, False)]

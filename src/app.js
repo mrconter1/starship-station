@@ -714,7 +714,7 @@
     const lvl = new Int16Array(NX * NZ).fill(-1);
     const cell = (i, j) => j * NX + ((i % NX) + NX) % NX;
     const segDist = (px, pz, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1e-9;
-      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / L2)); return Math.hypot(px - ax - t * dx, pz - az - t * dz); };
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / L2)), ex = px - ax - t * dx, ez = pz - az - t * dz; return Math.sqrt(ex * ex + ez * ez); };   // (Math.hypot is several times slower, and this runs a few million times)
     S.ops.forEach((op, oi) => {
       const t = CITY_TYPES.indexOf(op.t), nm = op.n ? oi : -1;
       const put = (i, j) => { const k = cell(i, j); grid[k] = t; zoneOf[k] = nm; };
@@ -1561,7 +1561,7 @@
         const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3)); bg.setAttribute('color', new THREE.Float32BufferAttribute(bc, 3)); bg.computeVertexNormals();
         const blocks = new THREE.Mesh(bg, blockMat);
         // merged tree clumps: one low-poly crown per tree
-        const cp = [], cc = [], oct = new THREE.OctahedronGeometry(1, 0).toNonIndexed(), op = oct.attributes.position;
+        const cp = [], cc = [], oct = new THREE.OctahedronGeometry(1, 0), op = oct.attributes.position;
         for (const tr of S.trees) if (tr.x >= xa && tr.x < xb) {
           const sc = tr.r / 2.5, m4 = atL(tr.x, tr.z, groundAt(sec, tr.x, tr.z)).multiply(new THREE.Matrix4().makeTranslation(0, 5 * sc, 0))
             .multiply(new THREE.Matrix4().makeScale(2.4 * sc, (tr.s === 'column' ? 4 : tr.s === 'conifer' ? 3.6 : 2.8) * sc, 2.4 * sc));
@@ -1980,6 +1980,7 @@
     const built = builtCache[key] || (builtCache[key] = design.build());
     stationRoot.clear();
     stationRoot.add(built.group);
+    if (design.drum && !built.walkWarm) { perf.walkWarm = false; if (perf.firstFrameMs) setTimeout(() => warmWalk(built), 0); }
     ringSpin = built.spin;
     DEFAULT_VIEW = { ...design.view };
     Object.assign(view, DEFAULT_VIEW);
@@ -2117,6 +2118,41 @@
       : 'Stopped walking';
   }
   btnWalk.addEventListener('click', () => setWalk(!walk.on));
+  // Walking switches to soft shadows and turns the haze on, and both are part of
+  // every shader: without this, pressing Walk compiled some 25 programs in one
+  // frame (half a second frozen). Compile those variants when the drum is first
+  // shown, in the background; each material keeps both, so the switch is free.
+  // It starts with the first frame, so it does not compete with the shaders
+  // that frame needs, and mostly runs while the Earth is still being prepared.
+  let warmDraw = null, warmBusy = false;
+  function warmWalk(built) {
+    if (built.walkWarm || walk.on || builtCache[DKEY] !== built || !stationRoot.children.includes(built.group)) return;
+    built.walkWarm = true;
+    const glass = built.parts.vault.meshes[1], haze = new THREE.FogExp2(0x9fb4c6, 0.00042);
+    const asWalking = fn => {                  // run fn with the walking render state, then put everything back
+      const fog0 = scene.fog, type0 = renderer.shadowMap.type, cast0 = glass.castShadow;
+      scene.fog = haze; renderer.shadowMap.type = THREE.PCFSoftShadowMap; glass.castShadow = true;
+      try { return fn(); } finally { scene.fog = fog0; renderer.shadowMap.type = type0; glass.castShadow = cast0; }
+    };
+    perf.walkWarm = false; warmBusy = true;
+    asWalking(() => renderer.compileAsync(scene, camera)).catch(() => {}).then(() => {
+      // the programs are linked; drawing them once, into a single pixel at the start of a frame
+      // (the frame then draws over it), makes the driver finish them, so the first walking
+      // frame has nothing left to do
+      warmDraw = () => {
+        if (!walk.on && stationRoot.children.includes(built.group)) {
+          asWalking(() => {
+            renderer.shadowMap.needsUpdate = true;
+            renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true);
+            renderer.render(scene, camera);
+            renderer.setScissorTest(false);
+          });
+          shadowDirty = true;
+        }
+        perf.walkWarm = true; warmBusy = false;
+      };
+    });
+  }
   // ---------- design 5: a Starship caught on the outside of the rim ----------
   // No hub, no spokes. A ship waits at rest beside the drum, burns to the
   // rim's speed (w r = 71 m/s at the cradle's radius) and coasts on a straight
@@ -2527,19 +2563,29 @@
     const w = RING.spin_rpm[0] * 2 * P / 60;
     document.getElementById('facts-ring').textContent =
       `${fmt(RG.outerD, 0)} m ring · ${RG.launchTotal} launches · ${fmt(w * w * RG.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
-    { const d1 = drumGeom(1);
-      document.getElementById('facts-drum').textContent =
-        `${fmt(2 * d1.R, 0)} m drum · ${fmt(d1.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d1.sectionFloor / 10000, 1)} ha per 100 m section`;
-      useDrum('drum5');
-      const d5 = drumGeom(1);
-      document.getElementById('facts-drum5').textContent =
-        `${fmt(2 * d5.R, 0)} m drum · ${fmt(d5.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d5.sectionFloor / 10000, 1)} ha per section · ${fmt(d5.launches, 0)} launches`;
-      useDrum('drum'); }
     document.getElementById('facts-ring2').textContent =
       `${fmt(RG3.outerD, 0)} m ring · ${RG3.launchTotal} launches · ${fmt(w * w * RG3.floorR / 9.80665, 2)} g at ${RING.spin_rpm[0]} rpm`;
   }
+  // the drum tiles' facts need each drum's full parts list (about a quarter of a
+  // second): worked out the first time the menu is shown, not on every load
+  let drumFactsDone = false;
+  function drumFacts() {
+    if (drumFactsDone) return;
+    drumFactsDone = true;
+    const k0 = DKEY;
+    useDrum('drum');
+    const d1 = drumGeom(1);
+    document.getElementById('facts-drum').textContent =
+      `${fmt(2 * d1.R, 0)} m drum · ${fmt(d1.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d1.sectionFloor / 10000, 1)} ha per 100 m section`;
+    useDrum('drum5');
+    const d5 = drumGeom(1);
+    document.getElementById('facts-drum5').textContent =
+      `${fmt(2 * d5.R, 0)} m drum · ${fmt(d5.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d5.sectionFloor / 10000, 1)} ha per section · ${fmt(d5.launches, 0)} launches`;
+    useDrum(k0);
+  }
   function openMenu() {
     selectDesign('none');
+    drumFacts();
     menu.hidden = false;
     document.body.classList.add('menu-open');
     tiles[0].focus();
@@ -3884,6 +3930,22 @@
   const adapt = { start: 0, frames: 0, trial: null, lockedUntil: 0 };
   const perf = { fps: 0, pixelRatio };
   window.__stationPerf = perf;
+  perf.info = renderer.info;                                       // for checks: draw calls, triangles, programs
+  // frame-time recorder for the test harness (tools/test_page.py): begin(), then end() gives the phase's numbers
+  const frameLog = new Float32Array(120000);
+  let frameLogN = -1;                                              // -1: not recording
+  perf.begin = () => { frameLogN = 0; };
+  perf.end = () => {
+    const n = Math.max(0, frameLogN); frameLogN = -1;
+    if (!n) return { frames: 0 };
+    const slow = [];                                               // [frame number, ms] of the frames over 25 ms, to place a hitch
+    for (let i = 0; i < n && slow.length < 40; i++) if (frameLog[i] > 25) slow.push([i, Math.round(frameLog[i])]);
+    const a = Array.from(frameLog.subarray(0, n)).sort((x, y) => x - y), sum = a.reduce((v, x) => v + x, 0), p99 = a[Math.min(n - 1, Math.floor(n * 0.99))];
+    return { frames: n, avgMs: sum / n, p99Ms: p99, worstMs: a[n - 1], fps: 1000 * n / sum, low1: 1000 / p99,
+      calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length, pixelRatio, slow };
+  };
+  perf.build = () => build;                                        // for checks: the construction playback
+  perf.dock = () => dock;
   perf.parts = () => builtCache[DKEY] && builtCache[DKEY].parts;   // for checks: toggle drum parts to profile them
   perf.walk = () => walk;                                          // for checks: place the walker
   perf.view = () => view;                                          // for checks: point the camera
@@ -3902,9 +3964,10 @@
 
   function frame(now) {
     const rawMs = Math.max(0, now - last);
+    if (frameLogN >= 0 && frameLogN < frameLog.length) frameLog[frameLogN++] = rawMs;
     const dt = paused ? 0 : Math.min(0.1, rawMs / 1000);   // paused: everything holds still
     last = now;
-    if (bakeSteps.length) { adapt.start = now; adapt.frames = 0; }
+    if (bakeSteps.length || warmBusy) { adapt.start = now; adapt.frames = 0; }   // preparing: slow frames here say nothing about the picture
     else if (++adapt.frames && now - adapt.start > 1000) {
       const ms = (now - adapt.start) / adapt.frames;
       adapt.start = now; adapt.frames = 0;
@@ -4054,6 +4117,7 @@
       lightEl.className = state === 'Sunlight' ? 'ok' : 'warn';
       if (state !== lastState) { srEl.textContent = `Station is in ${state.toLowerCase()}`; lastState = state; }
     }
+    if (warmDraw) { const w = warmDraw; warmDraw = null; w(); renderer.shadowMap.needsUpdate = true; }
     renderer.clear();
     renderer.render(bg, bgCamera);
     renderer.clearDepth();
@@ -4062,10 +4126,12 @@
   }
   // compile every shader off the main thread where the browser allows it, then start
   let fadeStart = 0;
+  // the Earth's shaders start compiling first, in the background, while the design is built
+  const earthCompiled = Promise.all([renderer.compileAsync(bg, bgCamera), surfaceBake.compile(), cloudBake.compile()]);
   routeFromHash();
   statusLine.textContent = 'Preparing Earth...';
-  Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(bg, bgCamera),
-    surfaceBake.compile(), cloudBake.compile()])
+  Promise.all([renderer.compileAsync(scene, camera), earthCompiled])
     .catch(() => {})
-    .then(() => { last = performance.now(); requestAnimationFrame(frame); });
+    .then(() => { last = performance.now(); perf.firstFrameMs = Math.round(last); requestAnimationFrame(frame);
+      if (design && design.drum && builtCache[DKEY]) warmWalk(builtCache[DKEY]); });
 })();

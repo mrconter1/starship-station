@@ -76,6 +76,39 @@
   renderer.shadowMap.autoUpdate = false; // re-rendered only when the Sun has moved
   renderer.localClippingEnabled = true;
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  // Two shadow maps for the one Sun while walking (see farSun under "lights"): a sharp one for the
+  // 40 m round the walker and a coarse one for the town beyond. Both lights are the Sun, the same
+  // colour and direction; each point takes its sunlight from one of them by its distance from the
+  // eye, blending between 30 and 40 m, so the two always add up to one Sun. Every lit material gets
+  // this from the shared lighting code; with one directional light (everywhere but walking) it is off.
+  {
+    const chunk = THREE.ShaderChunk.lights_fragment_begin;
+    // (where a light's share is zero it is skipped altogether: its shadow map is not even read there)
+    const patched = chunk.replace('IncidentLight directLight;', 'IncidentLight directLight;\nfloat cascNear = 1.0 - smoothstep( 30.0, 40.0, length( geometryPosition ) );')
+      .replace(/(getDirectionalLightInfo\( directionalLight, directLight \);\n)([\s\S]*?#endif\n)(\t\tRE_Direct\([^\n]*\n)/,
+        '$1\t\t#if NUM_DIR_LIGHTS == 2\n\t\tif ( ( ( UNROLLED_LOOP_INDEX == 0 ) ? cascNear : 1.0 - cascNear ) > 0.0 ) {\n\t\tdirectLight.color *= ( UNROLLED_LOOP_INDEX == 0 ) ? cascNear : 1.0 - cascNear;\n\t\t#endif\n'
+        + '$2$3\t\t#if NUM_DIR_LIGHTS == 2\n\t\t}\n\t\t#endif\n');
+    // the far map is read with four taps, blended (a soft edge of one texel, 0.34 m), not the near map's sixteen
+    const farRead = patched.replace(/(getDirectionalLightInfo\( directionalLight, directLight \);\n[\s\S]*?)(\t\t#if defined\( USE_SHADOWMAP \) && \( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS \))/,
+      '$1\t\t#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2 && UNROLLED_LOOP_INDEX == 1\n\t\tdirectionalLightShadow = directionalLightShadows[ i ];\n'
+      + '\t\tdirectLight.color *= ( directLight.visible && receiveShadow ) ? getShadowFar( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, vDirectionalShadowCoord[ i ] ) : 1.0;\n'
+      + '\t\t#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )');
+    if (patched === chunk || !patched.includes('1.0 - cascNear ) > 0.0 ) {') || !farRead.includes('getShadowFar')) throw new Error('three.js lights chunk changed: shadow cascades not patched');
+    THREE.ShaderChunk.lights_fragment_begin = farRead;
+    THREE.ShaderChunk.shadowmap_pars_fragment += `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2
+float getShadowFar( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, vec4 shadowCoord ) {
+	shadowCoord.xyz /= shadowCoord.w;
+	shadowCoord.z += shadowBias;
+	if ( shadowCoord.x < 0.0 || shadowCoord.x > 1.0 || shadowCoord.y < 0.0 || shadowCoord.y > 1.0 || shadowCoord.z > 1.0 ) return 1.0;
+	vec2 t = shadowCoord.xy * shadowMapSize - 0.5, f = fract( t ), d = 1.0 / shadowMapSize, uv = ( floor( t ) + 0.5 ) * d;
+	float s = mix( mix( texture2DCompare( shadowMap, uv, shadowCoord.z ), texture2DCompare( shadowMap, uv + vec2( d.x, 0.0 ), shadowCoord.z ), f.x ),
+		mix( texture2DCompare( shadowMap, uv + vec2( 0.0, d.y ), shadowCoord.z ), texture2DCompare( shadowMap, uv + d, shadowCoord.z ), f.x ), f.y );
+	return mix( 1.0 - shadowIntensity, 1.0, s );
+}
+#endif
+`;
+  }
 
   // Two passes instead of a logarithmic depth buffer: the far scene (Earth, sky)
   // with its own depth range, then the station on a cleared depth buffer.
@@ -252,6 +285,7 @@
     hatch: mat({ color: 0x7d858f, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide }),
   };
 
+  M.glass.userData.mirrorGlass = true;           // the module's windows mirror the Earth
   function addMesh(geo, material, parent) {
     const m = new THREE.Mesh(geo, material);
     m.castShadow = true; m.receiveShadow = true;
@@ -1126,6 +1160,86 @@
     };
     return glow(m);
   }
+  // ---------- contact shading (ambient occlusion) ----------
+  // Ground next to a wall, a hedge or under a tree sees less of the sky and of the lit town round
+  // about, so less of the light from round about reaches it: at the foot of a wall about half (the
+  // wall hides half the sky), recovering over a few metres. That light is the bounce light and the
+  // earthshine here, not the Sun, so only that part is darkened; the Sun's own shadows come from the
+  // shadow maps. The ground's share is baked once per drum into a map of the whole town, 2 pixels a
+  // metre: every house, hall, hedge, bush and tree crown drawn from above and blurred twice (2 m and
+  // 0.5 m). The foot of every house and hall wall is darkened by its height above the ground.
+  function contactAOMap(R, len, sp) {
+    const px = Math.min(2, renderer.capabilities.maxTextureSize / CITY_L), W = Math.round(CITY_L * px), Hh = Math.round(len * px);
+    const cov = document.createElement('canvas'); cov.width = W; cov.height = Hh;
+    const g = cov.getContext('2d');
+    g.fillStyle = '#000';
+    const put = (x, z0w, z, rot, fn) => {          // at a place in the town (wrapping round the drum), in metres, turned like the thing
+      for (const dx of [0, -CITY_L, CITY_L]) {
+        const cx = (x + dx) * px;
+        if (cx < -80 || cx > W + 80) continue;
+        g.save(); g.translate(cx, (z0w + z + len / 2) * px); g.scale(px, px); g.rotate(-rot); fn(); g.restore();
+      }
+    };
+    const disc = r => { g.beginPath(); g.arc(0, 0, r, 0, 2 * P); g.fill(); };
+    for (const h of sp.T.house.items) put(h.x, h.z0w, h.z, h.rot, () => {
+      g.globalAlpha = 1; g.fillRect(-h.w / 2, -h.d / 2, h.w, h.d);
+      if (h.wing) g.fillRect(h.wing[0] - h.wing[2] / 2, h.wing[1] - h.wing[3] / 2, h.wing[2], h.wing[3]); });
+    for (const b of sp.T.hall.items) put((b.x0 + b.x1) / 2, b.z0w, (b.z0 + b.z1) / 2, 0, () => {
+      g.globalAlpha = 1; g.fillRect(-(b.x1 - b.x0) / 2, -(b.z1 - b.z0) / 2, b.x1 - b.x0, b.z1 - b.z0); });
+    for (const t of sp.T.tree.items) put(t.x, t.z0w, t.z, 0, () => { g.globalAlpha = 0.4; disc(0.9 * t.r); g.globalAlpha = 0.8; disc(0.45); });
+    for (const it of sp.T.green.items) put(it.x, it.z0w, it.z, it.rot || 0, () => {
+      if (it.kind === 'hedge') { g.globalAlpha = 0.8; g.fillRect(-it.len / 2, -0.33, it.len, 0.66); }
+      else if (it.kind === 'bush') { g.globalAlpha = 0.5; disc(0.6 * it.s); } });
+    const out = document.createElement('canvas'); out.width = W; out.height = Hh;
+    const o = out.getContext('2d');
+    o.fillStyle = '#fff'; o.fillRect(0, 0, W, Hh);
+    o.globalAlpha = 0.6; o.filter = `blur(${(2 * px).toFixed(1)}px)`; o.drawImage(cov, 0, 0);
+    o.globalAlpha = 0.4; o.filter = `blur(${(0.5 * px).toFixed(1)}px)`; o.drawImage(cov, 0, 0);
+    const tex = new THREE.CanvasTexture(out);
+    tex.flipY = false; tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping; tex.anisotropy = maxAniso;
+    return { tex: { value: tex }, dim: { value: new THREE.Vector3(2 * P * R / CITY_L, len / 2, 1 / len) } };
+  }
+  // the ground's light from round about, darkened by the map (instanced ground pieces, in the drum's frame)
+  function contactGround(m, ao) {
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.uniforms.uCityAO = ao.tex; sh.uniforms.uAoDim = ao.dim;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAoP;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vAoP = (instanceMatrix * vec4(transformed, 1.0)).xyz;
+#else
+  vAoP = transformed;
+#endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vAoP;\nuniform sampler2D uCityAO;\nuniform vec3 uAoDim;')
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+  float cAo = texture2D(uCityAO, vec2(fract(atan(vAoP.y, vAoP.x) / 6.2831853) * uAoDim.x, (vAoP.z + uAoDim.y) * uAoDim.z)).r;
+  reflectedLight.indirectDiffuse *= cAo; reflectedLight.indirectSpecular *= cAo; totalEmissiveRadiance *= cAo;`);
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+aoground';
+    return m;
+  }
+  // a wall's light from round about, darker toward its foot (unit boxes standing on y = 0, sunk `sink` metres)
+  function contactWall(m, sink) {
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vAoH;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vAoH = position.y * length(instanceMatrix[1].xyz) - ${sink.toFixed(2)};
+#else
+  vAoH = 9.0;
+#endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAoH;')
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+  float cAo = mix(0.55, 1.0, smoothstep(0.0, 0.8, vAoH));
+  reflectedLight.indirectDiffuse *= cAo; reflectedLight.indirectSpecular *= cAo; totalEmissiveRadiance *= cAo;`);
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+aowall' + sink;
+    return m;
+  }
   function facadeTexture(kind) {
     return canvasTexture(256, 128, (g, w, h) => {
       g.fillStyle = '#f2efe8'; g.fillRect(0, 0, w, h);
@@ -1277,18 +1391,18 @@
   const leafMat = uv => photoDetail(foliageMat(), { names: [['leaves', 1]], uv, gain: 'mix(0.5, 1.1, max(max(texture2D(uPhOp, vPhUv).r, texture2D(uPhOp, mat2(0.80, -0.60, 0.60, 0.80) * vPhUv * 1.37 + 0.31).r), texture2D(uPhOp, mat2(0.33, -0.95, 0.95, 0.33) * vPhUv * 0.71 + 0.67).r))', extra: { uPhOp: photo('leaves', 'opacity') } });
   // a crown of several foliage clusters, lumpy (displaced by a hash of the position, so
   // shared corners stay together) with ambient occlusion baked into the vertex colours
-  function crownGeo(kind) {
+  function crownGeo(kind, detail = 1) {        // detail 0: the simple crown for trees beyond 100 m of the walker (a quarter of the triangles)
     const rnd = seeded({ round: 11, conifer: 23, column: 37, bush: 51 }[kind]), geos = [];
     if (kind === 'round') for (let i = 0; i < 7; i++) {
       const a = i * 2.4 + rnd(), r = i ? 1.1 + rnd() * 0.7 : 0, sz = (i ? 1.2 : 1.6) + rnd() * 0.5;
-      geos.push(new THREE.IcosahedronGeometry(sz, 1).translate(Math.cos(a) * r, 4.8 + (i ? rnd() * 1.4 : 1.0), Math.sin(a) * r));
+      geos.push(new THREE.IcosahedronGeometry(sz, detail).translate(Math.cos(a) * r, 4.8 + (i ? rnd() * 1.4 : 1.0), Math.sin(a) * r));
     } else if (kind === 'conifer') for (let i = 0; i < 5; i++) {
-      geos.push(new THREE.ConeGeometry(2.2 * (1 - i / 5.5) + 0.25, 2.7, 10, 1).translate((rnd() - 0.5) * 0.2, 2.7 + i * 1.25, (rnd() - 0.5) * 0.2));
+      geos.push(new THREE.ConeGeometry(2.2 * (1 - i / 5.5) + 0.25, 2.7, detail ? 10 : 6, 1).translate((rnd() - 0.5) * 0.2, 2.7 + i * 1.25, (rnd() - 0.5) * 0.2));
     } else if (kind === 'column') for (let i = 0; i < 6; i++) {
-      geos.push(new THREE.IcosahedronGeometry(1.05 - i * 0.07, 1).scale(1, 1.3, 1).translate((rnd() - 0.5) * 0.45, 2.8 + i * 1.15, (rnd() - 0.5) * 0.45));
+      geos.push(new THREE.IcosahedronGeometry(1.05 - i * 0.07, detail).scale(1, 1.3, 1).translate((rnd() - 0.5) * 0.45, 2.8 + i * 1.15, (rnd() - 0.5) * 0.45));
     } else for (let i = 0; i < 4; i++) {
       const a = i * 1.9 + rnd();
-      geos.push(new THREE.IcosahedronGeometry(0.55 + rnd() * 0.25, 1).translate(Math.cos(a) * 0.35 * (i > 0), 0.5 + rnd() * 0.25, Math.sin(a) * 0.35 * (i > 0)));
+      geos.push(new THREE.IcosahedronGeometry(0.55 + rnd() * 0.25, detail).translate(Math.cos(a) * 0.35 * (i > 0), 0.5 + rnd() * 0.25, Math.sin(a) * 0.35 * (i > 0)));
     }
     const g = mergeGeos(geos), pos = g.attributes.position, col = [], v = new THREE.Vector3();
     let y0 = Infinity, y1 = -Infinity, rMax = 0;
@@ -1623,8 +1737,12 @@ void main() {
       const col = mode === 0 ? 'aHouse.x' : mode === 1 ? '(4.0 + aHouse.y)' : '6.0';
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aHouse;')
         .replace('#include <uv_vertex>', `#include <uv_vertex>\n  vMapUv = vMapUv * vec2(${(1 / 7).toFixed(6)}, ${(1 / 3).toFixed(6)}) + vec2(${col} / 7.0, aHouse.z / 3.0);`);
+      // window glass (the blue-grey of the atlas, far bluer than any wall or frame) is smooth: it mirrors the street
+      sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = mix(roughnessFactor, 0.05, step(0.02, sampledDiffuseColor.b) * smoothstep(1.3, 1.6, sampledDiffuseColor.b / max(sampledDiffuseColor.r, 0.001)));`);
     };
     m.customProgramCacheKey = () => 'atlas' + mode;
+    m.userData.windows = true;
     // the cladding itself is a photo (render, timber boards, brick: aHouse.z), tinted by the house's colour; not on glass and doors
     return photoDetail(glow(m), { names: [['plaster', 1 / 2.5], ['boards', 1 / 2.0], ['brick', 1 / 1.0]], pick: 'aHouse.z', normal: 0.8,
       mask: 'smoothstep(0.56, 0.64, texture2D(map, vMapUv).g)' });
@@ -1647,6 +1765,7 @@ void main() {
 
   function buildDrum(n) {
     const d = drumGeom(n), sp = drumSpecs(n), R = d.R;
+    const ao = contactAOMap(R, d.len, sp), aoG = m => contactGround(m, ao);     // contact shading on the ground (see "contact shading")
     const group = new THREE.Group(), spin = new THREE.Group();
     group.add(spin);
     const parts = {}, built0 = {};            // type -> { meshes: [InstancedMesh], place: [Matrix4], places: per mesh, ... }
@@ -1664,6 +1783,7 @@ void main() {
       meshes.forEach(im => im.computeBoundingSphere());
       if (extra.split) {                       // a second set of meshes: while walking, the instances near enough to cast a shadow (see lodApply)
         parts[type].cast0 = meshes.map(im => im.castShadow);
+        parts[type].full = meshes.map(im => im.geometry);       // and extra.low: simpler shapes for the rest (beyond 100 m), by mesh
         parts[type].twins = meshes.map(im => { const t = new THREE.InstancedMesh(im.geometry, im.material, Math.max(1, place.length));
           t.count = 0; t.castShadow = im.castShadow; t.receiveShadow = true; t.frustumCulled = false; spin.add(t); return t; });
       }
@@ -1728,18 +1848,18 @@ void main() {
       const sh = new THREE.Matrix4().set(w, 0, 0, 0, gx * w, H, gz * dd, y0, 0, 0, dd, 0, 0, 0, 0, 1);   // the top follows the slope
       return at(xc, t.z0w, zc).multiply(sh);
     };
-    part('paving', [unitBox.clone()], [groundMat(false)], sp.T.paving.items.map(t => tileM(t)),
+    part('paving', [unitBox.clone()], [aoG(groundMat(false))], sp.T.paving.items.map(t => tileM(t)),
       { label: 'paving and fill', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
         attrs: [{ name: 'aKind', size: 1, values: sp.T.paving.items.map(t => [t.type === 'plaza' ? 1 : 0]) }],
         colors: [sp.T.paving.items.map((t, k) => vary(LAND[t.type], k, 0.4))] });
-    part('soil', [unitBox.clone()], [groundMat(true)], sp.T.soil.items.map(t => tileM(t)),
+    part('soil', [unitBox.clone()], [aoG(groundMat(true))], sp.T.soil.items.map(t => tileM(t)),
       { label: 'growing medium and fill', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
         attrs: [{ name: 'aKind', size: 1, values: sp.T.soil.items.map(t => [t.type === 'allot' ? 1 : 0]) }],
         colors: [sp.T.soil.items.map((t, k) => vary(LAND[t.type], k, 0.6))] });
-    part('water', [unitBox], [glow(mat({ color: 0xffffff, roughness: 0.08, metalness: 0.1 }))], sp.T.water.items.map(t => tileM(t, 0.25)),
+    part('water', [unitBox], [aoG(glow(mat({ color: 0xffffff, roughness: 0.08, metalness: 0.1 })))], sp.T.water.items.map(t => tileM(t, 0.25)),
       { label: 'pond liner and water', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
         colors: [sp.T.water.items.map((t, k) => vary(LAND.water, k, 0.15))] });
-    part('mound', [moundGeo], [groundMat(true)], sp.T.mound.items.map(m => scaled(at(m.x, m.z0w, m.z, m.base - 0.3), m.r, m.h + 0.3, m.r)),
+    part('mound', [moundGeo], [aoG(groundMat(true))], sp.T.mound.items.map(m => scaled(at(m.x, m.z0w, m.z, m.base - 0.3), m.r, m.h + 0.3, m.r)),
       { label: 'hill', approach: up, radius: 4, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
         colors: [sp.T.mound.items.map((m, k) => vary(LAND.park, k + 5, 0.5))] });
     // retaining walls (with a railing where the drop is 0.5 m or more), steps, ramps
@@ -1763,7 +1883,7 @@ void main() {
       const bottom = Math.min(f.dh0, f.dh1) - 0.3;
       return scaled(at((x0 + x1) / 2, s.z0w, (z0 + z1) / 2, s.base + bottom), x1 - x0, top - bottom, z1 - z0);
     };
-    part('step', [unitBox], [photoDetail(glow(mat({ color: 0xc9c3b6, roughness: 0.85 })), { names: [['concrete', 1 / 2.5]] })], sp.T.step.items.map(stepM),
+    part('step', [unitBox], [aoG(photoDetail(glow(mat({ color: 0xc9c3b6, roughness: 0.85 })), { names: [['concrete', 1 / 2.5]] }))], sp.T.step.items.map(stepM),
       { label: 'steps', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => true, lod: true });
     const rampM = r => {
       const f = r.f, xm = (f.x0 + f.x1) / 2, zm = (f.z0 + f.z1) / 2, lo = Math.min(f.dh0, f.dh1), hi = Math.max(f.dh0, f.dh1);
@@ -1771,10 +1891,11 @@ void main() {
       const across = f.ax === 'z' ? f.x1 - f.x0 : f.z1 - f.z0, long = f.ax === 'z' ? f.z1 - f.z0 : f.x1 - f.x0;
       return scaled(at(xm, r.z0w, zm, r.base + lo).multiply(new THREE.Matrix4().makeRotationY(rot)), across, hi - lo, long);
     };
-    part('ramp', [wedgeGeo], [photoDetail(glow(mat({ color: 0xd3cdbf, roughness: 0.9 })), { names: [['concrete', 1 / 2.5]] })], sp.T.ramp.items.map(rampM),
+    part('ramp', [wedgeGeo], [aoG(photoDetail(glow(mat({ color: 0xd3cdbf, roughness: 0.9 })), { names: [['concrete', 1 / 2.5]] }))], sp.T.ramp.items.map(rampM),
       { label: 'ramp', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => true, lod: true });
     // halls: neighbourhood centres and utility plant rooms, one storey, built from 4 m modules (on a plinth)
     const hallTex = facadeTexture('hall'), hallWall = photoDetail(glow(mat({ map: hallTex, roughness: 0.6, metalness: 0.05 })), { names: [['concrete', 1 / 2.5]], mask: 'smoothstep(0.5, 0.8, texture2D(map, vMapUv).g)' });   // not on the glass
+    contactWall(hallWall, 0.5);
     const hallRoof = glow(mat({ color: 0xd0d2d4, roughness: 0.75, metalness: 0.2 }));
     part('hall', [unitBox], [[hallWall, hallWall, hallRoof, hallRoof, hallWall, hallWall]],
       sp.T.hall.items.map(b => scaled(at((b.x0 + b.x1) / 2, b.z0w, (b.z0 + b.z1) / 2, b.base - 0.5), b.x1 - b.x0 - 0.05,
@@ -1782,7 +1903,7 @@ void main() {
       { label: 'hall module', approach: up, radius: 4, center: new THREE.Vector3(0, 0.5, 0), lod: true,
         colors: [sp.T.hall.items.map((b, k) => vary(b.kind === 'utility' ? 0xb9bcc0 : 0xf1e6d2, k, 0.3))] });
     // houses: a body (and an L-wing), one of four roof shapes, facade from the atlas, colours from the plan
-    const frontMat = atlasMat(0), backMat = atlasMat(1), sideMat = atlasMat(2);
+    const frontMat = contactWall(atlasMat(0), 0.4), backMat = contactWall(atlasMat(1), 0.4), sideMat = contactWall(atlasMat(2), 0.4);
     // roof tiles: rows along the eaves, by the distance down the slope from the ridge (flat roofs: straight across)
     const roofMat = photoDetail(glow(mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide })), { names: [['roof', 1 / 2.4]], normal: 0.9,
       uv: `abs(normal.y) > 0.9 ? phL.xz : (abs(normal.x) > abs(normal.z) ? vec2(phL.z, (1.0 - position.y) * length(vec2(phS.y, 0.25 * phS.x))) : vec2(phL.x, (1.0 - position.y) * length(vec2(phS.y, 0.5 * phS.z))))` });
@@ -1824,7 +1945,7 @@ void main() {
     const cableGeo = new THREE.CylinderGeometry(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DV.cable_diameter_m / 2 / DV.cable_spacing_m, L0 + 0.05, 4, 1, true)
       .rotateX(P / 2).translate(-0.5, -0.12, 0);           // the main cable along the pane's long edge, just outside the glass (x is scaled by the bay width)
     // two skins with the water between them: meshes 0 and 1 are the first skin (cables, glass), 2 and 3 the second
-    const cableMat = skin => throughWater(fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })), skin);
+    const cableMat = skin => { const m = throughWater(fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })), skin); m.userData.noMirror = true; return m; };
     const outerM = sp.T.vault.items.map(it => vaultFrame(it, GAP));
     // (the second skin's cables are the dark lines along its panes' long edges, in the pane's own
     // picture: as a tube each is 11 cm thick, 5 m further out and behind water, and 34,000 of them cost frames)
@@ -1837,7 +1958,17 @@ void main() {
     const grabber = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false, depthTest: false }));
     grabber.frustumCulled = false; grabber.renderOrder = 10; grabber.onBeforeRender = grabPicture;
     group.add(grabber);
-    parts.vault.meshes[1].customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: glassNetTex, alphaTest: 0.5 });  // only the frames cast
+    // Only the pane frames and cables cast shadows (while walking): a copy of the first skin's panes
+    // drawn into the shadow map only, with a material that cuts the clear glass out. (A custom depth
+    // material on the glass itself does not work: three.js copies the glass's own map and alpha test
+    // onto it, so every pane cast a solid shadow and the whole town lay in shade, but for lines of light.)
+    const frameCast = new THREE.InstancedMesh(glassGeo, new THREE.MeshBasicMaterial({ map: glassNetTex, alphaTest: 0.5, colorWrite: false, depthWrite: false }), parts.vault.place.length);
+    frameCast.instanceMatrix = parts.vault.meshes[1].instanceMatrix; frameCast.count = 0;
+    frameCast.castShadow = false; frameCast.receiveShadow = false; frameCast.frustumCulled = false;
+    { const keep = { n: 0 };
+      frameCast.onBeforeRender = (r, s, c, g) => { keep.n = g.drawRange.count; g.drawRange.count = 0; };   // never on screen
+      frameCast.onAfterRender = (r, s, c, g) => { g.drawRange.count = keep.n; }; }
+    spin.add(frameCast); built0.frameCast = frameCast;
     parts.vault.meshes[1].receiveShadow = false;     // clear glass shows no shadow of its own (saves shading every pane)
     // the glass floor viewpoint: framed glass in place of one hull panel, the layers shown round its edge
     const wGlass = mat({ map: floorNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
@@ -1901,6 +2032,7 @@ void main() {
     part('tree', [trunkGeo, crowns.round, crowns.conifer, crowns.column],
       [photoDetail(foliageMat(0.95), { names: [['bark', 1]], uv: 'uv * vec2(1.0, 3.0)', normal: 1 }), leafMat('uv * vec2(36.0, 18.0)'), leafMat('uv * vec2(30.0, 30.0)'), leafMat('uv * vec2(30.0, 15.0)')],
       tm, { label: 'tree', shadow: i => i > 0, lod: true, split: true,
+        low: [withWhite(new THREE.CylinderGeometry(0.13, 0.27, 3.8, 5).translate(0, 1.9, 0)), crownGeo('round', 0), crownGeo('conifer', 0), crownGeo('column', 0)],
         places: [null, ...['round', 'conifer', 'column'].map(s => TR.map((tr, k) => (tr.s || 'round') === s ? tm[k] : ZERO))],
         colors: [TR.map(() => new THREE.Color(0x5b4636)), ...[0, 1, 2].map(() => TR.map((t, k) => { const g = GREENS[t.s || 'round']; return vary(g[k % g.length], k, 0.5); }))] });
     // street furniture and garden greenery, put in place with the trees at the end
@@ -1917,8 +2049,8 @@ void main() {
     const gM = (it, kind) => it.kind !== kind ? ZERO : kind === 'bush' ? scaled(fM(it), it.s, it.s, it.s)
       : scaled(fM(it), it.len, kind === 'hedge' ? 1.1 : kind === 'fence' ? 1.0 : 0.28, kind === 'fence' ? 0.05 : kind === 'hedge' ? 0.65 : 1.1);
     const hedgeGeo = withWhite(new THREE.BoxGeometry(1, 1, 1, 4, 2, 1).translate(0, 0.5, 0));
-    part('green', [crownGeo('bush'), hedgeGeo, unitBox, unitBox], [leafMat('uv * vec2(16.0, 8.0)'), leafMat('phWall * 4.0'), glow(mat({ color: 0xffffff, roughness: 0.7 })), groundMat(true)],
-      GR.map(fM), { label: 'garden greenery', shadow: i => i < 3, lod: true, finish: true, split: true,
+    part('green', [crownGeo('bush'), hedgeGeo, unitBox, unitBox], [leafMat('uv * vec2(16.0, 8.0)'), leafMat('phWall * 4.0'), glow(mat({ color: 0xffffff, roughness: 0.7 })), aoG(groundMat(true))],
+      GR.map(fM), { label: 'garden greenery', shadow: i => i < 3, lod: true, finish: true, split: true, low: [crownGeo('bush', 0)],
         places: ['bush', 'hedge', 'fence', 'flower'].map(k => GR.map(it => gM(it, k))),
         colors: [GR.map((it, k) => vary(0x4f7d34, k + 3, 0.7)), GR.map((it, k) => vary(0x3f6a2c, k + 5, 0.3)),
           GR.map((it, k) => new THREE.Color([0xf4f2ec, 0xe8e2d4, 0x6d5a45][k % 3])),
@@ -1969,6 +2101,7 @@ void main() {
     const groundMatL = mat({ roughness: 0.95, metalness: 0 });
     const blockMat = inAir(mat({ vertexColors: true, roughness: 0.8, metalness: 0 }));
     const clumpMat = inAir(mat({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true }));
+    const envBlockMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     for (let sec = 0; sec < n; sec++) {
       const L = cityLayout(sec), S = L.S, z0w = -built.drum.len / 2 + sec * DR.section_length_m;
       // one texture per section: 1 px per metre, land use, houses as roofs, trees as dots
@@ -1984,6 +2117,7 @@ void main() {
       for (const tr of S.trees) { g.beginPath(); g.arc(tr.x, cv.height - tr.z, tr.r * 0.8, 0, 2 * P); g.fill(); }
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso;
       const gm = inAir(groundMatL.clone()); gm.map = tex; stationMats.push(gm);
+      const envGround = new THREE.MeshLambertMaterial({ map: tex });       // the same ground in the reflections' picture
       for (let nb = 0; nb < NB; nb++) {
         const xa = nb * CITY_NB, xb = (nb + 1) * CITY_NB, nx = Math.max(2, Math.round((xb - xa) / 6)), nz = 10;
         // ground strip following the terrain
@@ -2009,7 +2143,7 @@ void main() {
           addBox(atL(xc, (b.z0 + b.z1) / 2, groundAt(sec, xc, (b.z0 + b.z1) / 2) - 0.5).multiply(new THREE.Matrix4().makeScale(b.x1 - b.x0, (b.kind === 'utility' ? DC.utility_height_m : DC.centre_height_m) + 0.5, b.z1 - b.z0)),
             new THREE.Color(b.kind === 'utility' ? 0xb9bcc0 : 0xf1e6d2), new THREE.Color(0xd0d2d4)); }
         const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3)); bg.setAttribute('color', new THREE.Float32BufferAttribute(bc, 3)); bg.computeVertexNormals();
-        const blocks = new THREE.Mesh(bg, blockMat);
+        const blocks = new THREE.Mesh(bg, blockMat); blocks.receiveShadow = true;
         // merged tree clumps: one low-poly crown per tree
         const cp = [], cc = [], oct = new THREE.OctahedronGeometry(1, 0), op = oct.attributes.position;
         for (const tr of S.trees) if (tr.x >= xa && tr.x < xb) {
@@ -2019,12 +2153,28 @@ void main() {
           for (let q = 0; q < op.count; q++) { v.fromBufferAttribute(op, q).applyMatrix4(m4); cp.push(v.x, v.y, v.z); cc.push(col.r, col.g, col.b); }
         }
         const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3)); cg.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3)); cg.computeVertexNormals();
-        const clumps = new THREE.Mesh(cg, clumpMat);
+        const clumps = new THREE.Mesh(cg, clumpMat); clumps.receiveShadow = true;
         const grp = new THREE.Group(); grp.add(ground, blocks, clumps); root.add(grp);
+        // the reflections' picture of the town round about (see "reflections"): the same simple shapes, on their own layer
+        for (const [geo, m] of [[gg, envGround], [bg, envBlockMat], [cg, envBlockMat]]) { const e = new THREE.Mesh(geo, m); e.layers.set(ENV_LAYER); root.add(e); }
         const ca = (xa + xb) / 2 / R;
         chunks.push({ id: sec * NB + nb, sec, nb, grp, ground, blocks, clumps, state: 2,
           center: new THREE.Vector3(Math.cos(ca) * R, Math.sin(ca) * R, z0w + CITY_W / 2) });
       }
+    }
+    // shadow stand-ins for the far shadow map: every block and tree crown of the whole town in one
+    // mesh, drawn only into that map (never on screen: a zero draw range for the picture itself)
+    {
+      const geos = chunks.flatMap(c => [c.blocks.geometry, c.clumps.geometry]), n3 = geos.reduce((s, g) => s + g.attributes.position.count, 0);
+      const pos = new Float32Array(n3 * 3); let o = 0;
+      for (const g of geos) { pos.set(g.attributes.position.array, o); o += g.attributes.position.array.length; }
+      const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const stand = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+      stand.castShadow = true; stand.receiveShadow = false; stand.frustumCulled = false; stand.userData.farCast = true;
+      const keep = { n: 0 };
+      stand.onBeforeRender = (r, s, c, g) => { keep.n = g.drawRange.count; g.drawRange.count = 0; };
+      stand.onAfterRender = (r, s, c, g) => { g.drawRange.count = keep.n; };
+      root.add(stand);
     }
     const lod = { chunks, root, near: new Set(), on: true, frame: 0 };
     lodApply(built, lod, true);
@@ -2080,7 +2230,7 @@ void main() {
         }
         setPartOrder(pt, cast, pt.twins);
         pt.twins.forEach(t => { t.count = cast.length; });
-        pt.meshes.forEach((im, i) => { im.castShadow = lod.split ? false : pt.cast0[i]; });
+        pt.meshes.forEach((im, i) => { im.castShadow = lod.split ? false : pt.cast0[i]; if (pt.low && pt.low[i]) im.geometry = lod.split ? pt.low[i] : pt.full[i]; });
       }
       setPartOrder(pt, idxs);
       pt.meshes.forEach(im => { im.count = idxs.length; });
@@ -2091,7 +2241,7 @@ void main() {
     built.lod.on = on;
     built.lod.root.visible = on;
     if (!on) for (const pt of Object.values(built.parts)) if (pt.twins) {       // one set again, all casting
-      pt.twins.forEach(t => { t.count = 0; }); pt.meshes.forEach((im, i) => { im.castShadow = pt.cast0[i]; }); built.lod.split = null; }
+      pt.twins.forEach(t => { t.count = 0; }); pt.meshes.forEach((im, i) => { im.castShadow = pt.cast0[i]; im.geometry = pt.full[i]; }); built.lod.split = null; }
     if (on) { built.lod.chunks.forEach(c => { c.state = 2; }); lodUpdate(built, true); }
   }
 
@@ -2104,12 +2254,96 @@ void main() {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
   scene.add(sun, sun.target);
+  // The far shadow map (walking only): the same Sun, its light used beyond about 35 m from the eye
+  // (see the lights patch at the top). It covers 700 m x 700 m round the walker at about 0.34 m a
+  // texel, and only the town's simple stand-ins are drawn into it (houses and halls as blocks, trees
+  // as one crown each, made with the level of detail): the Sun is never more than 32 degrees above
+  // the floor here, so a house throws a shadow 10 to 50 m long, and those long shadows across lawns
+  // and streets are what the town looked flat without. The near map, 45 m round the walker, keeps
+  // the real geometry; the stand-ins are kept out of it, and everything else out of this one.
+  const FAR_HALF = 350, FAR_DIST = 900;
+  const farSun = new THREE.DirectionalLight(0xfff5e8, 3.4);
+  farSun.castShadow = true; farSun.visible = false;
+  farSun.shadow.mapSize.set(2048, 2048);
+  Object.assign(farSun.shadow.camera, { left: -FAR_HALF, right: FAR_HALF, top: FAR_HALF, bottom: -FAR_HALF, near: 1, far: 2 * FAR_DIST });
+  farSun.shadow.bias = -0.0006;
+  farSun.shadow.normalBias = 0.45;
+  scene.add(farSun, farSun.target);
+  let farFrame = 0;
+  // which shadow map an object is drawn into: a stand-in (userData.farCast) only into the far one,
+  // everything else only into the near one; done by drawing nothing (a zero draw range) for the rest
+  const _skip = { geo: null, n: 0 };
+  THREE.Mesh.prototype.onBeforeShadow = function (r, o, cam, shadowCam, geo) {
+    if ((shadowCam === farSun.shadow.camera) !== !!this.userData.farCast) { _skip.geo = geo; _skip.n = geo.drawRange.count; geo.drawRange.count = 0; }
+  };
+  THREE.Mesh.prototype.onAfterShadow = function (r, o, cam, shadowCam, geo) {
+    if (_skip.geo === geo) { geo.drawRange.count = _skip.n; _skip.geo = null; }
+  };
   const earthshine = new THREE.HemisphereLight(0x000000, 0x5d7fa8, 0.5);
   scene.add(earthshine);
   // Night fill: in Earth's shadow real hardware is lit only by its own lights and
   // starlight; a soft cool fill keeps shapes readable while it still reads as night.
   const nightFill = new THREE.AmbientLight(0x8fa6c8, 0.03);
   scene.add(nightFill);
+
+  // ---------- reflections: a small picture of the surroundings ----------
+  // Shiny surfaces (metal, solar cells, glass, house windows, ponds) mirror what is round them: a
+  // cube picture of the surroundings, 32 pixels a side, taken where the camera is (the walker's eye
+  // in the drum, the station's middle from outside), one face a frame, then blurred for every
+  // roughness (three.js PMREM). From outside it holds the Earth, the stars and the Sun; walking, also
+  // the town round about, as its simple level-of-detail ground, blocks and tree crowns, lit by the
+  // Sun (the Sun's own glint comes from the sunlight itself, as with every light). Inside the air the water's colour is then applied to it like to all light in the town
+  // (inAir). Only the mirror part is used: what a rough surface gets from round about stays the
+  // town's bounce light, so nothing is lit twice.
+  const ENV_LAYER = 7, ENV_SIZE = 32;
+  const envCube = new THREE.WebGLCubeRenderTarget(ENV_SIZE, { type: THREE.HalfFloatType, generateMipmaps: false });
+  const envBgCam = new THREE.CubeCamera(1e4, 4e8, envCube), envNearCam = new THREE.CubeCamera(0.3, 4000, envCube);
+  for (const cc of [envBgCam, envNearCam]) { cc.coordinateSystem = renderer.coordinateSystem; cc.updateCoordinateSystem(); }
+  envNearCam.children.forEach(c => c.layers.set(ENV_LAYER));
+  [sun, earthshine, nightFill].forEach(l => l.layers.enable(ENV_LAYER));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envPM = pmrem.fromCubemap(envCube.texture);
+  const envState = { face: 0 }, feat = { far: true, env: true, farEvery: 1 };     // feat: switches for checks (window.__stationPerf.feat)
+  const _envAt = new THREE.Vector3();
+  function envFrame() {
+    const f = envState.face, inside = walk.on && !!walk.eye && !!design.drum;
+    const pos = inside ? walk.eye : _envAt.set(0, 0, 0);
+    envBgCam.position.copy(pos); envBgCam.updateMatrixWorld(true);
+    renderer.setRenderTarget(envCube, f);
+    renderer.clear();
+    renderer.render(bg, envBgCam.children[f]);
+    if (inside) {
+      envNearCam.position.copy(pos); envNearCam.updateMatrixWorld(true);
+      renderer.clearDepth();
+      renderer.render(scene, envNearCam.children[f]);
+    }
+    renderer.setRenderTarget(null);
+    envState.face = (f + 1) % 6;
+    if (envState.face === 0) pmrem.fromCubemap(envCube.texture, envPM);
+  }
+  // a shiny material takes its mirror image from the cube (not the diffuse light from round about)
+  function reflective(m) {
+    m.envMap = envPM.texture;
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>',
+        THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', ''));
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+mirror';
+    return m;
+  }
+  // every material in a design that is metal or smooth gets it (the vault's water skins have their own optics)
+  function addReflections(root) {
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!m || !m.isMeshStandardMaterial || m.userData.mirror !== undefined) continue;
+        m.userData.mirror = !m.userData.noMirror && (!m.transparent || !!m.userData.mirrorGlass) && (m.metalness >= 0.3 || m.roughness <= 0.3 || !!m.userData.windows);
+        if (m.userData.mirror) reflective(m);
+      }
+    });
+  }
 
   // ---------- Earth (procedural) ----------
   // Smooth periodic 3D noise, built once on the CPU (64^3 bytes, a few ms) and
@@ -2454,6 +2688,7 @@ void main() {
     const built = builtCache[key] || (builtCache[key] = design.build());
     stationRoot.clear();
     stationRoot.add(built.group);
+    addReflections(scene);
     if (design.drum && !built.walkWarm) { perf.walkWarm = false; if (perf.firstFrameMs) setTimeout(() => warmWalk(built), 0); }
     ringSpin = built.spin;
     DEFAULT_VIEW = { ...design.view };
@@ -2580,7 +2815,7 @@ void main() {
       walk.keys.clear();
     }
     walk.on = on;
-    if (builtCache[DKEY]) builtCache[DKEY].parts.vault.meshes[1].castShadow = on;   // the pane frames cast thin shadows while walking
+    if (builtCache[DKEY]) { const b = builtCache[DKEY]; b.frameCast.castShadow = on; b.frameCast.count = on ? b.parts.vault.meshes[1].count : 0; }   // the pane frames cast thin shadows while walking
     // inside the air: a faint haze, so the town fades as it curves up and away (about 20 % over a kilometre)
     scene.fog = on ? new THREE.FogExp2(0x9fb4c6, 0.00042) : null;
     fadeU.near.value = on ? 60 : 1e6; fadeU.far.value = on ? 520 : 2e6;
@@ -2603,14 +2838,14 @@ void main() {
   function warmWalk(built) {
     if (built.walkWarm || walk.on || builtCache[DKEY] !== built || !stationRoot.children.includes(built.group)) return;
     built.walkWarm = true;
-    const glass = built.parts.vault.meshes[1], haze = new THREE.FogExp2(0x9fb4c6, 0.00042);
+    const glass = built.frameCast, haze = new THREE.FogExp2(0x9fb4c6, 0.00042);
     const asWalking = fn => {                  // run fn with the walking render state, then put everything back
-      const fog0 = scene.fog, type0 = renderer.shadowMap.type, cast0 = glass.castShadow;
-      scene.fog = haze; renderer.shadowMap.type = THREE.PCFSoftShadowMap; glass.castShadow = true;
-      try { return fn(); } finally { scene.fog = fog0; renderer.shadowMap.type = type0; glass.castShadow = cast0; }
+      const fog0 = scene.fog, type0 = renderer.shadowMap.type, cast0 = glass.castShadow, far0 = farSun.visible;
+      scene.fog = haze; renderer.shadowMap.type = THREE.PCFSoftShadowMap; glass.castShadow = true; farSun.visible = true;   // and the far shadow map's second Sun
+      try { return fn(); } finally { scene.fog = fog0; renderer.shadowMap.type = type0; glass.castShadow = cast0; farSun.visible = far0; }
     };
     perf.walkWarm = false; warmBusy = true;
-    asWalking(() => renderer.compileAsync(scene, camera)).catch(() => {}).then(() => {
+    asWalking(() => Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(scene, envNearCam.children[0])])).catch(() => {}).then(() => {   // and the reflections' town
       // the programs are linked; drawing them once, into a single pixel at the start of a frame
       // (the frame then draws over it), makes the driver finish them, so the first walking
       // frame has nothing left to do
@@ -2621,6 +2856,7 @@ void main() {
             renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true);
             renderer.render(scene, camera);
             renderer.setScissorTest(false);
+            renderer.setRenderTarget(envCube, 0); renderer.render(scene, envNearCam.children[0]); renderer.setRenderTarget(null);
           });
           shadowDirty = true;
         }
@@ -4317,6 +4553,7 @@ void main() {
         setRide(false);
         setWalk(false);
         setupBuild(designKey);
+        addReflections(scene);                  // the Starships, tugs and parts in flight
         setWarp(3000);                          // construction is days to months long; start it at the fastest speed
         build.on = true; build.t = 0; build.playing = true;
         Object.assign(view, BUILD_VIEW[designKey]);
@@ -4447,6 +4684,12 @@ void main() {
   perf.view = () => view;                                          // for checks: point the camera
   perf.sun = () => sun;
   perf.spin = () => spinAngle;
+  perf.feat = feat;
+  perf.sunUp = () => {                           // how high the Sun stands over the walker's floor (sine of its elevation; below 0: the floor is in its own shade)
+    if (!walk.eye) return null;
+    const up = _v1.set(-walk.eye.x, -walk.eye.y, 0).normalize();
+    return sunDir.dot(up);
+  };
 
   // The picture is drawn with at most so many pixels: the cost of a frame is
   // mostly per pixel, and on a large or high-density screen walking in the city
@@ -4560,6 +4803,14 @@ void main() {
       sun.target.position.copy(c0);
       sun.position.copy(sunDir).multiplyScalar(design.shadowDist).add(c0);
       if (walk.on) shadowDirty = true;
+      const farOn = walk.on && !!design.drum && feat.far;      // from the very first walking frame (the eye is placed later in it): otherwise that frame needs one-Sun shaders that were never prepared
+      farSun.visible = farOn;
+      if (farOn) {
+        farSun.color.copy(sun.color); farSun.intensity = sun.intensity;
+        farSun.target.position.copy(c0);
+        farSun.position.copy(sunDir).multiplyScalar(FAR_DIST).add(c0);
+        farSun.shadow.autoUpdate = false; farSun.shadow.needsUpdate = (++farFrame % feat.farEvery) === 0;
+      }
     }
     sunSprite.position.copy(sunDir).multiplyScalar(1.5e8);
     earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
@@ -4612,6 +4863,7 @@ void main() {
     bgCamera.position.copy(camera.position);
     bgCamera.quaternion.copy(camera.quaternion);
 
+    if (!bakeSteps.length && feat.env) envFrame();          // one face of the reflections' picture a frame (before the shadow maps are asked for)
     // the spinning drum re-renders its shadows; seen from outside every 4th
     // frame is plenty (the drum turns 0.5 degree in that time), walking every frame
     if ((shadowDirty || sunDir.dot(shadowSun) < SHADOW_STEP) && (!design.drum || walk.on || build.on || ++shadowSkip % 4 === 0)) {

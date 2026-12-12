@@ -1503,7 +1503,7 @@ float layerD(int i, vec3 p) {
   if (B.x < 0.5) {
     float zc = C.x + clamp(floor((p.z - C.x) / C.y + 0.5), 0.0, C.z - 1.0) * C.y;
     float q = length(vec2(rho - A.x, p.z - zc));
-    s = abs(q - A.z - 0.5 * A.w) - 0.5 * A.w;
+    s = max(abs(q - A.z - 0.5 * A.w) - 0.5 * A.w, C.w - p.z);    // C.w: a lowest z (a tube glazed on one side only)
   } else {
     s = max(max(A.x - rho, rho - A.y), max(A.z - p.z, p.z - A.w));
   }
@@ -1518,6 +1518,7 @@ vec3 waterN(int i, vec3 p) {                                   // outward normal
     float zc = C.x + clamp(floor((p.z - C.x) / C.y + 0.5), 0.0, C.z - 1.0) * C.y;
     vec2 m = vec2(rho - A.x, p.z - zc); float q = max(length(m), 1.0e-4), sh = q - A.z - 0.5 * A.w;
     best = abs(sh) - 0.5 * A.w; n = sign(sh) * (rad * (m.x / q) + vec3(0.0, 0.0, m.y / q));
+    if (C.w - p.z > best) { best = C.w - p.z; n = vec3(0.0, 0.0, -1.0); }
   } else {                                                       // the band: its inner or outer cylinder, or an end
     best = A.x - rho; n = -rad;
     if (rho - A.y > best) { best = rho - A.y; n = rad; }
@@ -1585,7 +1586,7 @@ int nextSurface(vec3 p, vec3 d, float lim, out float tn) {
     float cyl0 = Bq.x < 0.5 ? Bq.z : A.x, cyl1 = Bq.x < 0.5 ? Bq.y : A.y;   // an arch's floor limit; a band's two cylinders
     for (int k = 0; k < 2; k++) { float r = k == 0 ? cyl0 : cyl1, disc = b * b - a * (c0 - r * r);
       if (a > 1.0e-9 && disc >= 0.0 && r > 0.0) { float q = sqrt(disc); t[2 * k] = (-b - q) / a; t[2 * k + 1] = (-b + q) / a; } }
-    if (abs(d.z) > 1.0e-9) { t[4] = (uClipZ - p.z) / d.z; if (Bq.x > 0.5) { t[5] = (A.z - p.z) / d.z; t[6] = (A.w - p.z) / d.z; } }
+    if (abs(d.z) > 1.0e-9) { t[4] = (uClipZ - p.z) / d.z; if (Bq.x > 0.5) { t[5] = (A.z - p.z) / d.z; t[6] = (A.w - p.z) / d.z; } else if (C.w > -1.0e8) t[5] = (C.w - p.z) / d.z; }
     if (Bq.x < 0.5) {
       // the arch nearest along the drum where the ray is (and the next ones), each with its two skins
       for (int k = 0; k < 4; k++) {
@@ -1829,7 +1830,7 @@ void main() {
     let s;
     if (L.kind === 0) {
       const zc = L.z0 + Math.min(L.count - 1, Math.max(0, Math.floor((z - L.z0) / L.span + 0.5))) * L.span;
-      s = Math.abs(Math.hypot(rho - L.rc, z - zc) - L.r - 0.5 * L.w) - 0.5 * L.w;
+      s = Math.max(Math.abs(Math.hypot(rho - L.rc, z - zc) - L.r - 0.5 * L.w) - 0.5 * L.w, (L.zMin ?? -1e9) - z);
     } else s = Math.max(L.a - rho, rho - L.b, L.za - z, z - L.zb);
     return Math.max(s, rho - L.rhoMax, L.rhoMin - rho, z - waterU.uClipZ.value);
   }
@@ -1872,7 +1873,8 @@ void main() {
       const t = [];
       for (const r of L.kind === 0 ? [L.rhoMax, L.rhoMin] : [L.a, L.b]) { const disc = b * b - a * (c0 - r * r);
         if (a > 1e-9 && disc >= 0 && r > 0 && r < 1e8) { const q = Math.sqrt(disc); t.push((-b - q) / a, (-b + q) / a); } }
-      if (Math.abs(d[2]) > 1e-9) { t.push((waterU.uClipZ.value - p[2]) / d[2]); if (L.kind === 1) t.push((L.za - p[2]) / d[2], (L.zb - p[2]) / d[2]); }
+      if (Math.abs(d[2]) > 1e-9) { t.push((waterU.uClipZ.value - p[2]) / d[2]); if (L.kind === 1) t.push((L.za - p[2]) / d[2], (L.zb - p[2]) / d[2]);
+        else if ((L.zMin ?? -1e9) > -1e8) t.push((L.zMin - p[2]) / d[2]); }
       if (L.kind === 0) for (let k = 0; k < Math.min(4, L.count); k++) { const zc = L.z0 + k * L.span; t.push(...torusHitsJS(p, d, L.rc, zc, L.r), ...torusHitsJS(p, d, L.rc, zc, L.r + L.w)); }
       for (const tk of t) if (tk > 1e-3 && tk < tn && inLayerJS(L, at(tk - 1e-3)) !== inLayerJS(L, at(tk + 1e-3))) { tn = tk; ln = i; }
     });
@@ -1885,6 +1887,7 @@ void main() {
       const zc = L.z0 + Math.min(L.count - 1, Math.max(0, Math.floor((z - L.z0) / L.span + 0.5))) * L.span;
       const mx = rho - L.rc, mz = z - zc, q = Math.max(Math.hypot(mx, mz), 1e-4), sh = q - L.r - 0.5 * L.w, sg = Math.sign(sh);
       best = Math.abs(sh) - 0.5 * L.w; n = [sg * rad[0] * mx / q, sg * rad[1] * mx / q, sg * mz / q];
+      if ((L.zMin ?? -1e9) - z > best) { best = L.zMin - z; n = [0, 0, -1]; }
     } else {
       best = L.a - rho; n = rad.map(v => -v);
       if (rho - L.b > best) { best = rho - L.b; n = rad; }
@@ -2008,6 +2011,9 @@ void main() { vec3 d = normalize(uD), T, Rw, p, Rd, Rk; float nIn; vec4 cP[4], c
           waterLayers.push({ kind: 1, a: d.R, b: d.R + SH.tank_depth_m, za: z0, zb: -z0, rhoMin: 0, rhoMax: 1e9 });
       }
     }
+    uploadWaterLayers(SH, fill);
+  }
+  function uploadWaterLayers(SH, fill) {        // the layers in waterLayers, and the water's optics, to the shader
     waterLayers.splice(WATER_MAX_LAYERS);
     waterU.uNL.value = waterLayers.length;
     { let rb = 0, z0 = 1e9, z1 = -1e9;
@@ -2017,7 +2023,7 @@ void main() { vec3 d = normalize(uD), T, Rw, p, Rd, Rk; float nIn; vec4 cP[4], c
       }
       waterU.uBound.value.set(rb + 0.01, z0 - 0.01, z1 + 0.01, 0); }
     waterLayers.forEach((L, i) => {
-      if (L.kind === 0) { waterU.uLA.value[i].set(L.rc, 0, L.r, L.w); waterU.uLC.value[i].set(L.z0, L.span, L.count, 0); }
+      if (L.kind === 0) { waterU.uLA.value[i].set(L.rc, 0, L.r, L.w); waterU.uLC.value[i].set(L.z0, L.span, L.count, L.zMin ?? -1e9); }
       else { waterU.uLA.value[i].set(L.a, L.b, L.za, L.zb); waterU.uLC.value[i].set(0, 1, 1, 0); }
       waterU.uLB.value[i].set(L.kind, L.rhoMin, L.rhoMax, 0);
     });
@@ -2631,6 +2637,538 @@ void main() {
     if (on) { built.lod.chunks.forEach(c => { c.state = 2; }); lodUpdate(built, true); }
   }
 
+  // ---------- design 6: a torus with a valley town (station/drum6.json, station/city6.json) ----------
+  // The living space is one round tube, 100 m across, bent into a ring 500 m across its centre line
+  // (600 m outside): one open space all the way round, no bulkheads (Rasmus, 2026-12-12). Across the
+  // tube, as an angle round its centre (0 at the valley floor, + toward the Sun's end, +z): glass from
+  // 30 to 180 degrees (the sunward side and the crown, two skins with 4.7 m of clear water between),
+  // the valley town on the floor (-30 to 30), terraced housing up the anti-sunward wall (-115 to -30)
+  // and stacked farm decks under the crown. Town coordinates (city6.json): x round the ring along the
+  // valley's middle line (r = 300 m), z across the tube, h above the floor's lowest line; a point is
+  // at radius 300 - h from the axis, at the angle x / 300, at z along the axis. "Up" is toward the axis.
+  const T6 = DRUM6, C6 = CITY6, G6 = C6.geometry;
+  const T6R = T6.radius_m, T6RC = T6.tube_centre_radius_m, T6A = T6.tube_radius_m, T6L = G6.ring_length_m;
+  const T6W = T6.spin_rpm * 2 * P / 60, T6OUT = T6A + T6.shield.skin_gap_m;   // the shield's outside, 54.7 m from the tube's centre
+  const T6DEG = P / 180, T6GLASS0 = T6.zones_deg.glass[0] * T6DEG;           // the glass starts 30 degrees up the sunward side
+  const t6Floor = z => T6A - Math.sqrt(Math.max(0, T6A * T6A - z * z));       // the tube wall's height at z: the valley floor
+  const t6NightU = { value: 0 };                                               // lit windows when the Sun is gone (eclipse season)
+  const _t6x = new THREE.Vector3(), _t6y = new THREE.Vector3(), _t6z = new THREE.Vector3(0, 0, 1);
+  function t6Frame(x, z, h) {                    // the frame of a town point: x along the ring, y up (to the axis), z across
+    const a = x / T6R, c = Math.cos(a), s = Math.sin(a), r = T6R - h;
+    return new THREE.Matrix4().makeBasis(_t6x.set(-s, c, 0), _t6y.set(-c, -s, 0), _t6z).setPosition(c * r, s * r, z);
+  }
+  const t6Box = (x, z, y0, w, hgt, dd) => t6Frame(x, z, y0).multiply(new THREE.Matrix4().makeScale(w, hgt, dd));
+  // A piece of the tube's wall: angles th0..th1 round the tube's centre, at distance r from it, from
+  // the ring angle ph0 to ph1. The ring angle is the outer loop, so drawing the first part of the index
+  // list builds it up round the ring (construction). uv in metres: along the ring (at the floor's
+  // radius) and across the tube.
+  function t6Shell(r, th0, th1, nTh, inward, ph0 = 0, ph1 = 2 * P, nPhi = 360, tint = null) {
+    const pos = [], nrm = [], uv = [], col = [], idx = [];
+    for (let i = 0; i <= nPhi; i++) {
+      const ph = ph0 + (ph1 - ph0) * i / nPhi, c = Math.cos(ph), s = Math.sin(ph);
+      for (let j = 0; j <= nTh; j++) {
+        const th = th0 + (th1 - th0) * j / nTh, rho = T6RC + r * Math.cos(th), sg = inward ? -1 : 1;
+        pos.push(rho * c, rho * s, r * Math.sin(th));
+        nrm.push(sg * Math.cos(th) * c, sg * Math.cos(th) * s, sg * Math.sin(th));
+        uv.push(ph * T6R, r * th);
+        if (tint) { const t = tint(ph * T6R, r * Math.sin(th)); col.push(t.r, t.g, t.b); }
+      }
+    }
+    for (let i = 0; i < nPhi; i++) for (let j = 0; j < nTh; j++) {
+      const a = i * (nTh + 1) + j, b = a + nTh + 1;
+      if (inward) idx.push(a, a + 1, b, b, a + 1, b + 1); else idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+    return t6Geo(pos, nrm, uv, idx, col);
+  }
+  function t6Geo(pos, nrm, uv, idx, col) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    if (col && col.length) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeBoundingSphere();
+    return g;
+  }
+  // a flat ring square to the axis (normal +z if up), and a cylinder round the axis (normal toward it if
+  // inward); uv in metres round the ring and across
+  function t6Annulus(r0, r1, z, up, nPhi = 360) {
+    const pos = [], nrm = [], uv = [], idx = [];
+    for (let i = 0; i <= nPhi; i++) { const ph = 2 * P * i / nPhi, c = Math.cos(ph), s = Math.sin(ph);
+      for (const r of [r0, r1]) { pos.push(r * c, r * s, z); nrm.push(0, 0, up ? 1 : -1); uv.push(ph * r1, r - r0); } }
+    for (let i = 0; i < nPhi; i++) { const a = 2 * i, b = a + 2; if (up) idx.push(a, a + 1, b, b, a + 1, b + 1); else idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    return t6Geo(pos, nrm, uv, idx);
+  }
+  function t6Band(rho, z0, z1, inward, nPhi = 360) {
+    const pos = [], nrm = [], uv = [], idx = [];
+    for (let i = 0; i <= nPhi; i++) { const ph = 2 * P * i / nPhi, c = Math.cos(ph), s = Math.sin(ph), sg = inward ? -1 : 1;
+      for (const z of [z0, z1]) { pos.push(rho * c, rho * s, z); nrm.push(sg * c, sg * s, 0); uv.push(ph * rho, z - z0); } }
+    for (let i = 0; i < nPhi; i++) { const a = 2 * i, b = a + 2; if (inward) idx.push(a, a + 1, b, b, a + 1, b + 1); else idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    return t6Geo(pos, nrm, uv, idx);
+  }
+  // Building walls with windows, worked out on the wall itself: one storey every 3.2 m above the
+  // building's own floor (aWin.x: how much of the box is plinth below it), a window every aWin.y
+  // metres along the wall, shopfronts on the ground storey (aWin.z), no windows above aWin.w (the roof
+  // line; -1: a blank retaining wall). The wall is a photo (aPick: render, brick, boards, concrete),
+  // tinted per building; the glass is smooth, so it mirrors the street; some windows lit at night.
+  function t6WallMat() {
+    const m = mat({ color: 0xffffff, roughness: 0.85, metalness: 0 });
+    m.userData.windows = true;
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uNightWin = t6NightU;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aWin;\nattribute float aPick;\nvarying vec4 vWin;\nvarying vec3 vWall;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+  vWin = aWin;
+  { vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)), Lw = position * sc;
+    vWall = vec3(abs(normal.x) > abs(normal.z) ? Lw.z : Lw.x, Lw.y, abs(normal.y)); }`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vWin;\nvarying vec3 vWall;\nuniform float uNightWin;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  float wy = vWall.y - vWin.x, st = floor(wy / 3.2), fy = fract(wy / 3.2), fx = fract(vWall.x / vWin.y + 0.5);
+  float shop = vWin.z * (1.0 - step(0.5, st));
+  float wx0 = mix(0.22, 0.05, shop), wy0 = mix(0.3, 0.05, shop), wy1 = mix(0.84, 0.88, shop);
+  float win = step(0.0, wy) * (1.0 - step(0.5, vWall.z)) * step(wx0, fx) * step(fx, 1.0 - wx0) * step(wy0, fy) * step(fy, wy1) * step(wy, vWin.w);
+  float lit = step(0.55, fract(sin(dot(vec2(floor(vWall.x / vWin.y + 0.5), st), vec2(12.9898, 78.233))) * 43758.5453));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.06, 0.075), win);`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.06, win);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += win * (lit * uNightWin + 0.22 * shop) * vec3(1.0, 0.76, 0.48);');   // shops are lit inside by day too
+    };
+    m.customProgramCacheKey = () => 't6wall';
+    return photoDetail(glow(m), { names: [['plaster', 1 / 2.5], ['brick', 1 / 1.0], ['boards', 1 / 2.0], ['concrete', 1 / 3.0]], pick: 'aPick', normal: 0.6 });
+  }
+  // glass houses: greenhouses, the market halls' roofs, terrace greenhouses: clear glass on a white frame every 3 m
+  function t6GlassMat() {
+    const m = mat({ color: 0xe4f0ea, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
+    m.userData.mirrorGlass = true;
+    m.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGl;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  { vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)); vGl = position * sc; }
+#else
+  vGl = position;
+#endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGl;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  vec3 gq = abs(fract(vGl / 3.0 + 0.5) - 0.5) * 3.0;
+  float frame = 1.0 - step(0.07, min(min(gq.x, gq.z), gq.y + 9.0 * step(0.5, abs(vNormal.y))));
+  diffuseColor = mix(diffuseColor, vec4(0.93, 0.94, 0.94, 1.0), frame);`);
+    };
+    m.customProgramCacheKey = () => 't6glass';
+    return glow(m);
+  }
+  // the town's ground: lawn, or paving (photo detail on uv metres), tinted per district by vertex colour
+  function t6GroundMat(green) {
+    const m = glow(mat({ color: 0xffffff, vertexColors: true, roughness: green ? 0.95 : 0.85, metalness: 0 }));
+    return photoDetail(m, { names: [[green ? 'grass' : 'slabs', green ? 1 / 2.0 : 1 / 1.3]], uv: 'uv', normal: 0.45 });
+  }
+
+  function buildTorus() {
+    const group = new THREE.Group(), spin = new THREE.Group();
+    group.add(spin);
+    const rnd = seeded(6006), C = hex => new THREE.Color(hex);
+    const vary = (hex, k, amt) => { const r = seeded(k * 7919 + 61); return C(hex).offsetHSL((r() - 0.5) * amt * 0.08, (r() - 0.5) * amt * 0.2, (r() - 0.5) * amt * 0.14); };
+    const built = { group, spin, torus: true, reveal: [] };   // reveal: what construction shows bit by bit
+    const add = (o, phase, kind) => { spin.add(o); if (phase) built.reveal.push({ o, phase, kind }); return o; };
+    const mesh = (g, m, cast = true) => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; return o; };
+    // instanced boxes and kits, in order round the ring (so construction can reveal the first ones)
+    function inst(geo, material, items, opts = {}) {
+      items.sort((a, b) => a.x - b.x);
+      const im = new THREE.InstancedMesh(geo, material, Math.max(1, items.length));
+      im.count = items.length;
+      items.forEach((it, i) => { im.setMatrixAt(i, it.m4); if (it.col) im.setColorAt(i, it.col); });
+      for (const [name, size] of opts.attrs || []) {
+        const arr = new Float32Array(Math.max(1, items.length) * size);
+        items.forEach((it, i) => arr.set(it[name], i * size));
+        geo.setAttribute(name, new THREE.InstancedBufferAttribute(arr, size));
+      }
+      im.castShadow = opts.cast !== false; im.receiveShadow = true;
+      im.computeBoundingSphere();
+      im.userData.xs = items.map(it => it.x);
+      return add(im, opts.phase || 'town', 'inst');
+    }
+    const unitBox = () => new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+
+    // ---- the hull: inside face behind the terraces and the farms, the carbon outside, the polyethylene, the ends
+    const glass0 = T6GLASS0, ZV = T6.zones_deg.valley.map(v => v * T6DEG);
+    const hullIn = glow(mat({ color: 0xc4c8cc, roughness: 0.86, metalness: 0.05 }));
+    photoDetail(hullIn, { names: [['concrete', 1 / 4.0]], uv: 'uv', normal: 0.4 });
+    add(mesh(t6Shell(T6A, -P, ZV[0], 70, true, 0, 2 * P, 360), hullIn), 'hull', 'range');
+    const carbon = mat({ color: 0x2f3237, roughness: 0.55, metalness: 0.25 });
+    built.carbon = add(mesh(t6Shell(T6A + 0.05, -P, glass0, 90, false), carbon), 'hull', 'range');
+    // polyethylene blanket outside the hull (white thermal cover), to the shield's outer surface; at the
+    // glass's edge it stops where the water does (the water layer ends on the cylinder r = 293.3 m)
+    const blanketTex = mmodTex.clone(); blanketTex.repeat.set(1 / 12, 1 / 12); blanketTex.needsUpdate = true;
+    const peOut = mat({ map: blanketTex, roughness: 0.92, metalness: 0 });
+    const thOut = Math.acos((T6A * Math.cos(glass0)) / T6OUT);                 // where the outer surface meets that cylinder
+    built.pe = add(mesh(t6Shell(T6OUT, -P, thOut, 100, false), peOut), 'pe', 'range');
+    const endMat = mat({ color: 0x5a5f66, roughness: 0.7, metalness: 0.15, side: THREE.DoubleSide });   // the glass's sill and the crown's edge
+    add(mesh(t6Band(T6RC + T6A * Math.cos(glass0), T6A * Math.sin(glass0), T6OUT * Math.sin(thOut), false), endMat), 'hull', 'range');
+    add(mesh(t6Annulus(T6RC - T6OUT, T6RC - T6A, 0, true), endMat), 'hull', 'range');
+    // the glass while it is built (afterwards the water pass draws the skins, their cables and joints)
+    built.glassBuild = add(mesh(t6Shell(T6A, glass0, P, 40, true), mat({ color: 0xbfd6e6, roughness: 0.05, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }), false), 'glass', 'range');
+    built.glassBuild.visible = false; built.carbon.visible = false;   // both only while it is built (the polyethylene covers the carbon)
+    // the solar collar at the sunward end (square to the axis), and the radiator fins in its shade
+    const sTex = solarTex.clone(); sTex.repeat.set(1 / 8, 1 / 13); sTex.needsUpdate = true;
+    const rTex = radiatorTex.clone(); rTex.repeat.set(1 / 4, 1 / 6); rTex.needsUpdate = true;
+    const cw = T6.solar_collar.width_m, r0 = T6R + T6.shield.skin_gap_m + 1;
+    add(mesh(t6Annulus(r0, r0 + cw, 3, true), mat({ map: sTex, roughness: 0.22, metalness: 0.35 })), 'collar', 'range');
+    add(mesh(t6Annulus(r0, r0 + cw, 2.6, false), mat({ color: 0xc9cdd2, roughness: 0.6, metalness: 0.3 })), 'collar', 'range');
+    add(mesh(t6Annulus(r0, r0 + cw, -3, false), mat({ map: rTex, roughness: 0.45, metalness: 0 })), 'collar', 'range');
+    add(mesh(t6Annulus(r0, r0 + cw, -2.6, true), mat({ map: rTex, roughness: 0.45, metalness: 0 })), 'collar', 'range');
+    // the four catch berths under the valley
+    { const B = T6.rim_berths, items = [];
+      for (let k = 0; k < B.count; k++) { const x = (k + 0.25) * T6L / B.count, dh = B.cradle_radius_m - T6R;
+        items.push({ x, m4: t6Box(x, 0, -dh - 2, 60, dh - T6.shield.skin_gap_m + 2, 12) }); }
+      inst(unitBox(), mat({ color: 0x3d4248, roughness: 0.5, metalness: 0.6 }), items, { phase: 'hull' }); }
+
+    // ---- the valley floor: lawn or paving by district, a promenade all round, woodland paths
+    const KIND_GROUND = { park: 0x5f8f3e, forest: 0x46703a, rows: 0x6a9547, courts: 0x6e9a4a, campus: 0x6f9a4b, food: 0x78894a,
+      street: 0xd3cbbb, mall: 0xcfc8ba, towers: 0xc9c3b6 };
+    const PAVED = new Set(['street', 'mall', 'towers']);
+    const dOf = x => C6.districts.find(d => x >= d.x0 && x < d.x1) || C6.districts[C6.districts.length - 1];
+    for (const paved of [false, true]) {
+      const geos = C6.districts.filter(d => PAVED.has(d.kind) === paved).map(d => t6Shell(T6A, ZV[0], ZV[1], 16, true, d.x0 / T6R, d.x1 / T6R,
+        Math.max(2, Math.round((d.x1 - d.x0) / 4)), (x, z) => C(KIND_GROUND[d.kind]).multiplyScalar(0.92 + 0.16 * hash01(Math.round(x * 3), Math.round(z * 3)))));
+      add(mesh(mergeIndexed(geos), t6GroundMat(!paved), false), 'hull', 'range');
+    }
+    function strip(x0, x1, zf, w, lift, n) {      // a path following the floor: centre zf(x), width w
+      const pos = [], nrm = [], uv = [], idx = [];
+      for (let i = 0; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, zc = zf(x);
+        for (const s of [-0.5, 0.5]) { const z = zc + s * w, h = t6Floor(z) + lift, a = x / T6R, r = T6R - h, th = Math.asin(z / T6A);
+          pos.push(Math.cos(a) * r, Math.sin(a) * r, z); nrm.push(-Math.cos(th) * Math.cos(a), -Math.cos(th) * Math.sin(a), -Math.sin(th)); uv.push(x, s * w); } }
+      for (let i = 0; i < n; i++) { const a = 2 * i, b = a + 2; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+      return t6Geo(pos, nrm, uv, idx);
+    }
+    const pathMat = photoDetail(glow(mat({ color: 0xd8d0c0, roughness: 0.85 })), { names: [['slabs', 1 / 1.3]], uv: 'uv', normal: 0.4 });
+    const dirtMat = photoDetail(glow(mat({ color: 0x8a7a62, roughness: 0.95 })), { names: [['soil', 1 / 2.0]], uv: 'uv', normal: 0.4 });
+    for (const pth of C6.paths) {
+      if (pth.kind === 'promenade') add(mesh(strip(0, T6L, () => pth.z, pth.w, 0.03, 900), pathMat, false), 'town', 'range');
+      else add(mesh(strip(pth.x0, pth.x1, x => 2 + pth.wiggle * Math.sin(x / 13) + 0.5 * pth.wiggle * Math.sin(x / 5.3), 1.6, 0.03, 120), dirtMat, false), 'town', 'range');
+    }
+    // ponds and fish ponds: still water, level, in a hollow
+    { const items = C6.water.map(w => { const zn = Math.max(Math.abs(w.z) - w.dd / 2, 0) * Math.sign(w.z), lvl = t6Floor(zn) + 0.05;
+        return { x: w.x, m4: t6Box(w.x, w.z, lvl - 0.6, w.w, 0.6, w.dd), col: C(w.kind === 'pond' ? 0x2c5266 : 0x3a5a52) }; });
+      inst(unitBox(), mat({ color: 0xffffff, roughness: 0.06, metalness: 0.1 }), items, { cast: false }); }
+
+    // ---- buildings of the valley
+    const walls = [], flat = [], gable = [], shed = [], glassB = [], glassRoof = [], tanks = [], pads = [], tables = [], crops = [];
+    const PAL = { 'row house': [0xe9e2d4, 0xd9c7a7, 0xc98f6b, 0xe6d9c3, 0xb5654a, 0xf0ece4, 0xa9b8a0], 'shop and flats': [0xefe6d6, 0xd8cfc0, 0xc9b49a, 0xe3d2b8, 0xb8a28a],
+      'courtyard block': [0xcfc4b6, 0xb9a48e, 0xd7d0c6, 0xa8826b, 0xc2b8a8], tower: [0xe8ecef, 0xd4dadf, 0xc9cfd4, 0xdcd6cc], school: [0xe2d6c2], clinic: [0xf2f0ea],
+      library: [0xc7b9a5], cafe: [0xe8dccb], 'grown-meat plant': [0xeef0f2], 'market hall': [0xd9cdb8] };
+    const PICK = { 'row house': k => [0, 1, 2][k % 3], 'shop and flats': () => 0, 'courtyard block': k => [1, 0][k % 2], tower: k => [3, 0][k % 2], school: () => 1,
+      clinic: () => 0, library: () => 1, cafe: () => 2, 'grown-meat plant': () => 3, 'market hall': () => 1 };
+    const ROOFC = [0x9c4a32, 0x7a3b2b, 0x5d5f63, 0x8a8f94, 0xa65a3a];
+    C6.buildings.forEach((b, k) => {
+      const zNear = Math.max(Math.abs(b.z) - b.dd / 2, 0) * Math.sign(b.z), y0 = t6Floor(zNear) - 0.3, plinth = b.base - y0;
+      if (b.storeys > 0 && b.kind !== 'greenhouse') {
+        const spacing = b.kind === 'tower' ? 2.4 : b.kind === 'grown-meat plant' ? 6.5 : b.kind === 'market hall' ? 4.0 : b.kind === 'row house' ? 2.8 : 3.0;
+        const shop = ['shop and flats', 'cafe', 'market hall'].includes(b.kind) ? 1 : 0, pal = PAL[b.kind] || [0xdddddd];
+        walls.push({ x: b.x, m4: t6Box(b.x, b.z, y0, b.w, plinth + b.h, b.dd), col: vary(pal[k % pal.length], k, 0.5), aWin: [plinth, spacing, shop, b.h], aPick: [(PICK[b.kind] || (() => 0))(k)] });
+        if (b.roof === 'gable') gable.push({ x: b.x, m4: t6Frame(b.x, b.z, b.base + b.h).multiply(new THREE.Matrix4().makeScale(b.w + 0.4, Math.min(3.2, 0.32 * b.dd), b.dd + 0.5)), col: vary(ROOFC[k % ROOFC.length], k, 0.4) });
+        else if (b.roof === 'shed') shed.push({ x: b.x, m4: t6Frame(b.x, b.z, b.base + b.h).multiply(new THREE.Matrix4().makeRotationY(b.z > 0 ? 0 : P)).multiply(new THREE.Matrix4().makeScale(b.w + 0.3, 1.4, b.dd + 0.4)), col: vary(ROOFC[(k + 2) % ROOFC.length], k, 0.4) });
+        else if (b.roof === 'glass') glassRoof.push({ x: b.x, m4: t6Frame(b.x, b.z, b.base + b.h).multiply(new THREE.Matrix4().makeScale(b.w, Math.min(5, 0.3 * b.dd), b.dd)) });
+        else flat.push({ x: b.x, m4: t6Box(b.x, b.z, b.base + b.h, b.w + 0.3, 0.35, b.dd + 0.3), col: vary(0x6b6f73, k, 0.4) });
+        if (b.kind === 'grown-meat plant') {            // bioreactor tanks on the roof
+          for (let i = 0, n = Math.floor(b.w / 7); i < n; i++) for (const dz of b.dd > 12 ? [-b.dd / 4, b.dd / 4] : [0])
+            tanks.push({ x: b.x, m4: t6Frame(b.x - b.w / 2 + 3.5 + i * 7, b.z + dz, b.base + b.h + 0.35).multiply(new THREE.Matrix4().makeScale(2.1, 5.5, 2.1)) });
+        }
+      } else if (b.kind === 'greenhouse') {
+        glassB.push({ x: b.x, m4: t6Box(b.x, b.z, y0, b.w, plinth + b.h, b.dd) });
+        for (let i = 0, n = Math.floor(b.dd / 2.2); i < n; i++)       // crop beds inside, along the house
+          crops.push({ x: b.x, m4: t6Box(b.x, b.z - b.dd / 2 + 1.1 + i * 2.2, b.base, b.w - 2, 0.9, 1.2), col: vary(0x4e7d32, k + i, 0.6) });
+      } else if (b.kind === 'cafe tables') {
+        for (let i = 0; i < Math.max(1, Math.floor(b.w / 3)); i++) for (let j = 0; j < Math.max(1, Math.floor(b.dd / 3)); j++) {
+          const x = b.x - b.w / 2 + 1.5 + i * 3, z = b.z - b.dd / 2 + 1.5 + j * 3;
+          tables.push({ x, m4: t6Frame(x, z, t6Floor(z)), col: C([0xd0413a, 0xf2efe6, 0x2f6e8c, 0xe6b422][(i + j + k) % 4]) });
+        }
+      } else {                                         // play area, sports field: surfaces
+        pads.push({ x: b.x, m4: t6Box(b.x, b.z, b.base - 0.25, b.w, 0.3, b.dd), col: C(b.kind === 'sports field' ? 0x3f8a3a : 0xb5523b) });
+      }
+    });
+
+    // ---- the terraces up the anti-sunward wall: four levels of two storeys, each on a fill with a
+    // retaining wall, a garden terrace on the roof in front of the level above; greenhouses above the
+    // food districts, orchards above the forests
+    const gardens = [], bushes = [], orchard = [];
+    const LV = C6.terrace_levels;
+    C6.terraces.forEach((t, k) => {
+      const lv = LV[t.level], nxt = LV[t.level + 1], len = t.x1 - t.x0, n = Math.max(1, Math.round(len / 12)), sl = len / n;
+      const zb = lv.z_back - 1.5, zf = lv.z_front, dd = zf - zb, zc = (zb + zf) / 2, g0 = t6Floor(zf) - 0.3;
+      for (let i = 0; i < n; i++) {
+        const x = t.x0 + (i + 0.5) * sl, ki = k * 31 + i;
+        walls.push({ x, m4: t6Box(x, zc, g0, sl + 0.02, lv.h_floor - g0, dd), col: vary(0xb9b4aa, ki, 0.3), aWin: [0, 3, 0, -1], aPick: [3] });
+        if (t.use === 'housing') walls.push({ x, m4: t6Box(x, zc, lv.h_floor, sl + 0.02, lv.h_top - lv.h_floor, dd),
+          col: vary([0xeee6d8, 0xdfe4e6, 0xe8d9c4, 0xd6cfc2][(k + i) % 4], ki, 0.4), aWin: [0, 3.0, 0, lv.h_top - lv.h_floor - 0.3], aPick: [i % 3 === 0 ? 2 : 0] });
+        else if (t.use === 'greenhouse') { glassB.push({ x, m4: t6Box(x, zc, lv.h_floor, sl, lv.h_top - lv.h_floor, dd) });
+          crops.push({ x, m4: t6Box(x, zc, lv.h_floor, sl - 1, 0.9, dd - 2), col: vary(0x507f33, ki, 0.6) }); }
+        else walls.push({ x, m4: t6Box(x, zc, lv.h_floor, sl + 0.02, 1.1, dd), col: vary(0xb9b4aa, ki, 0.3), aWin: [0, 3, 0, -1], aPick: [3] });
+        const top = t.use === 'orchard' ? lv.h_floor + 1.1 : lv.h_top, gz0 = nxt ? nxt.z_front : zb;
+        if (zf - gz0 > 1) {
+          gardens.push({ x, m4: t6Box(x, (gz0 + zf) / 2, top, sl + 0.02, 0.35, zf - gz0), col: vary(t.use === 'orchard' ? 0x5c7f38 : 0x64913f, ki, 0.5) });
+          for (let j = 0; j < Math.round(sl / 3); j++) {
+            const xb = x - sl / 2 + 1.5 + j * 3;
+            if (t.use === 'orchard') orchard.push({ x: xb, s: 'round', r: 1.5 + rnd() * 0.5, z: (gz0 + zf) / 2 + (rnd() - 0.5) * 2, base: top + 0.35 });
+            else if (t.use === 'housing' && rnd() < 0.7) bushes.push({ x: xb, m4: t6Frame(xb, zf - 0.8, top + 0.35).multiply(new THREE.Matrix4().makeScale(1.1, 1.1, 1.1)), col: vary(0x4f7d34, ki + j, 0.7) });
+          }
+        }
+      }
+    });
+
+    // ---- the kits
+    const WALL_ATTRS = [['aWin', 4], ['aPick', 1]];
+    inst(unitBox(), t6WallMat(), walls, { attrs: WALL_ATTRS });
+    const roofMat = photoDetail(glow(mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide })), { names: [['roof', 1 / 2.4]], normal: 0.9,
+      uv: `abs(normal.y) > 0.9 ? phL.xz : (abs(normal.x) > abs(normal.z) ? vec2(phL.z, (1.0 - position.y) * length(vec2(phS.y, 0.25 * phS.x))) : vec2(phL.x, (1.0 - position.y) * length(vec2(phS.y, 0.5 * phS.z))))` });   // tiles, as on the drums' houses
+    inst(roofGeometry(1, 1, 1, 0, 0), roofMat, gable);
+    inst(shedRoofGeo.clone(), roofMat, shed);
+    inst(unitBox(), photoDetail(glow(mat({ color: 0xffffff, roughness: 0.9 })), { names: [['concrete', 1 / 3.0]] }), flat);
+    const gm = t6GlassMat();
+    inst(unitBox(), gm, glassB, { cast: false });
+    inst(roofGeometry(1, 1, 1, 0, 0), gm, glassRoof, { cast: false });
+    inst(new THREE.CylinderGeometry(1, 1, 1, 16).translate(0, 0.5, 0), mat({ color: 0xdfe3e7, roughness: 0.3, metalness: 0.7 }), tanks);
+    inst(unitBox(), glow(mat({ color: 0xffffff, roughness: 0.9 })), pads, { cast: false });
+    inst(withWhite(unitBox()), foliageMat(), crops, { cast: false });
+    { const tbl = mergeGeos([new THREE.CylinderGeometry(0.45, 0.45, 0.05, 10).translate(0, 0.75, 0), new THREE.CylinderGeometry(0.04, 0.04, 2.3, 5).translate(0, 1.15, 0),
+        new THREE.ConeGeometry(1.25, 0.6, 8, 1, true).translate(0, 2.4, 0)]);
+      inst(tbl, glow(mat({ color: 0xffffff, roughness: 0.8, side: THREE.DoubleSide })), tables); }
+    inst(unitBox(), photoDetail(glow(mat({ color: 0xffffff, roughness: 0.95 })), { names: [['grass', 1 / 2.0]], normal: 0.4 }), gardens, { cast: false });
+    inst(crownGeo('bush', 0), foliageMat(), bushes);
+
+    // ---- trees: three kinds, sizes and greens varied; orchards on the terraces above the forests
+    { const all = [...C6.trees, ...orchard];
+      const trunkGeo = withWhite(mergeGeos([new THREE.CylinderGeometry(0.13, 0.27, 3.8, 7).translate(0, 1.9, 0),
+        ...[0, 2.1, 4.2].map(a => new THREE.CylinderGeometry(0.045, 0.1, 2.0, 5).translate(0, 1.0, 0).rotateZ(0.8).rotateY(a).translate(0, 3.1, 0))]));
+      const GREENS = { round: [0x3f6e2f, 0x4c7d34, 0x5a8a3a, 0x6b8f3d, 0x7a8f35], conifer: [0x2c4f2a, 0x35602a, 0x29452c], column: [0x4f7d34, 0x5d8a3a] };
+      const tm = all.map((tr, k) => { const sc = tr.r / 2.5 * (0.85 + 0.3 * seeded(k + 7)());
+        return { x: tr.x, s: tr.s || 'round', k, m4: t6Frame(tr.x, tr.z, tr.base - 0.1).multiply(new THREE.Matrix4().makeRotationY(k * 2.4)).multiply(new THREE.Matrix4().makeScale(sc, sc, sc)) }; });
+      inst(trunkGeo, foliageMat(0.95), tm.map(t => ({ ...t, col: C(0x5b4636) })), { phase: 'plant' });
+      for (const s of ['round', 'conifer', 'column'])
+        inst(crownGeo(s, 1), foliageMat(), tm.filter(t => t.s === s).map(t => ({ ...t, col: vary(GREENS[s][t.k % GREENS[s].length], t.k, 0.5) })), { phase: 'plant' });
+      built.trees = all; }
+
+    // ---- the farm decks under the crown: six decks 3 m apart, crops under lamps; their fronts glow
+    { const deckMat = glow(mat({ color: 0x4a4f55, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide }));
+      const lipMat = mat({ color: 0x3f6b2e, roughness: 0.8, emissive: 0xd9a6ff, emissiveIntensity: 0.55, side: THREE.DoubleSide });
+      for (let k = 0; k < C6.farms.decks; k++) {
+        const h = 98 - 3 * (C6.farms.decks - 1) + 3 * k - 10, rho = T6R - h, zw = -Math.sqrt(Math.max(0, T6A * T6A - (T6A - h) ** 2));
+        add(mesh(t6Band(rho, zw, -1.5, true, 240), deckMat), 'town', 'range');
+        add(mesh(t6Annulus(rho - 1.0, rho, -1.5, true, 240), lipMat, false), 'town', 'range');
+      }
+    }
+
+    // a person on the promenade, as in the drums
+    const person = makeHuman('stand'), holder = new THREE.Group();
+    holder.matrixAutoUpdate = false;
+    { const xp = 236, pz = (C6.paths.find(p => p.kind === 'promenade') || { z: 6 }).z;
+      holder.matrix.copy(t6Frame(xp, pz + 1.5, t6Floor(pz + 1.5) + 1.07)); }
+    holder.add(person);
+    spin.add(holder);
+    built.person = holder;
+    return built;
+  }
+  // indexed geometries merged into one (position, normal, uv, colour if all have it)
+  function mergeIndexed(geos) {
+    const names = ['position', 'normal', 'uv', ...(geos.every(g => g.getAttribute('color')) ? ['color'] : [])], out = {}, idx = [];
+    names.forEach(n => { out[n] = []; });
+    let base = 0;
+    for (const g of geos) {
+      names.forEach(n => out[n].push(...g.getAttribute(n).array));
+      for (const i of g.index.array) idx.push(i + base);
+      base += g.getAttribute('position').count;
+    }
+    return t6Geo(out.position, out.normal, out.uv, idx, out.color);
+  }
+
+  // ---- design 6 walking: the valley floor; the glass's foot, the terraces' front wall and the buildings stop you
+  let t6Blocks = null;
+  function t6BlockList() {
+    if (t6Blocks) return t6Blocks;
+    const buckets = new Map(), put = (x0, x1, z0, z1) => {
+      for (let b = Math.floor(x0 / 10); b <= Math.floor(x1 / 10); b++) { const k = ((b % 189) + 189) % 189; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push([x0, x1, z0, z1]); } };
+    for (const b of C6.buildings) if (b.storeys > 0 || b.kind === 'greenhouse') put(b.x - b.w / 2, b.x + b.w / 2, b.z - b.dd / 2, b.z + b.dd / 2);
+    for (const w of C6.water) put(w.x - w.w / 2, w.x + w.w / 2, w.z - w.dd / 2, w.z + w.dd / 2);
+    for (const t of C6.trees) put(t.x - 0.4, t.x + 0.4, t.z - 0.4, t.z + 0.4);
+    return (t6Blocks = buckets);
+  }
+  function t6Blocked(x, z) {
+    if (z > G6.valley_half_width_m - 0.8 || z < C6.terrace_levels[0].z_front + 0.4) return true;   // the glass's foot; the terraces
+    x = ((x % T6L) + T6L) % T6L;
+    const list = t6BlockList().get(Math.floor(x / 10) % 189) || [];
+    for (const [x0, x1, z0, z1] of list) if (x >= x0 - 0.25 && x <= x1 + 0.25 && z >= z0 - 0.25 && z <= z1 + 0.25) return true;
+    return false;
+  }
+  function t6Place(x) {
+    x = ((x % T6L) + T6L) % T6L;
+    const d = C6.districts.find(dd => x >= dd.x0 && x < dd.x1) || C6.districts[0];
+    return `${d.label}, district ${d.id + 1} of ${C6.districts.length}`;
+  }
+  function t6WalkStart() {                       // on the promenade in the first shopping street, facing along it
+    const d = C6.districts.find(dd => dd.kind === 'street') || C6.districts[0], pz = (C6.paths.find(p => p.kind === 'promenade') || { z: 6 }).z;
+    for (let x = d.x0 + 12; x < d.x1; x += 1) if (!t6Blocked(x, pz)) return [x, pz];
+    return [d.x0 + 12, pz];
+  }
+
+  // ---- the water shield of design 6 in the optics: one layer, the glass side of the tube
+  const _t6Tint = new THREE.Color(1, 1, 1), _t6TintAt = new THREE.Vector3(9, 9, 9);
+  function t6SunTint(sunD) {                     // sunD: toward the Sun in the torus's frame, turned so it has no y
+    if (!waterLayers.length) { _t6Tint.setRGB(1, 1, 1); _t6TintAt.set(9, 9, 9); return _t6Tint; }
+    if (_t6TintAt.distanceToSquared(sunD) < 1e-5) return _t6Tint;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < 24; i++) {
+      const a = (i + 0.5) / 24 * 2 * P, c = Math.cos(a), s = Math.sin(a);
+      if (c * sunD.x + s * sunD.y > 0.02) continue;         // the Sun under this part of the floor: the hull shades it
+      for (const [h, z] of [[2, 5], [16, -18]]) {           // the valley floor and a terrace's front
+        const rho = T6R - h, res = waterTraceJS([c * rho, s * rho, z], [sunD.x, sunD.y, sunD.z], 400);
+        if (res.nIn < 0.5) continue;
+        r += res.T[0]; g += res.T[1]; b += res.T[2]; n++;
+      }
+    }
+    if (n) _t6Tint.setRGB(r / n, g / n, b / n);
+    _t6TintAt.copy(sunD);
+    return _t6Tint;
+  }
+  function torusWaterFrame(built, lit) {
+    const SH = T6.shield, GS = T6.glass_side;
+    waterU.uExposure.value = renderer.toneMappingExposure;
+    waterLayers.length = 0;
+    const tl = build.on && build.torus ? build.tl : null;
+    if (built && (!tl || build.t >= tl.tGlass))      // the water between the skins: the glass side only (from 30 degrees over the crown)
+      waterLayers.push({ kind: 0, rc: T6RC, r: T6A, w: SH.skin_gap_m, z0: 0, span: 1, count: 1, rhoMin: 0, rhoMax: T6RC + T6A * Math.cos(T6GLASS0), zMin: 0 });
+    uploadWaterLayers(SH, tl ? tl.waterFill(build.t) : 1);
+    if (feat.water === false) waterU.uNL.value = 0;
+    waterU.uClipZ.value = cutaway ? 0 : 1e9;
+    waterU.uSpin.value.set(Math.cos(spinAngle), Math.sin(spinAngle));
+    waterU.uSunW.value.copy(sunDir); waterU.uSunCol.value.copy(sun.color); waterU.uLit.value = lit;
+    waterU.uReach.value = camera.position.length() + 3 * (T6R + 100);
+    waterU.uEnv.value = envCube.texture; waterU.uEnvOn.value = feat.env ? 1 : 0;
+    airU.value.set(450, 120);                    // the longest sight line inside the tube (it curves away); across the ring's hole, the air in two tubes
+    _sunD.copy(sunDir).applyAxisAngle(zAxis, -spinAngle); _sunD.set(Math.hypot(_sunD.x, _sunD.y), 0, _sunD.z);
+    inTintU.value.copy(t6SunTint(_sunD));
+    // the cables along the skins every pane width round the ring, the joints every pane length across
+    const cableD = 2 * Math.sqrt(GS.cables_cm2_per_m.meridional * 1e-4 * GS.pane_m[0] / P);   // one cable's diameter from its share of the cross-section
+    waterU.uGrid2.value.set(Math.round(2 * P * T6RC / GS.pane_m[0]), P, Math.max(1, Math.round(2 * P * T6A / GS.pane_m[1])), 0);
+    waterU.uGrid3.value.set(cableD / 2, (SH.cross_joint_m || 0.06) / 2);
+    waterU.uCableIn.value.copy(inTintU.value).multiplyScalar(0.3 * bounceU.value);
+    waterU.uCableOut.value.setScalar(0.3 * 0.5 * lit + 0.003);
+    if (scene.fog) scene.fog.color.multiply(inTintU.value);
+  }
+
+  // ---- design 6 construction: 18 m Starships (assumed vehicle) at ten a day; the tube is built as
+  // segments joined into one open tube round the ring, then the glass, the town, the collar, the
+  // polyethylene; it is spun up before the air goes in (the shell model's rule), and the water is
+  // pumped between the skins as it arrives. Each phase gets launches in proportion to its mass.
+  const T6_PHASES = [
+    ['hull', 'hull segments joined into one open tube', ['hull carbon (x1.5 stiffeners)', 'deck', 'catch berths (4 cradles, ballast)']],
+    ['glass', 'glass skins, cell walls and cables', ['glass skins and frames', 'glass cell walls', 'glass-side cables']],
+    ['town', 'the valley town, the terraces and the farm decks', ['town and farms: valley', 'town and farms: terraces', 'town and farms: farms', 'pumped heat loops in the shield']],
+    ['collar', 'the solar collar and the radiator fins', ['solar collar', 'radiator fins']],
+    ['pe', 'the polyethylene shield under the town', ['polyethylene under the town']],
+    ['water', 'water between the glass skins', ['water over the glass', 'air']],
+  ];
+  function makeTorusTimeline() {
+    const N = T6.launches.starship_18m, per = T6.launches_per_day, ARR = 5 * 3600;   // insertion and phasing: about 5 h from liftoff to the ring
+    const arr = new Float64Array(N);
+    for (let k = 0, day = 0; k < N; day++) for (let j = 0; j < per && k < N; j++) if (hash01(day + 6006, j) >= 0.2) arr[k++] = day * 86400 + 6 * 3600 + j * 60 + ARR;
+    const total_t = T6_PHASES.reduce((s, [, , ks]) => s + ks.reduce((a, k) => a + (T6.masses_t[k] || 0), 0), 0);
+    let cum = 0;
+    const ph = T6_PHASES.map(([key, label, ks]) => { const m = ks.reduce((a, k) => a + (T6.masses_t[k] || 0), 0), L0 = Math.round(N * cum / total_t);
+      cum += m; return { key, label, mass: m, L0, L1: Math.round(N * cum / total_t) }; });
+    const P_ = Object.fromEntries(ph.map(p => [p.key, p]));
+    const done = t => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= t) lo = m + 1; else hi = m; } return lo; };
+    const frac = (key, t) => { const p = P_[key], n = done(t); return clamp01((n - p.L0) / Math.max(1, p.L1 - p.L0)); };
+    const tGlass = arr[Math.max(0, P_.glass.L1 - 1)], tSpin = arr[Math.max(0, P_.pe.L1 - 1)] + 3600, tPress = tSpin + DSPINUP + 3600;
+    const tLast = arr[N - 1], total = Math.max(tLast, tPress + PRESSURISE) + PLANT;
+    const pr = sc => T6.costs_usd[sc];
+    const dr = dragOfDesign('drum6');
+    return { torus: true, N, arr, ph, P: P_, done, frac, tGlass, tSpin, tPress, tLast, total, cal: t => t, holds: [], costEv: [],
+      alt: makeAltitude(dragRate(dr.area, dr.mass)),
+      waterFill: t => t < tPress ? 0 : frac('water', t),
+      cost: (t, sc) => pr(sc).total_18m * Math.min(1, done(t) / N) };
+  }
+  const T6_BERTHS = 10;                         // one parking spot per launch of the day: the ten arrive within minutes
+  function setupTorusBuild() {
+    const built = builtCache.drum6;
+    if (!built.buildRoot) {
+      const root = new THREE.Group();
+      built.ships = [...Array(T6_BERTHS).keys()].map(() => { const S1 = buildMergedShip(); root.add(S1.ship); return S1; });
+      built.tugs = [...Array(T6_BERTHS).keys()].map(() => { const T = buildSimpleTug(); root.add(T.g); return T; });
+      built.berths = [...Array(T6_BERTHS).keys()].map(b => {         // parking spots off the ring, alternately on its two sides
+        const a = (b + 0.5) * 2 * P / T6_BERTHS, zs = b % 2 ? 1 : -1, rad = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+        const y = new THREE.Vector3(0, 0, zs), zd = rad.clone().negate(), x = new THREE.Vector3().crossVectors(y, zd);
+        const at = rad.clone().multiplyScalar(T6R + 140).setZ(zs * 70);
+        return { a, zs, rad, pose: new THREE.Matrix4().makeBasis(x, y, zd).setPosition(at).multiply(new THREE.Matrix4().makeScale(2, 2, 2)), at,
+          bay: at.clone().addScaledVector(rad, -18) };
+      });
+      built.group.add(root);
+      built.buildRoot = root;
+      // what construction reveals: draw ranges of the meshes built round the ring, counts of the instanced kits
+      for (const r of built.reveal) r.full = r.kind === 'range' ? r.o.geometry.index.count : r.o.count;
+    }
+    built.buildRoot.visible = true;
+    build.key = 'drum6'; build.drum = false; build.torus = true; build.tl = makeTorusTimeline();
+    slider.max = String(Math.ceil(build.tl.total / 10));
+  }
+  function torusFinish(built) {                  // every part in place again
+    for (const r of built.reveal) { if (r.kind === 'range') r.o.geometry.setDrawRange(0, Infinity); else r.o.count = r.full ?? r.o.count; }
+    if (built.glassBuild) built.glassBuild.visible = false;
+    if (built.carbon) built.carbon.visible = false;
+    built.person.visible = true;
+    if (built.buildRoot) built.buildRoot.visible = false;
+  }
+  function torusStateAt(t) {
+    const tl = build.tl, built = builtCache.drum6;
+    const upTo = (xs, xMax) => { let lo = 0, hi = xs.length; while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] <= xMax) lo = m + 1; else hi = m; } return lo; };
+    const plantU = clamp01((t - tl.tPress - PRESSURISE) / PLANT);
+    for (const r of built.reveal) {
+      const u = r.phase === 'plant' ? plantU : tl.frac(r.phase, t);
+      if (r.kind === 'range') { r.o.geometry.setDrawRange(0, Math.floor(r.full * u / 6) * 6); r.o.visible = u > 0; }
+      else r.o.count = upTo(r.o.userData.xs, u * T6L);
+    }
+    built.glassBuild.visible = t < tl.tGlass;
+    built.person.visible = t >= tl.tPress + PRESSURISE;
+    { const u = (t - tl.tSpin) / DSPINUP;
+      ringSpin.rotation.z = spinAngle = t < tl.tSpin ? 0 : u < 1 ? T6W * DSPINUP * u * u / 2 : T6W * DSPINUP / 2 + T6W * (t - tl.tSpin - DSPINUP); }
+    // Starships: each arrives from its own launch, parks off the ring for 6 hours while the tugs unload it, and leaves
+    const STAY = 6 * 3600, FLY = 1800;
+    built.ships.forEach(S1 => { S1.ship.visible = false; S1.plume.visible = false; });
+    const n = tl.done(t + FLY);
+    let parked = 0;
+    for (let k = Math.max(0, n - 40); k < n; k++) {
+      const ta = tl.arr[k], b = k % T6_BERTHS, B = built.berths[b], S1 = built.ships[b];
+      if (t < ta - FLY || t > ta + STAY + FLY || S1.ship.visible) continue;
+      const u = t < ta ? (ta - t) / FLY : t > ta + STAY ? (t - ta - STAY) / FLY : 0;   // 1 far away, 0 parked
+      const away = B.at.clone().addScaledVector(B.rad, 2500 * u * u).setZ(B.at.z + 400 * u * u * B.zs);
+      S1.ship.matrix.copy(B.pose).setPosition(away);
+      S1.ship.visible = true;
+      S1.plume.visible = u > 0.02 && u < 0.6; S1.plume.material.opacity = 0.7;
+      const open = t >= ta && t <= ta + STAY ? 1 : 0;
+      S1.doors.forEach(dd => { dd.pivot.rotation.y = dd.side * 2.0 * open; });
+      if (!u) parked++;
+    }
+    // tugs: from the parked ships to where the work is, and back
+    const cur = tl.ph.find(p => tl.frac(p.key, t) < 1 && tl.done(t) >= p.L0) || null;
+    const front = cur ? tl.frac(cur.key, t) * 2 * P : 0;
+    built.tugs.forEach((T, k) => {
+      const B = built.berths[k], s = (t / 2400 + k / T6_BERTHS) % 1, go = s < 0.5 ? s * 2 : 2 - s * 2;
+      const tgt = new THREE.Vector3(Math.cos(front + k * 0.05) * (T6R + 8), Math.sin(front + k * 0.05) * (T6R + 8), (k % 2 ? 1 : -1) * 20);
+      const pos = bezier(B.bay, new THREE.Vector3().addVectors(B.bay, tgt).multiplyScalar(0.5).setZ(B.zs * 90), tgt, ease(go));
+      T.g.visible = !!cur && t < tl.tSpin;
+      T.g.position.copy(pos); T.g.up.set(0, 0, 1); T.g.lookAt(go > 0.5 ? tgt : B.bay); T.g.rotateX(-P / 2);
+      T.nav.forEach(n2 => { n2.visible = (performance.now() % 1500) < 250; });
+    });
+    // label
+    const launched = tl.done(t);
+    let phase;
+    if (t >= tl.total) phase = `complete: ${fmt(T6.people, 0)} people, ${T6.gravity_g} g at ${fmt(T6.spin_rpm, 2)} rpm, one open tube`;
+    else if (t >= tl.tPress + PRESSURISE && t >= tl.tLast) phase = `planting trees and sowing lawns ${Math.round(plantU * 100)} %`;
+    else if (t >= tl.tPress && t < tl.tPress + PRESSURISE) phase = `letting the air in to ${T6.atmosphere_kpa} kPa (spun up first, so the shell stays in tension)`;
+    else if (t >= tl.tSpin && t < tl.tPress) phase = `spinning up to ${fmt(T6.spin_rpm, 2)} rpm before the air goes in`;
+    else { const p = cur || tl.ph[tl.ph.length - 1]; phase = `${p.label} ${Math.round(100 * tl.frac(p.key, t))} %${p.key === 'water' && t >= tl.tPress ? ' (pumped in as it arrives)' : ''}`; }
+    const head = t < tl.tLast ? `Launch ${fmt(launched, 0)} of ${fmt(tl.N, 0)} · ${parked} Starship${parked === 1 ? '' : 's'} at the ring (18 m Starship, an assumed vehicle: ${T6.launch_payload_t} t a launch, ${T6.launches_per_day} a day)` : 'Torus, 600 m';
+    build.fuel = null; build.shipProp = null;
+    return `${head} · ${phase} · ${fmtUTC(t)} · ${fmt(tl.alt.at(t) / 1000, 2)} km`;
+  }
+
   // ---------- lights ----------
   const SUN_WHITE = new THREE.Color(0xfff5e8), SUN_RED = new THREE.Color(0xff6a2a);
   const sun = new THREE.DirectionalLight(0xfff5e8, 3.4);
@@ -2692,7 +3230,7 @@ void main() {
   const envState = { face: 0 }, feat = { far: true, env: true, farEvery: 1 };     // feat: switches for checks (window.__stationPerf.feat)
   const _envAt = new THREE.Vector3();
   function envFrame() {
-    const f = envState.face, inside = walk.on && !!walk.eye && !!design.drum;
+    const f = envState.face, inside = walk.on && !!walk.eye && !!(design.drum || design.torus);
     const pos = inside ? walk.eye : _envAt.set(0, 0, 0);
     envBgCam.position.copy(pos); envBgCam.updateMatrixWorld(true);
     if (inside && waterLayers.length) {          // walking under the vault: the surroundings as seen through the water
@@ -3055,6 +3593,8 @@ void main() {
       view: { r: 1150, az: 0.55, el: 0.32 }, shadowHalf: 300, shadowDist: 800, build: () => buildDrum(drumSections) },
     drum5: { title: 'Gravity drum, 1 rpm', status: DRUM5.status, drum: true, orbit: 'sso', extent: 4400,
       view: { r: 3300, az: 0.55, el: 0.32 }, shadowHalf: 850, shadowDist: 2000, build: () => buildDrum(drumSections) },
+    drum6: { title: 'Torus, 600 m', status: DRUM6.status, torus: true, orbit: 'sso', extent: 1700,
+      view: { r: 1150, az: 0.55, el: 0.45 }, shadowHalf: 430, shadowDist: 900, build: () => buildTorus() },
     ring2: { title: 'Gravity ring, tilted ports', status: '24 modules docked straight to each other, no corner nodes', rg: RG3,
       view: { r: 300, az: 0.5, el: 0.55 }, shadowHalf: 74, shadowDist: 200, build: () => buildRing(RG3) },
   };
@@ -3082,15 +3622,15 @@ void main() {
     stationRoot.clear();
     stationRoot.add(built.group);
     addReflections(scene);
-    if (design.drum && !built.walkWarm) { perf.walkWarm = false; if (perf.firstFrameMs) setTimeout(() => warmWalk(built), 0); }
+    if ((design.drum || design.torus) && !built.walkWarm) { perf.walkWarm = false; if (perf.firstFrameMs) setTimeout(() => warmWalk(built), 0); }
     ringSpin = built.spin;
     DEFAULT_VIEW = { ...design.view };
     Object.assign(view, DEFAULT_VIEW);
     const sc = sun.shadow.camera, h = design.shadowHalf;
     Object.assign(sc, { left: -h, right: h, top: h, bottom: -h, near: 1, far: design.shadowDist * 2 });
     sc.updateProjectionMatrix();
-    sun.shadow.normalBias = design.drum ? 0.6 : 0.02;
-    sun.shadow.bias = design.drum ? -0.002 : -0.0004;
+    sun.shadow.normalBias = design.drum || design.torus ? 0.6 : 0.02;
+    sun.shadow.bias = design.drum || design.torus ? -0.002 : -0.0004;
     titleEl.textContent = design.title;
     statusText = design.status;
     if (!bakeSteps.length) statusLine.textContent = statusText;
@@ -3099,7 +3639,9 @@ void main() {
     if (key !== 'module') { envelope.visible = false; btnEnv.setAttribute('aria-pressed', 'false'); }
     spinGroup.hidden = !DESIGNS[key].rg && !DESIGNS[key].drum;
     spinGroup.querySelectorAll('[data-rpm]').forEach(b => { b.hidden = !!DESIGNS[key].drum; });
-    sectionsGroup.hidden = !DESIGNS[key].drum;
+    sectionsGroup.hidden = !DESIGNS[key].drum && !DESIGNS[key].torus;
+    if (DESIGNS[key].torus) secBtns.forEach(b => { b.hidden = true; });   // one open tube: no sections to choose
+    sectionsGroup.querySelector('.label').hidden = !!DESIGNS[key].torus;
     if (dock.on) setDock(false);
     if (btnDock) btnDock.hidden = !(DESIGNS[key].drum && DRUM_KITS[key] && DRUM_KITS[key].DR.rim_berths);
     setRide(false);
@@ -3163,7 +3705,9 @@ void main() {
   // time (the frame's own seconds), never on the time warp.
   const EYE = 1.65, WALK_V = 1.35, RUN_V = 3.8, JUMP_V = 2.4, WALK_FOV = 62, LOOK = 0.0018;
   const ACC_T = 1.2, DECEL = 2.4, STEP_UP = 0.25, STEP_DOWN = 0.35;
+  function walkBuilt() { return !design ? null : design.torus ? builtCache.drum6 || null : design.drum ? builtCache[DKEY] || null : null; }
   function walkPlace(x, z) {                   // what is here: the zone and the neighbourhood, for the screen reader
+    if (design && design.torus) return t6Place(x);
     const C = cityLayout(walk.sec), k = C.cellAt(((x % CITY_L) + CITY_L) % CITY_L, z), zi = C.zoneOf[k];
     const type = CITY_TYPES[C.grid[k]], nb = Math.floor((((x % CITY_L) + CITY_L) % CITY_L) / CITY_NB) + 1;
     const lv = C.lvl[k], f = lv >= 2000 ? 'on a ramp' : lv >= 1000 ? 'on steps' : '';
@@ -3172,6 +3716,7 @@ void main() {
     return `${what}${extra}, neighbourhood ${nb}${builtCache[DKEY] && builtCache[DKEY].drum.n > 1 ? `, section ${walk.sec + 1}` : ''}`;
   }
   function walkBlocked(x, z, sec = walk.sec) {
+    if (design && design.torus) return t6Blocked(x, z);
     const n = builtCache[DKEY] ? builtCache[DKEY].drum.n : 1;
     if (DV.spans_drum) {                                       // one vault over the whole drum: walk on into the next section
       if (z < 0 && sec > 0) return walkBlocked(x, z + CITY_W, sec - 1);
@@ -3183,13 +3728,14 @@ void main() {
   }
   // the ground under a point, across section joints too
   function walkGround(x, z, sec = walk.sec) {
+    if (design && design.torus) return t6Floor(z);
     if (z < 0 && sec > 0) return groundAt(sec - 1, x, z + CITY_W);
     if (z > CITY_W && sec < (builtCache[DKEY] ? builtCache[DKEY].drum.n : 1) - 1) return groundAt(sec + 1, x, z - CITY_W);
     return groundAt(sec, x, Math.min(CITY_W, Math.max(0, z)));
   }
   function setWalk(on) {
     if (on === walk.on) return;
-    if (on && !(design && design.drum && builtCache[DKEY])) return;
+    if (on && !walkBuilt()) return;
     if (on) {
       if (build.on) setBuild(false);
       setRide(false);
@@ -3198,7 +3744,8 @@ void main() {
       camera.fov = WALK_FOV; camera.updateProjectionMatrix();   // a human field of view: wider feels like running, narrower like a telescope
       const x0 = CITY_L * 0.7475, z0 = CT.promenade ? CITY_W / 2 + CT.promenade.reduce((v, [k, a, p]) => v + a * Math.sin(2 * P * k * x0 / CITY_L + p), 0) + 6 : 44;   // on the promenade path, beside the tree lawn
       Object.assign(walk, { x: x0, z: z0, sec: 0, yaw: 0, pitch: 0.05, place: '', h: 0, vh: 0, vx: 0, vz: 0, air: false, phase: 0, bobY: 0, bobX: 0 });   // on the promenade, facing along it
-      walk.g = groundAt(0, walk.x, walk.z);
+      if (design.torus) [walk.x, walk.z] = t6WalkStart();
+      walk.g = walkGround(walk.x, walk.z);
       view.r = 2;
     } else {
       if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -3208,7 +3755,7 @@ void main() {
       walk.keys.clear();
     }
     walk.on = on;
-    if (builtCache[DKEY]) { const b = builtCache[DKEY]; b.frameCast.castShadow = on; b.frameCast.count = on ? b.parts.vault.meshes[1].count : 0; }   // the pane frames cast thin shadows while walking
+    if (design.drum && builtCache[DKEY]) { const b = builtCache[DKEY]; b.frameCast.castShadow = on; b.frameCast.count = on ? b.parts.vault.meshes[1].count : 0; }   // the pane frames cast thin shadows while walking
     // inside the air: a faint haze, so the town fades as it curves up and away (about 20 % over a kilometre)
     scene.fog = on ? new THREE.FogExp2(0x9fb4c6, 0.00042) : null;
     fadeU.near.value = on ? 60 : 1e6; fadeU.far.value = on ? 520 : 2e6;
@@ -3229,12 +3776,12 @@ void main() {
   // that frame needs, and mostly runs while the Earth is still being prepared.
   let warmDraw = null, warmBusy = false;
   function warmWalk(built) {
-    if (built.walkWarm || walk.on || builtCache[DKEY] !== built || !stationRoot.children.includes(built.group)) return;
+    if (built.walkWarm || walk.on || walkBuilt() !== built || !stationRoot.children.includes(built.group)) return;
     built.walkWarm = true;
-    const glass = built.frameCast, haze = new THREE.FogExp2(0x9fb4c6, 0.00042);
+    const glass = built.frameCast || { castShadow: false }, haze = new THREE.FogExp2(0x9fb4c6, 0.00042);
     const asWalking = fn => {                  // run fn with the walking render state, then put everything back
       const fog0 = scene.fog, type0 = renderer.shadowMap.type, cast0 = glass.castShadow, far0 = farSun.visible;
-      scene.fog = haze; renderer.shadowMap.type = THREE.PCFSoftShadowMap; glass.castShadow = true; farSun.visible = true;   // and the far shadow map's second Sun
+      scene.fog = haze; renderer.shadowMap.type = THREE.PCFSoftShadowMap; glass.castShadow = true; farSun.visible = !!design.drum && feat.far;   // and the far shadow map's second Sun (the drums only: the torus walks with one wider map)
       try { return fn(); } finally { scene.fog = fog0; renderer.shadowMap.type = type0; glass.castShadow = cast0; farSun.visible = far0; }
     };
     perf.walkWarm = false; warmBusy = true;
@@ -3387,8 +3934,9 @@ void main() {
       const rate = (speeding ? (run ? RUN_V : WALK_V) / ACC_T : DECEL) * dt;
       if (dv > 1e-6) { const k = Math.min(1, rate / dv); walk.vx += dvx * k; walk.vz += dvz * k; }
     } else {                                      // in the air: no control; spin gravity pulls you back, Coriolis nudges you spinward
-      const g = SPIN_W * SPIN_W * (DR.radius_m - 0.08 - walk.g - walk.h - 1) + 2 * SPIN_W * walk.vx;
-      walk.vh -= g * dt; walk.vx += 2 * SPIN_W * walk.vh * dt; walk.h += walk.vh * dt;
+      const Wsp = design.torus ? T6W : SPIN_W, Rsp = design.torus ? T6R : DR.radius_m - 0.08;
+      const g = Wsp * Wsp * (Rsp - walk.g - walk.h - 1) + 2 * Wsp * walk.vx;
+      walk.vh -= g * dt; walk.vx += 2 * Wsp * walk.vh * dt; walk.h += walk.vh * dt;
     }
     const speed = Math.hypot(walk.vx, walk.vz);
     if (speed > 1e-4) {
@@ -3404,12 +3952,13 @@ void main() {
       else if (ok(walk.x + dx, walk.z)) { walk.x += dx; walk.vz = 0; }          // slide along walls
       else if (ok(walk.x, walk.z + dz)) { walk.z += dz; walk.vx = 0; }
       else { walk.vx = 0; walk.vz = 0; moved = false; }
-      if (walk.z < 0) { walk.sec--; walk.z += CITY_W; } else if (walk.z > CITY_W) { walk.sec++; walk.z -= CITY_W; }
-      walk.x = ((walk.x % CITY_L) + CITY_L) % CITY_L;
+      if (!design.torus) { if (walk.z < 0) { walk.sec--; walk.z += CITY_W; } else if (walk.z > CITY_W) { walk.sec++; walk.z -= CITY_W; } }
+      const Lr = design.torus ? T6L : CITY_L;
+      walk.x = ((walk.x % Lr) + Lr) % Lr;
       if (moved && !walk.air) walk.phase += (1.9 + 0.8 * THREE.MathUtils.clamp((speed - WALK_V) / (RUN_V - WALK_V), 0, 1)) * dt * Math.min(1, speed / 0.5);
     }
     const g0 = walk.g;
-    walk.g = groundAt(walk.sec, walk.x, walk.z);
+    walk.g = design.torus ? t6Floor(walk.z) : groundAt(walk.sec, walk.x, walk.z);
     if (walk.air) {
       walk.h += g0 - walk.g;                       // the ground moved under you, your height in space did not
       if (walk.h <= 0) { walk.h = 0; walk.vh = 0; walk.air = false; }
@@ -3423,9 +3972,9 @@ void main() {
     if (place !== walk.place && now - walk.saidAt > 1200) { walk.place = place; walk.saidAt = now; srEl.textContent = place; }
   }
   function walkCamera() {                      // eye in the drum's turning frame, then turned with it
-    const d = builtCache[DKEY].drum, th = walk.x / d.R + spinAngle;
+    const tor = design.torus, d = tor ? null : builtCache[DKEY].drum, Rw = tor ? T6R : d.R - 0.08, th = walk.x / (tor ? T6R : d.R) + spinAngle;
     const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
-    const eye = out.clone().multiplyScalar(d.R - 0.08 - walk.g - EYE - (walk.air ? walk.h : 0) - walk.bobY).setZ(-d.len / 2 + walk.sec * DR.section_length_m + walk.z);
+    const eye = out.clone().multiplyScalar(Rw - walk.g - EYE - (walk.air ? walk.h : 0) - walk.bobY).setZ(tor ? walk.z : -d.len / 2 + walk.sec * DR.section_length_m + walk.z);
     if (walk.track) {                           // for checks: keep looking at the Sun or the Earth as the drum turns
       const w = walk.track === 'sun' ? sunDir : _v3.copy(earthPivot.position).normalize();
       walk.pitch = Math.asin(THREE.MathUtils.clamp(-w.dot(out), -1, 1)); walk.yaw = Math.atan2(w.z, w.dot(tan));
@@ -3470,6 +4019,27 @@ void main() {
     <dt>Expanding parts</dt><dd>none</dd>
     <dt>Launches</dt><dd>1</dd>
     <dt>Crew aboard</dt><dd>${S.crew.aboard}</dd>`;
+    } else if (design.torus) {
+      const T = DRUM6, Cg = CITY6.geometry, pop = CITY6.population, M = T.masses_t, kt = v => `${fmt(v / 1000, 0)} kt`;
+      const kinds = Object.values(CITY6.by_kind).map(k => `${k.label.toLowerCase()} ${fmt(100 * k.share_of_ring, 0)} %`).join(' · ');
+      rows = `
+    <dt>Size</dt><dd>${fmt(T.outer_diameter_m, 0)} m across <small>(tube ${fmt(2 * T.tube_radius_m, 0)} m across on a ring ${fmt(2 * T.tube_centre_radius_m, 0)} m across its centre line)</small></dd>
+    <dt>Spin</dt><dd>${fmt(T.spin_rpm, 2)} rpm <small>(floor at ${fmt(T.rim_speed_m_s, 0)} m/s)</small></dd>
+    <dt>Gravity</dt><dd>${T.gravity_g} g on the floor <small>(${Cg.gravity_g.tower_top} g on a tower's top, ${T.gravity_crown_g} g at the crown farms)</small></dd>
+    <dt>Comfort</dt><dd class="ok">fine for nearly all</dd>
+    <dt>Inside</dt><dd><small>one open tube all the way round, no bulkheads; glass on the sunward side and over the crown, the valley town on the floor, terraces up the far wall, farm decks under the crown</small></dd>
+    <dt>People</dt><dd>${fmt(pop.total, 0)} <small>(${fmt(pop.valley, 0)} in the valley, ${fmt(pop.terraces, 0)} on the terraces; ${pop.homes_m2_per_person} m² of home and ${pop.green_m2_per_person} m² of green each)</small></dd>
+    <dt>Districts</dt><dd><small>${CITY6.districts.length} round the ring: ${kinds}</small></dd>
+    <dt>Tallest building</dt><dd>${Cg.tower_max_m} m <small>(at the middle line; never within ${Cg.glass_clearance_m} m of the glass)</small></dd>
+    <dt>Food</dt><dd><small>all grown inside, grown meat included: ${fmt(CITY6.farms.grow_m2 / 1000, 0)} thousand m² of farm decks under lamps feed ${fmt(T.farms_feed, 0)} people</small></dd>
+    <dt>Daylight</dt><dd><small>${fmt(T.daylight.town_W_m2.June, 0)}-${fmt(T.daylight.town_W_m2.equinox, 0)} W/m² on the town round the clock, aqua, from the sunward side (Earth: 180-200)</small></dd>
+    <dt>Power</dt><dd>${fmt(T.power.electric_MW, 1)} MW <small>(solar collar ${fmt(T.solar_collar.width_m, 0)} m wide at the sunward end; heat out ${fmt(T.heat.total_MW, 0)} MW)</small></dd>
+    <dt>Shield</dt><dd><small>5 m of water equivalent all round: ${fmt(T.glass_side.water_m, 1)} m of clear water between two glass skins, ${fmt(T.shield.polyethylene_m, 1)} m of polyethylene under the town</small></dd>
+    <dt>Air</dt><dd>${fmt(T.air_volume_m3 / 1e6, 1)} million m³ at ${T.atmosphere_kpa} kPa, 34 % O₂</dd>
+    <dt>Mass (est.)</dt><dd>${fmt(T.total_t / 1e6, 2)} Mt <small>(water ${kt(M['water over the glass'])}, polyethylene ${kt(M['polyethylene under the town'])}, town and farms ${kt(M['town and farms: valley'] + M['town and farms: terraces'] + M['town and farms: farms'])}, structure about ${kt(T.total_t - M['water over the glass'] - M['polyethylene under the town'] - M['town and farms: valley'] - M['town and farms: terraces'] - M['town and farms: farms'] - M.air)})</small></dd>
+    <dt>Launches</dt><dd>${fmt(T.launches.starship_18m, 0)} <small>18 m Starships (an assumed vehicle, ${T.launch_payload_t} t a launch); ${fmt(T.launches.starship_v3, 0)} with Starship V3</small></dd>
+    <dt>Build time</dt><dd>${fmt(T.build_days.starship_18m / 365.25, 1)} years <small>at ${T.launches_per_day} a day with weather (V3: ${fmt(T.build_days.starship_v3 / 365.25, 1)} years)</small></dd>
+    <dt>Worst breach</dt><dd class="warn"><small>a whole pane pair lost: 13 minutes before the air thins to the limit, so every building is a sealable refuge</small></dd>`;
     } else if (design.drum) {
       const d = builtCache[DKEY].drum, ha = v => `${fmt(v / 10000, 1)} ha`;
       rows = `
@@ -3516,7 +4086,17 @@ void main() {
     const pr = prices();
     const rg = design.rg;
     let opsHtml = '';
-    if (design.drum) {                          // the drum: launches plus structure priced per kg
+    if (design.torus) {                         // design 6: the totals worked out in drum6.json (sim/design6.py)
+      const c = DRUM6.costs_usd[costScenario];
+      rows += `
+    <div class="sep"></div>
+    <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
+      `<button data-cost="${k}" aria-pressed="${k === costScenario}">${v.label}</button>`).join('')}</dd>
+    <dt>Hardware</dt><dd>${money(c.hardware)} <small>(structure, glass, collar at $/kg; town; polyethylene and water as bulk; 20 tugs)</small></dd>
+    <dt>Launches, 18 m ships</dt><dd>${money(c.total_18m - c.hardware)}</dd>
+    <dt><strong>Total (est.)</strong></dt><dd><strong>${money(c.total_18m)}</strong> <small>(with V3: ${money(c.total_v3)})</small></dd>
+    <dt>Per resident</dt><dd>${money(c.total_18m / DRUM6.people)}</dd>`;
+    } else if (design.drum) {                          // the drum: launches plus structure priced per kg
       const d = builtCache[DKEY].drum, perKg = DR.structure_usd_per_kg[costScenario], cityKg = DR.city_usd_per_kg[costScenario], soilKg = DR.soil_usd_per_kg[costScenario];
       const nTugs = DSHIPS * DTUGS_PER;
       const hw = d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug;
@@ -3631,6 +4211,7 @@ void main() {
   // lands on the floor is about 2 R L sin(a) of sunshine (all of the open end,
   // pi R^2 cos(a), once L tan(a) > 2 R), spread over the floor 2 pi R L.
   function floorSunRow() {
+    if (design && design.torus) return `about ${fmt(DRUM6.daylight.town_W_m2.June, 0)}-${fmt(DRUM6.daylight.town_W_m2.equinox, 0)} W/m² of sunlight on the town averaged round the clock, from one side, through the water; `;
     if (!design || !design.drum || !builtCache[DKEY]) return '';
     const d = builtCache[DKEY].drum, a = P / 2 - Math.abs(BETA);
     const wm2 = 1361 * Math.min(Math.sin(a) / P, d.R * Math.cos(a) / (2 * d.len));
@@ -3687,6 +4268,8 @@ void main() {
       `${fmt(2 * d1.R, 0)} m drum · ${fmt(d1.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d1.sectionFloor / 10000, 1)} ha per 100 m section`;
     useDrum('drum5');
     const d5 = drumGeom(1);
+    document.getElementById('facts-drum6').textContent =
+      `${fmt(DRUM6.outer_diameter_m, 0)} m torus · ${DRUM6.gravity_g} g at ${fmt(DRUM6.spin_rpm, 2)} rpm · ${fmt(DRUM6.people, 0)} people · ${fmt(DRUM6.launches.starship_18m, 0)} launches of an 18 m Starship`;
     document.getElementById('facts-drum5').textContent =
       `${fmt(2 * d5.R, 0)} m drum · ${fmt(d5.g, 2)} g at ${DR.spin_rpm} rpm · ${fmt(d5.sectionFloor / 10000, 1)} ha per section · ${fmt(d5.launches, 0)} launches`;
     useDrum(k0);
@@ -4091,6 +4674,7 @@ void main() {
   const dragRate = (areaM2, massKg, rho = ORB.density_kg_m3.mean) => Math.sqrt(MU * A) * rho * LAUNCH.drag.cd * areaM2 / massKg;
   function dragOfDesign(key) {                 // frontal area along the flight direction (+x) and mass of the finished design
     if (key === 'module') return { area: (totalLength * 2 * H.outer_radius_m + P * H.outer_radius_m ** 2) / 2, mass: dryMass * 1000 };
+    if (DESIGNS[key].torus) return { area: 2 * (DRUM6.radius_m + DRUM6.shield.skin_gap_m) * 2 * T6OUT, mass: DRUM6.total_t * 1000 };   // side on: the ring's outer diameter by the tube's
     if (DESIGNS[key].drum) { const d = builtCache[DKEY].drum; return { area: 2 * d.R * d.len, mass: d.mass * 1000 }; }
     const rg = DESIGNS[key].rg;
     return { area: rg.outerD * 2 * H.outer_radius_m + 2 * rg.floorR * 2 * RING.spoke_radius_m, mass: rg.mass * 1000 };
@@ -4394,6 +4978,8 @@ void main() {
     return { p: r.p, q: r.q, fuel: sg.f0 + (sg.f1 - sg.f0) * u, seg: sg, u, active: t <= sg.t1 };
   }
   function setupBuild(key) {
+    build.torus = false;
+    if (DESIGNS[key] && DESIGNS[key].torus) { setupTorusBuild(); return; }
     if (DESIGNS[key] && DESIGNS[key].drum) { setupDrumBuild(); return; }
     build.drum = false;
     const built = builtCache[key];
@@ -4447,10 +5033,12 @@ void main() {
   function costAt(tl, t, sc) {               // money spent up to time t
     const pr = prices(sc), unit = { tug: pr.tug, launch: pr.launch, mod: pr.module, seg: pr.seg, node: pr.node, tugProp: pr.propKg, spinProp: pr.propKg, reboost: pr.methaloxKg };
     let sum = 0;
+    if (tl.torus) return tl.cost(t, sc);
     for (const e of tl.costEv) { if (e.t > t) break; sum += unit[e.k] * e.q; }
     return sum;
   }
   function stateAt(t) {
+    if (build.torus) return torusStateAt(t);
     if (build.drum) return drumStateAt(t);
     const tl = build.tl, B = build.parts, built = builtCache[build.key];
     const count = arr => { let n = 0; while (n < arr.length && arr[n] <= t) n++; return n; };
@@ -4903,7 +5491,7 @@ void main() {
   const bbCost = document.getElementById('bb-cost');
   const bbCostVal = bbCost.querySelector('.fuel-val'), bbCostFill = bbCost.querySelector('.fuel-fill');
   let designKey = null, dragging = false, lastLaunchSaid = '', drumFrame = 0;
-  const BUILD_VIEW = { drum: { r: 1300, az: 0.55, el: 0.35 }, drum5: { r: 3600, az: 0.55, el: 0.35 }, ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
+  const BUILD_VIEW = { drum6: { r: 1500, az: 0.55, el: 0.45 }, drum: { r: 1300, az: 0.55, el: 0.35 }, drum5: { r: 3600, az: 0.55, el: 0.35 }, ring: { r: 330, az: 0.32, el: 0.5 }, ring2: { r: 300, az: 0.32, el: 0.5 }, module: { r: 175, az: 0.32, el: 0.42 } };
   function playLabel() { bbPlay.textContent = build.playing ? 'Pause' : 'Play'; }
   const cadBtns = [...document.querySelectorAll('[data-cadence]')];
   function replan() {                          // re-plan, keeping the same point of the build
@@ -4955,7 +5543,8 @@ void main() {
       build.on = false; build.playing = false;
       const built = builtCache[build.key];
       if (build.parts) build.parts.root.visible = false;
-      if (build.drum) {                          // the finished drum again: every part in place
+      if (build.torus) { torusFinish(built); build.torus = false; }
+      else if (build.drum) {                          // the finished drum again: every part in place
         for (const pt of Object.values(built.parts)) pt.meshes.forEach(im => { im.count = pt.place.length; });
         lodEnable(built, true);
         built.parts.soil.mat.userData.uGreen.value = 1; built.person.visible = true;
@@ -5150,7 +5739,7 @@ void main() {
     if (build.on) buildFrame(dt);
     if (dock.on) dockFrame(Math.min(0.1, rawMs / 1000) * (paused ? 0 : 1));
     if (ringSpin && (!build.on || build.t >= build.tl.total)) {   // spin is shown in real time, independent of the orbit time warp
-      spinAngle += dt * (design.drum ? DR.spin_rpm : ringRpm) * 2 * P / 60;
+      spinAngle += dt * (design.torus ? DRUM6.spin_rpm : design.drum ? DR.spin_rpm : ringRpm) * 2 * P / 60;
       ringSpin.rotation.z = spinAngle;
       shadowDirty = true;
     }
@@ -5189,11 +5778,11 @@ void main() {
     sun.color.copy(SUN_WHITE).lerp(SUN_RED, 1 - clear);
     twilight = clear < 0.999 && sc > 0 && h > -150e3;
     {
-      const sc = sun.shadow.camera, near = walk.on && walk.eye ? 45 : design.shadowHalf;
+      const sc = sun.shadow.camera, near = walk.on && walk.eye ? (design.torus ? 110 : 45) : design.shadowHalf;   // the torus has no far shadow map: one wider near one
       if (sc.right !== near) {
         Object.assign(sc, { left: -near, right: near, top: near, bottom: -near }); sc.updateProjectionMatrix();
-        sun.shadow.normalBias = walk.on ? 0.03 : design.drum ? 0.6 : 0.02;
-        sun.shadow.bias = walk.on ? -0.0003 : design.drum ? -0.002 : -0.0004;
+        sun.shadow.normalBias = walk.on ? (design.torus ? 0.06 : 0.03) : design.drum || design.torus ? 0.6 : 0.02;
+        sun.shadow.bias = walk.on ? -0.0003 : design.drum || design.torus ? -0.002 : -0.0004;
       }
       const c0 = walk.on && walk.eye ? walk.eye : _v3.set(0, 0, 0);
       sun.target.position.copy(c0);
@@ -5211,14 +5800,15 @@ void main() {
     sunSprite.position.copy(sunDir).multiplyScalar(1.5e8);
     earthshine.intensity = 0.05 + 0.75 * Math.max(0, sunDir.y);
     nightFill.intensity = 0.03 + 0.5 * (1 - lit) * (1 - lit);   // eases in as the last light goes
-    if (design.drum) setCityLight(0.03 + 0.19 * lit);      // light bounced off the sunlit drum; streets and windows at night
+    if (design.drum || design.torus) setCityLight(0.03 + 0.19 * lit);
+    t6NightU.value = 1.5 * (1 - lit);      // light bounced off the sunlit drum; streets and windows at night
     windU.value = driftT;
     if (design.drum && builtCache[DKEY] && builtCache[DKEY].lampMat) builtCache[DKEY].lampMat.emissiveIntensity = 2.5 * (1 - lit);
     if (scene.fog) scene.fog.color.setRGB(0.16 + 0.46 * lit, 0.19 + 0.52 * lit, 0.25 + 0.55 * lit);
 
     // camera
     const ce = Math.cos(view.el);
-    if (walk.on && design.drum && builtCache[DKEY]) {
+    if (walk.on && walkBuilt()) {
       stepWalk(Math.min(0.1, rawMs / 1000));
       walkCamera();
     } else if (dock.on && dock.pos) {                    // follow the ship from outside the rim, a little off to the side
@@ -5251,9 +5841,10 @@ void main() {
       camera.lookAt(0, 0, 0);
     }
     if (design.drum && builtCache[DKEY] && !build.on) lodUpdate(builtCache[DKEY]);
-    waterFrame(design.drum ? builtCache[DKEY] : null, lit);
+    if (design.torus) torusWaterFrame(builtCache.drum6, lit); else waterFrame(design.drum ? builtCache[DKEY] : null, lit);
     // near plane: as far out as the view allows, so the city 3 cm inside the drum hull never bleeds through it (depth precision)
-    const near = walk.on || ride ? 0.05 : THREE.MathUtils.clamp(view.r * (design.drum ? 0.02 : 0.004), 0.05, design.drum ? 30 : 10);
+    const big = design.drum || design.torus;
+    const near = walk.on || ride ? 0.05 : THREE.MathUtils.clamp(view.r * (big ? 0.02 : 0.004), 0.05, big ? 30 : 10);
     const far = view.r + (design.extent || 400);
     if (near !== camera.near || far !== camera.far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
     bgCamera.position.copy(camera.position);
@@ -5262,7 +5853,7 @@ void main() {
     if (!bakeSteps.length && feat.env) envFrame();          // one face of the reflections' picture a frame (before the shadow maps are asked for)
     // the spinning drum re-renders its shadows; seen from outside every 4th
     // frame is plenty (the drum turns 0.5 degree in that time), walking every frame
-    if ((shadowDirty || sunDir.dot(shadowSun) < SHADOW_STEP) && (!design.drum || walk.on || build.on || ++shadowSkip % 4 === 0)) {
+    if ((shadowDirty || sunDir.dot(shadowSun) < SHADOW_STEP) && (!(design.drum || design.torus) || walk.on || build.on || ++shadowSkip % 4 === 0)) {
       renderer.shadowMap.needsUpdate = true;
       shadowSun.copy(sunDir);
       shadowDirty = false;
@@ -5293,5 +5884,5 @@ void main() {
   Promise.all([renderer.compileAsync(scene, camera), earthCompiled])
     .catch(() => {})
     .then(() => { last = performance.now(); perf.firstFrameMs = Math.round(last); requestAnimationFrame(frame);
-      if (design && design.drum && builtCache[DKEY]) warmWalk(builtCache[DKEY]); });
+      if (walkBuilt()) warmWalk(walkBuilt()); });
 })();

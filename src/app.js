@@ -1628,6 +1628,43 @@ vec4 slant(vec3 p, vec3 d, vec3 n, float tr) {
   vec3 ea = normalize(vec3(-p.y, p.x, 0.0)), eb = normalize(cross(n, ea));
   return vec4(tr, max(abs(dot(d, n)), 0.02), dot(d, ea), dot(d, eb));
 }
+// A ray whose straight run from o to e cannot touch any water is left alone, without solving for its
+// surfaces (walking, most of the picture is the street and houses round about: that was most of the
+// pass's cost). Exact, not a guess: for a band, the distance from the axis along a straight line is
+// largest at its ends, so both ends inside the band's inner cylinder keep the whole line inside it. For
+// an arch, a ball round a point free of that arch's water (inside its inner skin, or outside its outer
+// one) holds none of it, so the line is followed in steps of that ball's radius (a long street under the
+// vault in about ten steps); if it gets near any water, the full trace decides.
+float archMargin(vec3 x) {                                       // distance to the nearest arch water, any arch
+  float m = 1.0e9, rx = length(x.xy);
+  for (int i = 0; i < ${WATER_MAX_LAYERS}; i++) {
+    if (i >= uNL) break;
+    vec4 A = uLA[i], C = uLC[i];
+    if (uLB[i].x > 0.5) continue;
+    if (C.z > 8.0) return 0.0;
+    for (int k = 0; k < 8; k++) {
+      if (float(k) >= C.z) break;
+      float q = length(vec2(rx - A.x, x.z - C.x - float(k) * C.y));
+      m = min(m, max(A.z - q, q - A.z - A.w));
+    }
+  }
+  return m;
+}
+bool segmentClear(vec3 o, vec3 d, float len) {
+  vec3 e = o + d * len; float ro = length(o.xy), re = length(e.xy);
+  for (int i = 0; i < ${WATER_MAX_LAYERS}; i++) {
+    if (i >= uNL) break;
+    if (uLB[i].x > 0.5 && max(ro, re) >= uLA[i].x - 0.01) return false;
+  }
+  float t = 0.0;
+  for (int s = 0; s < 24; s++) {
+    float m = archMargin(o + d * t);
+    if (m < 0.05) return false;
+    t += m;
+    if (t >= len) return true;
+  }
+  return false;
+}
 void waterTrace(vec3 o, inout vec3 d, float tEnd, out vec3 T, out vec3 Rw, out vec3 p, out float nIn, out vec3 Rdir, out vec3 Rk,
                 out vec4 cP[4], out vec3 cT[4], out vec4 cF[4], out int nC) {
   T = vec3(1.0); Rw = vec3(0.0); Rk = vec3(0.0); Rdir = d; p = o; nIn = 0.0; nC = 0;
@@ -1643,6 +1680,7 @@ void waterTrace(vec3 o, inout vec3 d, float tEnd, out vec3 T, out vec3 Rw, out v
     else if (o.z < uBound.y || o.z > uBound.z) { p = o + d * tEnd; return; }
     if (t0 > t1 - 0.25) { p = o + d * tEnd; return; }
   }
+  if (segmentClear(o, d, tEnd)) { p = o + d * tEnd; return; }
   float tr = 0.0; int cur = -1;                                  // cur: the layer the ray is in (-1: none)
   for (int i = 0; i < ${WATER_MAX_LAYERS}; i++) { if (i >= uNL) break; if (inLayer(i, p)) cur = i; }
   for (int i = 0; i < 10; i++) {
@@ -1674,26 +1712,7 @@ void waterTrace(vec3 o, inout vec3 d, float tEnd, out vec3 T, out vec3 Rw, out v
 }
 `;
   // the full-screen pass: the picture (bg, then the scene) and its depth in, the finished picture out
-  const waterPassMat = new THREE.ShaderMaterial({
-    uniforms: waterU, depthTest: false, depthWrite: false,
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
-    fragmentShader: `uniform sampler2D tColor, tDepth; uniform samplerCube uEnv; uniform float uEnvOn, uLit, uReach, uScreen, uExposure, uPixAng;
-uniform mat4 uProjInv, uCamWorld, uViewProj; uniform vec2 uSpin; uniform vec3 uSunW, uSunCol;
-varying vec2 vUv;
-${WATER_OPTICS}${WATER_TRACE}
-vec3 toDrum(vec3 v) { return vec3(uSpin.x * v.x + uSpin.y * v.y, -uSpin.y * v.x + uSpin.x * v.y, v.z); }
-vec3 toWorld(vec3 v) { return vec3(uSpin.x * v.x - uSpin.y * v.y, uSpin.y * v.x + uSpin.x * v.y, v.z); }
-uniform vec4 uGrid2; uniform vec2 uGrid3; uniform vec3 uCableIn, uCableOut;
-// the share of a pixel covered by lines of half width hw (in grid units) at every whole grid coordinate,
-// each axis exact while a pixel spans less than half a spacing, its mean when it spans more
-float cableCover(vec2 g, vec2 hw, vec2 fw) {
-  fw = max(fw, vec2(1.0e-5)); vec2 f = abs(fract(g + 0.5) - 0.5);
-  vec2 exact = max(vec2(0.0), min(f + 0.5 * fw, hw) - max(f - 0.5 * fw, -hw)) / fw;   // the pixel's box over the line
-  vec2 c = mix(exact, 2.0 * hw, smoothstep(0.25, 0.5, fw));
-  return 1.0 - (1.0 - c.x) * (1.0 - c.y);
-}
-vec2 uvOf(vec4 c) { return c.w > 0.0 ? clamp(c.xy / c.w * 0.5 + 0.5, 0.0005, 0.9995) : vUv; }
-// the picture is drawn in linear light; the screen gets it through the ACES film curve (three.js's own fit) and sRGB
+  const SCREEN_FNS = `// the picture is drawn in linear light; the screen gets it through the ACES film curve (three.js's own fit) and sRGB
 vec3 acesFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537, b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
 vec3 aces(vec3 c) {
   c = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777)) * (c * uExposure / 0.6);
@@ -1718,23 +1737,50 @@ vec3 sceneAA(vec2 uv) {
   float lB = dot(b / (1.0 + b), W);
   return (lB < lMin || lB > lMax) ? a : b;
 }
-void main() {
-  vec3 col = sceneAA(vUv);
+`;
+  const WATER_PASS_HEAD = `uniform sampler2D tColor, tDepth; uniform samplerCube uEnv; uniform float uEnvOn, uLit, uReach, uScreen, uExposure, uPixAng;
+uniform mat4 uProjInv, uCamWorld, uViewProj; uniform vec2 uSpin; uniform vec3 uSunW, uSunCol;
+varying vec2 vUv;
+vec2 pUv;                                                       // the pixel being traced (in the half-size pass, a full-size one)
+${WATER_OPTICS}${WATER_TRACE}
+vec3 toDrum(vec3 v) { return vec3(uSpin.x * v.x + uSpin.y * v.y, -uSpin.y * v.x + uSpin.x * v.y, v.z); }
+vec3 toWorld(vec3 v) { return vec3(uSpin.x * v.x - uSpin.y * v.y, uSpin.y * v.x + uSpin.x * v.y, v.z); }
+uniform vec4 uGrid2; uniform vec2 uGrid3; uniform vec3 uCableIn, uCableOut;
+// the share of a pixel covered by lines of half width hw (in grid units) at every whole grid coordinate,
+// each axis exact while a pixel spans less than half a spacing, its mean when it spans more
+float cableCover(vec2 g, vec2 hw, vec2 fw) {
+  fw = max(fw, vec2(1.0e-5)); vec2 f = abs(fract(g + 0.5) - 0.5);
+  vec2 exact = max(vec2(0.0), min(f + 0.5 * fw, hw) - max(f - 0.5 * fw, -hw)) / fw;   // the pixel's box over the line
+  vec2 c = mix(exact, 2.0 * hw, smoothstep(0.25, 0.5, fw));
+  return 1.0 - (1.0 - c.x) * (1.0 - c.y);
+}
+vec2 uvOf(vec4 c) { return c.w > 0.0 ? clamp(c.xy / c.w * 0.5 + 0.5, 0.0005, 0.9995) : pUv; }
+// how far the thing seen at uv is (the sky: as far as a half float holds), to match traced pixels by depth
+float viewDist(vec2 uv, float z) {
+  if (z >= 0.999999) return 6.0e4;
+  vec4 vp = uProjInv * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+  return min(6.0e4, length(vp.xyz / vp.w));
+}
+${SCREEN_FNS}// The water's effect on one pixel, as  picture(uvR) * M + Add : M what gets through the water (less the cables'
+// share), Add the light the water adds (the Sun's core, the cables, what the skins mirror). traced = 0: no water
+// on this pixel's line of sight, the picture as it is.
+void waterAt(float z, out vec3 M, out vec3 Add, out vec2 uvR, out float traced) {
+  M = vec3(1.0); Add = vec3(0.0); uvR = pUv; traced = 0.0;
   if (uNL > 0) {
-    float z = texture2D(tDepth, vUv).x;
     bool sky = z >= 0.999999;
-    vec4 vp = uProjInv * vec4(vUv * 2.0 - 1.0, sky ? 1.0 : z * 2.0 - 1.0, 1.0);
+    vec4 vp = uProjInv * vec4(pUv * 2.0 - 1.0, sky ? 1.0 : z * 2.0 - 1.0, 1.0);
     vec3 v = vp.xyz / vp.w, dv = normalize(v);
     vec3 oW = uCamWorld[3].xyz, dW = normalize(mat3(uCamWorld) * dv);
     float tEnd = sky ? uReach : length(v);
     vec3 o = toDrum(oW), d = toDrum(dW), T, Rw, p, Rd, Rk; float nIn; vec4 cP[4], cF[4]; vec3 cT[4]; int nC;
     waterTrace(o, d, tEnd, T, Rw, p, nIn, Rd, Rk, cP, cT, cF, nC);
     if (nIn > 0.5) {
-      vec2 uv = sky ? uvOf(uViewProj * vec4(toWorld(d), 0.0)) : uvOf(uViewProj * vec4(toWorld(p), 1.0));
-      col = texture2D(tColor, uv).rgb * T;
+      traced = 1.0;
+      uvR = sky ? uvOf(uViewProj * vec4(toWorld(d), 0.0)) : uvOf(uViewProj * vec4(toWorld(p), 1.0));
+      M = T;
       if (sky) {                                                 // the Sun: the picture holds it only as its sprite, but its core is
         float sd = max(0.0, dot(toWorld(d), uSunW));             // far brighter, so after the water it is still white with an aqua glare
-        col += uSunCol * T * uLit * (400.0 * smoothstep(0.999975, 0.999992, sd) + 6.0 * pow(sd, 4000.0) + 1.2 * pow(sd, 400.0) + 0.3 * pow(sd, 40.0));
+        Add = uSunCol * T * uLit * (400.0 * smoothstep(0.999975, 0.999992, sd) + 6.0 * pow(sd, 4000.0) + 1.2 * pow(sd, 400.0) + 0.3 * pow(sd, 40.0));
       }
       // the cables on the skins crossed, farthest first: each hides what is behind it by the share of the pixel
       // it covers, worked out from its true width and the pixel's footprint on the skin (a pixel seen at a slant
@@ -1748,15 +1794,79 @@ void main() {
         vec2 g = vec2(atan(q.y, q.x) / 6.2831853 * uGrid2.x, (atan(q.z - zc, uLA[0].x - rho) + uGrid2.y) / (2.0 * uGrid2.y) * uGrid2.z);
         vec4 F = cF[k]; float foot = F.x * uPixAng;
         vec2 fw = foot * sqrt(1.0 + (F.zw / F.y) * (F.zw / F.y)) / sp;
-        col = mix(col, (cP[k].w > 0.5 ? uCableOut : uCableIn) * cT[k], cableCover(g, uGrid3 / sp, fw));
+        float c = cableCover(g, uGrid3 / sp, fw);
+        M *= 1.0 - c; Add = mix(Add, (cP[k].w > 0.5 ? uCableOut : uCableIn) * cT[k], c);
       }
       if (uEnvOn > 0.5) {                                        // what the skins mirror: the surroundings, and the Sun's glint
         vec3 rw = toWorld(Rd), env = textureCube(uEnv, rw).rgb;
         float g = 14.0 * uLit * smoothstep(0.9990, 0.99988, dot(rw, uSunW));
-        col += Rk * (env + uSunCol * g) + Rw * env * 0.5;
+        Add += Rk * (env + uSunCol * g) + Rw * env * 0.5;
       }
     }
   }
+}
+`;
+  // The full-screen pass: the picture (bg, then the scene) and its depth in, the finished picture out. On the
+  // screen it runs in two steps: the water is traced for every other pixel each way (a quarter of them: the
+  // trace is most of the cost, two quartics per skin crossed, and what it gives, the water's colour, the
+  // bending and the mirrored light, changes smoothly across the picture), then every pixel takes the result
+  // of whichever of its four nearest traced pixels lies at its own depth, so edges stay sharp. The cables
+  // on the skins are worked out for those traced pixels' size, a softer line than before, the same share.
+  const waterPassMat = new THREE.ShaderMaterial({
+    uniforms: waterU, depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
+    fragmentShader: WATER_PASS_HEAD + `void main() {
+  pUv = vUv;
+  vec3 M, Add; vec2 uvR; float traced;
+  waterAt(texture2D(tDepth, vUv).x, M, Add, uvR, traced);
+  vec3 col = traced > 0.5 ? texture2D(tColor, uvR).rgb * M + Add : sceneAA(vUv);
+  gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(col)) : col, 1.0);
+}`,
+  });
+  const waterHalfMat = new THREE.ShaderMaterial({
+    uniforms: waterU, depthTest: false, depthWrite: false, glslVersion: THREE.GLSL3,
+    vertexShader: 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
+    fragmentShader: WATER_PASS_HEAD + `layout(location = 0) out vec4 oM;
+layout(location = 1) out vec4 oAdd;
+layout(location = 2) out vec4 oUv;
+void main() {
+  // this half-size pixel stands for the full-size one at its corner; its depth goes along, to match it later
+  ivec2 fp = min(ivec2(gl_FragCoord.xy) * 2, textureSize(tDepth, 0) - 1);
+  pUv = (vec2(fp) + 0.5) / vec2(textureSize(tDepth, 0));
+  float z = texelFetch(tDepth, fp, 0).x;
+  vec3 M, Add; vec2 uvR; float traced;
+  waterAt(z, M, Add, uvR, traced);
+  oM = vec4(M, viewDist(pUv, z)); oAdd = vec4(Add, traced); oUv = vec4(uvR - pUv, 0.0, 1.0);
+}`,
+  });
+  const waterJoinU = { tColor: waterU.tColor, tDepth: waterU.tDepth, tM: { value: null }, tAdd: { value: null }, tUv: { value: null },
+    uExposure: waterU.uExposure, uScreen: waterU.uScreen, uProjInv: waterU.uProjInv };
+  const waterJoinMat = new THREE.ShaderMaterial({
+    uniforms: waterJoinU, depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D tColor, tDepth, tM, tAdd, tUv; uniform float uExposure, uScreen; uniform mat4 uProjInv;
+varying vec2 vUv;
+// how far the thing seen at uv is (the sky: as far as a half float holds), to match traced pixels by depth
+float viewDist(vec2 uv, float z) {
+  if (z >= 0.999999) return 6.0e4;
+  vec4 vp = uProjInv * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+  return min(6.0e4, length(vp.xyz / vp.w));
+}
+${SCREEN_FNS}
+void main() {
+  ivec2 fp = ivec2(gl_FragCoord.xy), hs = textureSize(tM, 0);
+  float z = viewDist(vUv, texelFetch(tDepth, fp, 0).x);
+  // the traced pixels round this one: the one at the nearest depth (relative, so far and near both work)
+  ivec2 b = fp / 2, best = b; float bd = 1.0e9;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 h = clamp(b + ivec2(i, j), ivec2(0), hs - 1);
+    float zh = texelFetch(tM, h, 0).w, e = abs(zh - z) / max(z, zh) + 0.001 * float(abs(i) + abs(j));
+    if (e < bd) { bd = e; best = h; }
+  }
+  vec4 A = texelFetch(tAdd, best, 0);
+  vec3 col;
+  if (A.w > 0.5) col = texture2D(tColor, vUv + texelFetch(tUv, best, 0).xy).rgb * texelFetch(tM, best, 0).rgb + A.rgb;
+  else col = sceneAA(vUv);
   gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(col)) : col, 1.0);
 }`,
   });
@@ -1804,9 +1914,33 @@ void main() {
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     waterU.tColor.value = rt.texture; waterU.tDepth.value = rt.depthTexture;
-    setPassCamera(waterU, camera, rt.height);
-    waterQuad.material = waterPassMat;
+    if (!waterU.uNL.value || feat.halfTrace === false) {       // no water anywhere (or, for checks, the trace for every pixel): one step
+      setPassCamera(waterU, camera, rt.height);
+      waterQuad.material = waterPassMat;
+      renderer.render(waterScene, waterCam);
+      return;
+    }
+    const ht = halfTarget(rt.width, rt.height);
+    setPassCamera(waterU, camera, ht.height);                  // (a traced pixel stands for four: the cables' share is for that size)
+    waterQuad.material = waterHalfMat;
+    renderer.setRenderTarget(ht);
     renderer.render(waterScene, waterCam);
+    renderer.setRenderTarget(null);
+    waterJoinU.tM.value = ht.textures[0]; waterJoinU.tAdd.value = ht.textures[1]; waterJoinU.tUv.value = ht.textures[2];
+    waterQuad.material = waterJoinMat;
+    renderer.render(waterScene, waterCam);
+    waterQuad.material = waterPassMat;
+  }
+  const halfRTs = [];                           // one per picture size, the last three kept (as the scene's targets)
+  function halfTarget(w, h) {
+    const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
+    let k = halfRTs.findIndex(t => t.width === hw && t.height === hh);
+    if (k < 0) {
+      halfRTs.unshift(new THREE.WebGLRenderTarget(hw, hh, { count: 3, type: THREE.HalfFloatType, depthBuffer: false,
+        minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }));
+      if (halfRTs.length > 3) halfRTs.pop().dispose();
+    } else if (k > 0) halfRTs.unshift(halfRTs.splice(k, 1)[0]);
+    return halfRTs[0];
   }
   // one face of the reflections' cube: drawn into a small target, then through the water into the face
   let envTmp = null;

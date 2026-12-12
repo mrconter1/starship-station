@@ -3076,18 +3076,21 @@ void main() {
       const deckMat = glow(mat({ map: steelTex, color: 0xffffff, roughness: 0.75, metalness: 0.25, emissive: 0xffe6f2, emissiveMap: glowTex, emissiveIntensity: 0.8, side: THREE.DoubleSide }));
       const steelMat = glow(mat({ map: steelTex, color: 0xb8bcc0, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide }));
       const lipMat = glow(mat({ map: cropTex, color: 0xffffff, roughness: 0.85, emissive: 0xf2c6ff, emissiveMap: cropTex, emissiveIntensity: 0.18, side: THREE.DoubleSide }));
-      const ND = C6.farms.decks, posts = [];
+      const ND = C6.farms.decks, posts = [], gLamp = [], gSteel = [], gLip = [];   // one mesh per material (fewer draw calls)
       for (let k = 0; k < ND; k++) {
         const h = 73 + 3 * k, rho = T6R - h, zw = -Math.sqrt(Math.max(0, T6A * T6A - (T6A - h) ** 2)), edge = -1.5 - 3.5 * (ND - 1 - k);
         // grow lamps hang only over the deck below; where this deck reaches out past it (the step the town
         // sees from the valley) its underside is bare steel
         const below = k > 0 ? -1.5 - 3.5 * (ND - k) : zw;
-        if (k > 0) add(mesh(t6Band(rho, zw, below, true, 240), deckMat), 'town', 'range');
-        add(mesh(t6Band(rho, below, edge, true, 240), steelMat), 'town', 'range');
-        add(mesh(t6Annulus(rho - 1.0, rho, edge, true, 240), lipMat, false), 'town', 'range');
+        if (k > 0) gLamp.push(t6Band(rho, zw, below, true, 240));
+        gSteel.push(t6Band(rho, below, edge, true, 240));
+        gLip.push(t6Annulus(rho - 1.0, rho, edge, true, 240));
         if (k < ND - 1) for (let x = 3; x < T6L; x += 8)                        // columns up to the deck above, on the beams
           posts.push({ x, m4: t6Box(x, edge - 0.4, h, 0.35, 3, 0.35) });
       }
+      add(mesh(mergeIndexed(gLamp), deckMat), 'town', 'range');
+      add(mesh(mergeIndexed(gSteel), steelMat), 'town', 'range');
+      add(mesh(mergeIndexed(gLip), lipMat, false), 'town', 'range');
       inst(unitBox(), mat({ color: 0x8a9096, roughness: 0.6, metalness: 0.4 }), posts, { cast: false });
     }
 

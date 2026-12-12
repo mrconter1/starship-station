@@ -1511,6 +1511,12 @@ float layerD(int i, vec3 p) {
 }
 bool inBand(int i, vec3 p) { vec4 A = uLA[i]; float rho = length(p.xy); return rho >= A.x && rho <= A.y && p.z >= A.z && p.z <= A.w && p.z <= uClipZ; }
 bool inLayer(int i, vec3 p) { return uLB[i].x < 0.5 ? layerD(i, p) < 0.0 : inBand(i, p); }
+bool cutFace(int i, vec3 p) {                                  // on an arch's cut (not on one of its skins)
+  if (uLB[i].x > 0.5) return false;
+  vec4 A = uLA[i], B = uLB[i], C = uLC[i];
+  float rho = length(p.xy), zc = C.x + clamp(floor((p.z - C.x) / C.y + 0.5), 0.0, C.z - 1.0) * C.y, q = length(vec2(rho - A.x, p.z - zc));
+  return abs(abs(q - A.z - 0.5 * A.w) - 0.5 * A.w) > 0.02 && max(max(rho - B.z, B.y - rho), C.w - p.z) > -0.02;
+}
 vec3 waterN(int i, vec3 p) {                                   // outward normal of the surface of a layer the point is on
   vec4 A = uLA[i], B = uLB[i], C = uLC[i];
   float rho = max(length(p.xy), 1.0e-4), best; vec3 rad = vec3(p.xy / rho, 0.0), n;
@@ -1647,6 +1653,9 @@ void waterTrace(vec3 o, inout vec3 d, float tEnd, out vec3 T, out vec3 Rw, out v
     p += d * tn; tr += tn;
     if (ev < 0) break;
     vec3 n = waterN(ev, p);                                      // out of the water
+    // where a layer is cut (the floor under an arch, a lowest z) the water ends against the structure that
+    // holds it, a sill or the crown's edge: opaque, not a face of clear water
+    if (cutFace(ev, p) && !(cur < 0 && tEnd - tr < 0.25)) { T = vec3(0.0); break; }
     if (cur < 0) {                                               // into the water
       if (tEnd - tr < 0.25) { p += d * (tEnd - tr); tr = tEnd; break; }   // the solid thing seen is the surface itself
       float ci = max(1.0e-3, -dot(d, n)), t = skinT(ci);
@@ -1836,6 +1845,12 @@ void main() {
   }
   const inBandJS = (L, p) => { const rho = Math.hypot(p[0], p[1]); return rho >= L.a && rho <= L.b && p[2] >= L.za && p[2] <= L.zb && p[2] <= waterU.uClipZ.value; };
   const inLayerJS = (L, p) => L.kind === 0 ? layerDJS(L, p[0], p[1], p[2]) < 0 : inBandJS(L, p);
+  function cutFaceJS(L, p) {                     // the same as cutFace in the shader
+    if (L.kind !== 0) return false;
+    const rho = Math.hypot(p[0], p[1]), zc = L.z0 + Math.min(L.count - 1, Math.max(0, Math.floor((p[2] - L.z0) / L.span + 0.5))) * L.span;
+    const q = Math.hypot(rho - L.rc, p[2] - zc);
+    return Math.abs(Math.abs(q - L.r - 0.5 * L.w) - 0.5 * L.w) > 0.02 && Math.max(rho - L.rhoMax, L.rhoMin - rho, (L.zMin ?? -1e9) - p[2]) > -0.02;
+  }
   function quarticJS(a, b, c, d) {               // the same Ferrari as quartic() in the shader
     const a2 = a * a, p = b - 0.375 * a2, q = c - 0.5 * a * b + 0.125 * a2 * a, r = d - 0.25 * a * c + 0.0625 * a2 * b - 0.01171875 * a2 * a2, sh = -0.25 * a, x = [];
     const A = p, B = 0.25 * p * p - r, C = -0.125 * q * q, Q = (A * A - 3 * B) / 9, R3 = (2 * A * A * A - 9 * A * B + 27 * C) / 54;
@@ -1921,6 +1936,7 @@ void main() {
       go(tn);
       if (ev < 0) break;
       const n = waterNJS(waterLayers[ev], p);
+      if (cutFaceJS(waterLayers[ev], p) && !(cur < 0 && tEnd - tr < 0.25)) { T[0] = T[1] = T[2] = 0; break; }   // the water's end: opaque
       if (cur < 0) {
         if (tEnd - tr < 0.25) { go(tEnd - tr); break; }
         const ci = Math.max(1e-3, -dot3(d, n)), t = skinT(ci, ior, glass);
@@ -2724,13 +2740,43 @@ void main() {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vWin;\nvarying vec3 vWall;\nuniform float uNightWin;')
         .replace('#include <color_fragment>', `#include <color_fragment>
   float wy = vWall.y - vWin.x, st = floor(wy / 3.2), fy = fract(wy / 3.2), fx = fract(vWall.x / vWin.y + 0.5);
-  float shop = vWin.z * (1.0 - step(0.5, st));
-  float wx0 = mix(0.22, 0.05, shop), wy0 = mix(0.3, 0.05, shop), wy1 = mix(0.84, 0.88, shop);
+  float shop = vWin.z * (1.0 - step(0.5, st)), col = floor(vWall.x / vWin.y + 0.5);
+  float wx0 = mix(0.22, 0.04, shop), wy0 = mix(0.3, 0.05, shop), wy1 = mix(0.84, 0.72, shop);
   float win = step(0.0, wy) * (1.0 - step(0.5, vWall.z)) * step(wx0, fx) * step(fx, 1.0 - wx0) * step(wy0, fy) * step(fy, wy1) * step(wy, vWin.w);
-  float lit = step(0.55, fract(sin(dot(vec2(floor(vWall.x / vWin.y + 0.5), st), vec2(12.9898, 78.233))) * 43758.5453));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.06, 0.075), win);`)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.06, win);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += win * (lit * uNightWin + 0.22 * shop) * vec3(1.0, 0.76, 0.48);');   // shops are lit inside by day too
+  float hA = fract(sin(dot(vec2(col, st), vec2(12.9898, 78.233))) * 43758.5453), hB = fract(sin(dot(vec2(col, st + 7.0), vec2(39.346, 11.135))) * 24634.6345);
+  float hBld = fract(sin(vWin.y * 91.7 + vWin.w * 13.1) * 4375.85);        // one per building kind and height: frame colour
+  float lit = step(0.55, hA);
+  // where in the opening: u across, v up (0..1)
+  float u = (fx - wx0) / (1.0 - 2.0 * wx0), v = (fy - wy0) / (wy1 - wy0);
+  float bw = mix(0.07, 0.025, shop), fr = 1.0 - step(bw, u) * step(u, 1.0 - bw) * step(bw * 1.6, v) * step(v, 1.0 - bw * 1.6);
+  fr = max(fr, (1.0 - shop) * (step(abs(u - 0.5), 0.022) + step(abs(v - 0.66), 0.025)));          // a mullion and a transom
+  fr = max(fr, shop * step(abs(fract(u * 2.0) - 0.5), 0.012));                                       // shop glazing in two panes
+  float pane = win * (1.0 - fr);
+  vec3 frameC = mix(vec3(0.86, 0.85, 0.81), vec3(0.22, 0.24, 0.26), step(0.55, hBld));
+  // behind the glass: a dark room, or curtains drawn to the sides, or a blind half down; a shop's displays
+  vec3 room = vec3(0.045, 0.06, 0.075);
+  vec3 cloth = vec3(0.62, 0.52, 0.40) * (0.7 + 0.5 * hB);
+  if (hB < 0.33) cloth = vec3(0.70, 0.70, 0.66);
+  float curtain = (1.0 - shop) * step(0.45, hB) * (step(u, 0.2) + step(0.8, u));
+  float blind = (1.0 - shop) * step(hB, 0.18) * step(1.0 - 0.45 * hA, v);
+  room = mix(room, cloth * 0.55, clamp(curtain + blind, 0.0, 1.0));
+  vec3 shopIn = mix(vec3(0.30, 0.24, 0.18), vec3(0.05, 0.045, 0.04), smoothstep(0.12, 0.7, v));       // displays low, the shop dark behind
+  shopIn *= 0.75 + 0.5 * step(0.5, fract(v * 5.5)) * step(v, 0.6);                                   // shelves
+  shopIn = mix(shopIn, vec3(0.75, 0.30, 0.25) * hA + vec3(0.2, 0.35, 0.45) * hB, 0.25 * step(v, 0.3)); // goods on show
+  room = mix(room, shopIn, shop);
+  // the shop's sign over its window, in its own colour, with lighter lettering
+  float sign = shop * step(0.0, wy) * step(0.77, fy) * step(fy, 0.93) * step(0.06, fx) * step(fx, 0.94);
+  vec3 signC = mix(mix(vec3(0.55, 0.12, 0.10), vec3(0.10, 0.28, 0.42), step(0.33, hA)), vec3(0.12, 0.36, 0.20), step(0.7, hA));
+  float letters = step(0.5, fract(vWall.x * 2.7)) * step(abs(fy - 0.85), 0.035) * step(0.25, fx) * step(fx, 0.75);
+  signC = mix(signC, vec3(0.92, 0.88, 0.78), letters);
+  float sill = (1.0 - shop) * step(0.0, wy) * step(wy0 - 0.035, fy) * step(fy, wy0) * step(wx0 - 0.03, fx) * step(fx, 1.0 - wx0 + 0.03) * step(wy, vWin.w);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.79, 0.75), sill);
+  diffuseColor.rgb = mix(diffuseColor.rgb, frameC, win * fr);
+  diffuseColor.rgb = mix(diffuseColor.rgb, room, pane);
+  diffuseColor.rgb = mix(diffuseColor.rgb, signC, sign);`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.05, 0.22, shop), pane * (1.0 - 0.6 * curtain));\n  roughnessFactor = mix(roughnessFactor, 0.5, win * fr);')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, 0.25 * (1.0 - shop), pane);')   // glass mirrors the sky more than a wall does
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += pane * (lit * uNightWin * mix(vec3(1.0, 0.76, 0.48), cloth * 1.3, curtain) + 0.09 * shop * vec3(1.0, 0.82, 0.6)) + sign * signC * (0.15 + 0.6 * uNightWin);');   // shops lit inside by day too; signs lit at night
     };
     m.customProgramCacheKey = () => 't6wall';
     return photoDetail(glow(m), { names: [['plaster', 1 / 2.5], ['brick', 1 / 1.0], ['boards', 1 / 2.0], ['concrete', 1 / 3.0]], pick: 'aPick', normal: 0.6 });
@@ -2851,7 +2897,8 @@ void main() {
       inst(unitBox(), mat({ color: 0xffffff, roughness: 0.06, metalness: 0.1 }), items, { cast: false }); }
 
     // ---- buildings of the valley
-    const walls = [], flat = [], gable = [], shed = [], glassB = [], glassRoof = [], tanks = [], pads = [], tables = [], crops = [];
+    const walls = [], flat = [], gable = [], shed = [], glassB = [], glassRoof = [], tanks = [], pads = [], tables = [], crops = [], awnings = [];
+    const T6PZ = (C6.paths.find(q => q.kind === 'promenade') || { z: 6 }).z;
     const PAL = { 'row house': [0xe9e2d4, 0xd9c7a7, 0xc98f6b, 0xe6d9c3, 0xb5654a, 0xf0ece4, 0xa9b8a0], 'shop and flats': [0xefe6d6, 0xd8cfc0, 0xc9b49a, 0xe3d2b8, 0xb8a28a],
       'courtyard block': [0xcfc4b6, 0xb9a48e, 0xd7d0c6, 0xa8826b, 0xc2b8a8], tower: [0xe8ecef, 0xd4dadf, 0xc9cfd4, 0xdcd6cc], school: [0xe2d6c2], clinic: [0xf2f0ea],
       library: [0xc7b9a5], cafe: [0xe8dccb], 'grown-meat plant': [0xeef0f2], 'market hall': [0xd9cdb8] };
@@ -2868,6 +2915,11 @@ void main() {
         else if (b.roof === 'shed') shed.push({ x: b.x, m4: t6Frame(b.x, b.z, b.base + b.h).multiply(new THREE.Matrix4().makeRotationY(b.z > 0 ? 0 : P)).multiply(new THREE.Matrix4().makeScale(b.w + 0.3, 1.4, b.dd + 0.4)), col: vary(ROOFC[(k + 2) % ROOFC.length], k, 0.4) });
         else if (b.roof === 'glass') glassRoof.push({ x: b.x, m4: t6Frame(b.x, b.z, b.base + b.h).multiply(new THREE.Matrix4().makeScale(b.w, Math.min(5, 0.3 * b.dd), b.dd)) });
         else flat.push({ x: b.x, m4: t6Box(b.x, b.z, b.base + b.h, b.w + 0.3, 0.35, b.dd + 0.3), col: vary(0x6b6f73, k, 0.4) });
+        if (shop && b.kind !== 'market hall') {          // an awning over the shop's window on the side toward the promenade
+          const sg = Math.sign(T6PZ - b.z) || 1, zc = b.z + sg * (b.dd / 2 + 0.8);
+          awnings.push({ x: b.x, m4: t6Frame(b.x, zc, Math.max(b.base, t6Floor(zc)) + 2.85).multiply(new THREE.Matrix4().makeRotationX(0.32 * sg))
+            .multiply(new THREE.Matrix4().makeScale(b.w * 0.86, 0.06, 1.7)), col: C([0xb8342c, 0x2f6e8c, 0x3d7a46, 0xd9a23a, 0x6b4a8a, 0xe8e2d6][k % 6]) });
+        }
         if (b.kind === 'grown-meat plant') {            // bioreactor tanks on the roof
           for (let i = 0, n = Math.floor(b.w / 7); i < n; i++) for (const dz of b.dd > 12 ? [-b.dd / 4, b.dd / 4] : [0])
             tanks.push({ x: b.x, m4: t6Frame(b.x - b.w / 2 + 3.5 + i * 7, b.z + dz, b.base + b.h + 0.35).multiply(new THREE.Matrix4().makeScale(2.1, 5.5, 2.1)) });
@@ -2972,9 +3024,12 @@ void main() {
     inst(new THREE.CylinderGeometry(1, 1, 1, 16).translate(0, 0.5, 0), mat({ color: 0xdfe3e7, roughness: 0.3, metalness: 0.7 }), tanks);
     inst(unitBox(), glow(mat({ color: 0xffffff, roughness: 0.9 })), pads, { cast: false });
     inst(withWhite(unitBox()), foliageMat(), crops, { cast: false });
-    { const tbl = mergeGeos([new THREE.CylinderGeometry(0.45, 0.45, 0.05, 10).translate(0, 0.75, 0), new THREE.CylinderGeometry(0.04, 0.04, 2.3, 5).translate(0, 1.15, 0),
-        new THREE.ConeGeometry(1.25, 0.6, 8, 1, true).translate(0, 2.4, 0)]);
-      inst(tbl, glow(mat({ color: 0xffffff, roughness: 0.8, side: THREE.DoubleSide })), tables); }
+    { // a cafe table under its parasol: 0.9 m table, the canopy 2.3 m across at 2.2-2.6 m, eight panels
+      const tbl = mergeGeos([new THREE.CylinderGeometry(0.45, 0.45, 0.05, 10).translate(0, 0.75, 0), new THREE.CylinderGeometry(0.035, 0.035, 2.6, 5).translate(0, 1.3, 0),
+        new THREE.ConeGeometry(1.15, 0.42, 8, 1, true).translate(0, 2.42, 0)]);
+      inst(tbl, glow(mat({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide, flatShading: true })), tables);
+      const awTex = canvasTexture(64, 8, (g, w, h) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#ffffff' : '#d8d4cc'; g.fillRect(i * 8, 0, 8, h); } }, 1, 1);
+      inst(unitBox(), glow(mat({ map: awTex, color: 0xffffff, roughness: 0.9, side: THREE.DoubleSide })), awnings); }
     inst(unitBox(), photoDetail(glow(mat({ color: 0xffffff, roughness: 0.95 })), { names: [['grass', 1 / 2.0]], normal: 0.4 }), gardens, { cast: false });
     built.treeMeshes = [inst(crownGeo('bush', 0), foliageMat(), bushes)];
     inst(unitBox(), glow(mat({ color: 0xffffff, roughness: 0.8 })), balcony);
@@ -2995,15 +3050,45 @@ void main() {
     // ---- the farm decks under the crown: six decks 3 m apart, crops under lamps; their fronts glow
     { // the decks step back toward the crown, the lowest the narrowest, so from the town they read as lit shelves;
       // their undersides carry the grow lamps of the deck below (a row every 2.4 m), their fronts the crops
-      const lampTex = canvasTexture(64, 64, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.fillRect(0, 26, w, 12); }, 1 / 8, 1 / 2.4);   // a lamp row every 2.4 m
-      const deckMat = glow(mat({ color: 0xc8ccd0, roughness: 0.8, metalness: 0.1, emissive: 0xffd6ef, emissiveMap: lampTex, emissiveIntensity: 0.8, side: THREE.DoubleSide }));
-      const lipMat = mat({ color: 0x3f6b2e, roughness: 0.8, emissive: 0xd9a6ff, emissiveIntensity: 0.55, side: THREE.DoubleSide });
-      const ND = C6.farms.decks;
+      // Seen from the valley 70 to 90 m below, a deck's underside is its steel: beams every 8 m round the ring,
+      // purlins across, and the grow lamps of the deck below as short bars (2 m of lamp, 2 m gap, a row every
+      // 2.4 m): close to, lamps and steel; far off they average to a soft glow, never lines round the ring.
+      // Its front is a 1 m lip of crops in trays, lit pink-white by the lamps above them, with a rail.
+      const TW = 128, TH = 48;                     // one tile: 8 m round the ring by 2.4 m across (16 px a metre)
+      const steelTex = canvasTexture(TW, TH, (g, w, h) => {
+        g.fillStyle = '#7c8288'; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#5d6268'; g.fillRect(0, 0, 6, h);                       // a main beam across the deck every 8 m
+        g.fillStyle = '#6a7076'; g.fillRect(0, h / 2 - 1, w, 2);               // a purlin round the ring
+        g.fillStyle = '#d9d4cf'; for (const x of [16, 80]) g.fillRect(x, 6, 32, 8);   // the lamp housings
+      }, 1 / 8, 1 / 2.4);
+      const glowTex = canvasTexture(TW, TH, (g, w, h) => {
+        g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#fff'; for (const x of [16, 80]) g.fillRect(x + 1, 7, 30, 6);
+      }, 1 / 8, 1 / 2.4);
+      const cropTex = canvasTexture(128, 32, (g, w, h) => {                   // 8 m of the deck's front: crop trays and a rail
+        g.fillStyle = '#2f3a2c'; g.fillRect(0, 0, w, h);
+        const rc = seeded(77);
+        for (let i = 0; i < 90; i++) { const x = rc() * w, y = 4 + rc() * 16, r = 1.5 + rc() * 3;
+          g.fillStyle = ['#4f8a34', '#6a9b3c', '#3d6f2c', '#8aa84a', '#b9a23c'][i % 5]; g.beginPath(); g.arc(x, y, r, 0, 2 * P); g.fill(); }
+        g.fillStyle = '#c9ccd0'; g.fillRect(0, 22, w, 3); g.fillRect(0, 0, w, 2);   // tray edge and rail
+        g.fillStyle = '#9aa0a6'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 2, 24);
+      }, 1 / 8, 1);
+      const deckMat = glow(mat({ map: steelTex, color: 0xffffff, roughness: 0.75, metalness: 0.25, emissive: 0xffe6f2, emissiveMap: glowTex, emissiveIntensity: 0.8, side: THREE.DoubleSide }));
+      const steelMat = glow(mat({ map: steelTex, color: 0xb8bcc0, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide }));
+      const lipMat = glow(mat({ map: cropTex, color: 0xffffff, roughness: 0.85, emissive: 0xf2c6ff, emissiveMap: cropTex, emissiveIntensity: 0.18, side: THREE.DoubleSide }));
+      const ND = C6.farms.decks, posts = [];
       for (let k = 0; k < ND; k++) {
         const h = 73 + 3 * k, rho = T6R - h, zw = -Math.sqrt(Math.max(0, T6A * T6A - (T6A - h) ** 2)), edge = -1.5 - 3.5 * (ND - 1 - k);
-        add(mesh(t6Band(rho, zw, edge, true, 240), deckMat), 'town', 'range');
+        // grow lamps hang only over the deck below; where this deck reaches out past it (the step the town
+        // sees from the valley) its underside is bare steel
+        const below = k > 0 ? -1.5 - 3.5 * (ND - k) : zw;
+        if (k > 0) add(mesh(t6Band(rho, zw, below, true, 240), deckMat), 'town', 'range');
+        add(mesh(t6Band(rho, below, edge, true, 240), steelMat), 'town', 'range');
         add(mesh(t6Annulus(rho - 1.0, rho, edge, true, 240), lipMat, false), 'town', 'range');
+        if (k < ND - 1) for (let x = 3; x < T6L; x += 8)                        // columns up to the deck above, on the beams
+          posts.push({ x, m4: t6Box(x, edge - 0.4, h, 0.35, 3, 0.35) });
       }
+      inst(unitBox(), mat({ color: 0x8a9096, roughness: 0.6, metalness: 0.4 }), posts, { cast: false });
     }
 
     // a person on the promenade, as in the drums

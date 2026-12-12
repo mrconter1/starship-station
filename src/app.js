@@ -63,14 +63,19 @@
 
   // ---------- renderer, scene, camera ----------
   const canvas = document.getElementById('scene');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  // (no antialiasing on the canvas: the picture is drawn into a target and the last pass smooths its edges)
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   const MAX_PR = Math.min(window.devicePixelRatio || 1, 1.5);
   let pixelRatio = MAX_PR;
   renderer.setPixelRatio(pixelRatio);
   renderer.autoClear = false;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  // Everything is drawn in linear light, into a target; the last pass (waterPass) puts the water
+  // shield's optics on it and gives it the ACES film curve and sRGB for the screen. (So every
+  // material compiles once, the same for the target, the reflections' cube and a warm-up draw.)
+  renderer.toneMapping = THREE.NoToneMapping;
   renderer.toneMappingExposure = 1.0;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.info.autoReset = false;               // counted over the whole frame (the scene, the reflections, the pass), reset in frame()
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // re-rendered only when the Sun has moved
@@ -118,6 +123,7 @@ float getShadowFar( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensi
   const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 6000);
   const bg = new THREE.Scene();
   const bgCamera = new THREE.PerspectiveCamera(45, 1, 1e4, 4e8);
+  bgCamera.layers.enable(1);                     // the stars (layer 1): on screen, not in the reflections' cube
 
   // ---------- procedural textures ----------
   function canvasTexture(w, h, draw, ru, rv) {
@@ -1436,50 +1442,46 @@ float getShadowFar( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensi
     return m;
   }
 
-  // ---------- the water shield: 5 m of clear water in the vault (drum.json "shield") ----------
-  // The vault is two glass skins 5 m apart with clear water between them, and
-  // the floor has water tanks under it: the radiation shield. What that does
-  // to the picture is worked out from the optics, nothing is tuned to look good:
-  // - Colour. Pure water absorbs red: per metre 0.26 of the red, 0.05 of the
-  //   green and 0.012 of the blue (pure-water absorption averaged over each
-  //   screen colour). A ray crosses 5 m / cos(angle in the water), so square
-  //   through the layer 27 % of the red, 78 % of the green and 94 % of the blue
-  //   are left, and less of the red at a low angle. The far side of the town is
-  //   seen through two layers.
-  // - Bending. Each pixel's ray is refracted into the water (index 1.33) at the
-  //   near skin, runs to the far skin and is refracted out again. The skins are
-  //   curved (the arch, and the drum), so the two surfaces are not parallel
-  //   where the ray meets them: the view is shifted and bent a little, more at
-  //   low angles. What is behind is taken from a copy of the picture drawn so
-  //   far (everything but the vault), read where the bent ray lands.
-  // - The far skin and its cables are seen through the water, so they sit at
-  //   their apparent depth: 5 m / 1.33 square on, closer at a low angle.
-  // - Reflection by Fresnel's formulas for unpolarised light, rising steeply
-  //   toward grazing angles, and a glint of the Sun.
-  // The sunlight that lights the town has crossed the layer too: its colour is
-  // the mean over the vault of what gets through (sunTint), for everything in the air.
+  // ---------- the water shield: one optical model for every view (drum.json "shield") ----------
+  // The vault is two glass skins with clear water between them, and the floor has water tanks
+  // under it: the radiation shield. What that does to the picture comes from one piece of optics,
+  // the same for every view, worked out per pixel after the scene is drawn (waterPass):
+  // - The shield's water layers are described in the data ("shield.layers") as solids of
+  //   revolution round the drum's axis: an "arch" (the vault's layer: between two circles round the
+  //   arch's centre line, above the floor) and a "band" (the tanks under the floor). A round tube,
+  //   a torus cross-section, is an arch without the floor limit ("tube").
+  // - Each pixel's ray is rebuilt from the camera and the depth picture and followed through those
+  //   solids (sphere tracing on their exact distance functions): at every surface it crosses, Fresnel
+  //   reflection for unpolarised light at glass and water (two interfaces per skin), refraction into
+  //   and out of the water (index from the data; total internal reflection where it happens), and
+  //   Beer-Lambert absorption over the path it actually takes in the water (red 0.26, green 0.05,
+  //   blue 0.012 per metre). It ends where the picture has something solid, or goes on to space.
+  // - What it sees is read from the picture drawn so far, where the bent ray ends; what the skins
+  //   mirror is the cube picture of the surroundings (reflections) in the mirrored direction.
+  // So one layer, two layers (the far side of the town), grazing views from outside, the Sun, the
+  // Earth and the view down through the glass floor all come out of the same few lines, and the
+  // sunlight that lights the town is the same function run on the CPU (waterTraceJS).
+  const WATER_MAX_LAYERS = 4;
   const waterU = {
-    uGrab: { value: null }, uCam: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3(0, 0, 1) },
-    uSunCol: { value: new THREE.Color(1, 1, 1) }, uTown: { value: new THREE.Color(0.1, 0.1, 0.1) }, uFrame: { value: new THREE.Color(0.3, 0.3, 0.3) },
-    uEarth: { value: new THREE.Vector4(0, -1, 0, 0.9) }, uEarthCol: { value: new THREE.Color(0, 0, 0) },   // where the Earth is (and the cosine of its half angle), its mean colour
-    uArch: { value: new THREE.Vector4(100, 0, 200, -100) },     // arch radius, height of its centre above the floor, span, z of the first edge
-    uDrum: { value: new THREE.Vector4(671, 1, 0, 5) },          // floor radius, arches, hub radius (0: none), water thickness
-    uAbs: { value: new THREE.Vector3(0.26, 0.05, 0.012) }, uIor: { value: 1.33 }, uGlass: { value: 1.5 }, uGrid: { value: new THREE.Vector2(0.02, 0.002) },
-    uLit: { value: 1 }, uBackSkin: { value: 1 },
-    uFadeNear: fadeU.near, uFadeFar: fadeU.far,
+    tColor: { value: null }, tDepth: { value: null }, uEnv: { value: null }, uEnvOn: { value: 0 },
+    uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uViewProj: { value: new THREE.Matrix4() },
+    uSpin: { value: new THREE.Vector2(1, 0) },                   // cos, sin of the drum's turn: world = turn(drum)
+    uNL: { value: 0 }, uBound: { value: new THREE.Vector4(1e9, -1e9, 1e9, 0) },   // a cylinder round the axis (radius, z from, z to) that holds all the water
+    uLA: { value: [...Array(WATER_MAX_LAYERS)].map(() => new THREE.Vector4()) },   // arch: centre-line radius, (unused), inner radius, water thickness; band: inner, outer radius, z0, z1
+    uLB: { value: [...Array(WATER_MAX_LAYERS)].map(() => new THREE.Vector4()) },   // kind (0 arch, 1 band), smallest and largest distance from the axis, (unused)
+    uLC: { value: [...Array(WATER_MAX_LAYERS)].map(() => new THREE.Vector4()) },   // arch: z of the first arch's centre, arch spacing, number of arches
+    uAbs: { value: new THREE.Vector3(0.26, 0.05, 0.012) }, uIor: { value: 1.33 }, uGlass: { value: 1.5 }, uClipZ: { value: 1e9 },
+    uSunW: { value: new THREE.Vector3(0, 0, 1) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uLit: { value: 1 }, uReach: { value: 4000 },
+    uScreen: { value: 1 }, uExposure: { value: 1 }, uPixAng: { value: 0.001 },
+    uGrid2: { value: new THREE.Vector4(1686, 1.57, 20, 0.0545) },   // cables round the drum, half the arch's angle, panes up the arch, (unused)
+    uGrid3: { value: new THREE.Vector2(0.0545, 0.03) },              // half widths in metres: a cable, a cross joint
+    uCableIn: { value: new THREE.Color(0.02, 0.02, 0.02) }, uCableOut: { value: new THREE.Color(0.1, 0.1, 0.1) },
   };
-  const WATER_GLSL = `
-uniform vec3 uCam; uniform vec4 uArch, uDrum; uniform float uIor, uBackSkin;
-float archZc(float z) { return uArch.w + (floor(clamp((z - uArch.w) / uArch.z, 0.0, uDrum.y - 0.001)) + 0.5) * uArch.z; }
-// distance from the arch's centre line (a circle round the drum), and the direction away from it: the outward normal
-float archD(vec3 p) { return length(vec2(p.z - archZc(p.z), uDrum.x - length(p.xy) - uArch.y)); }
-vec3 archN(vec3 p) { float rho = length(p.xy); return normalize(vec3(-p.xy / rho * (uDrum.x - rho - uArch.y), p.z - archZc(p.z))); }
-`;
-  // The optics of one layer, the same text in the shader and (as layerT and slabT below) on the CPU:
-  // Fresnel reflection at each of the four surfaces (space or air, glass, water, glass, air), and
-  // Beer-Lambert absorption over the path the refracted ray has in the water. All numbers from "shield".
+  // The optics of one skin, the same text in the shader and on the CPU (fresnelJS, skinT below):
+  // Fresnel reflection for unpolarised light at the two interfaces of a skin (outside to glass, glass
+  // to water; the glass is 50 mm, so no path of its own), and Beer-Lambert in the water.
   const WATER_OPTICS = `
-uniform vec3 uAbs; uniform float uGlass;
+uniform vec3 uAbs; uniform float uGlass, uIor;
 float fresnel(float ci, float n1, float n2) {                  // unpolarised light, ci = cosine of the angle of incidence
   float s2 = (n1 / n2) * (n1 / n2) * (1.0 - ci * ci);
   if (s2 >= 1.0) return 1.0;
@@ -1488,219 +1490,610 @@ float fresnel(float ci, float n1, float n2) {                  // unpolarised li
 }
 // what gets through one skin: outside (index 1) to glass to water, met at cosine co on the outside
 float skinT(float co) { float cg = sqrt(1.0 - (1.0 - co * co) / (uGlass * uGlass)); return (1.0 - fresnel(co, 1.0, uGlass)) * (1.0 - fresnel(cg, uGlass, uIor)); }
-// one layer: in at cosine ci (outside), out at cosine ce (outside), with path metres of water between
-vec3 layerT(float ci, float ce, float path) { return exp(-uAbs * path) * skinT(ci) * skinT(ce); }
-// the same where the two skins are taken as parallel (the far vault, the sunlight): W metres thick
-vec3 slabT(float ci, float W) { return layerT(ci, ci, W / sqrt(1.0 - (1.0 - ci * ci) / (uIor * uIor))); }
+// a flat layer W metres thick, met at cosine ci: in, through, out (the reference case of the check)
+vec3 slabT(float ci, float W) { float cw = sqrt(1.0 - (1.0 - ci * ci) / (uIor * uIor)); return exp(-uAbs * W / cw) * skinT(ci) * skinT(ci); }
 `;
+  // The water layers and the ray through them, in the drum's own turning frame (z along the axis).
+  const WATER_TRACE = `
+uniform int uNL; uniform vec4 uLA[${WATER_MAX_LAYERS}], uLB[${WATER_MAX_LAYERS}], uLC[${WATER_MAX_LAYERS}], uBound; uniform float uClipZ;
+// signed distance to one layer's water (negative inside); exact for the arch's ring of water and the band
+float layerD(int i, vec3 p) {
+  vec4 A = uLA[i], B = uLB[i], C = uLC[i];
+  float rho = length(p.xy), s;
+  if (B.x < 0.5) {
+    float zc = C.x + clamp(floor((p.z - C.x) / C.y + 0.5), 0.0, C.z - 1.0) * C.y;
+    float q = length(vec2(rho - A.x, p.z - zc));
+    s = abs(q - A.z - 0.5 * A.w) - 0.5 * A.w;
+  } else {
+    s = max(max(A.x - rho, rho - A.y), max(A.z - p.z, p.z - A.w));
+  }
+  return max(max(s, max(rho - B.z, B.y - rho)), p.z - uClipZ);
+}
+bool inBand(int i, vec3 p) { vec4 A = uLA[i]; float rho = length(p.xy); return rho >= A.x && rho <= A.y && p.z >= A.z && p.z <= A.w && p.z <= uClipZ; }
+bool inLayer(int i, vec3 p) { return uLB[i].x < 0.5 ? layerD(i, p) < 0.0 : inBand(i, p); }
+vec3 waterN(int i, vec3 p) {                                   // outward normal of the surface of a layer the point is on
+  vec4 A = uLA[i], B = uLB[i], C = uLC[i];
+  float rho = max(length(p.xy), 1.0e-4), best; vec3 rad = vec3(p.xy / rho, 0.0), n;
+  if (B.x < 0.5) {                                               // the arch: away from the arch's centre line, or toward it
+    float zc = C.x + clamp(floor((p.z - C.x) / C.y + 0.5), 0.0, C.z - 1.0) * C.y;
+    vec2 m = vec2(rho - A.x, p.z - zc); float q = max(length(m), 1.0e-4), sh = q - A.z - 0.5 * A.w;
+    best = abs(sh) - 0.5 * A.w; n = sign(sh) * (rad * (m.x / q) + vec3(0.0, 0.0, m.y / q));
+  } else {                                                       // the band: its inner or outer cylinder, or an end
+    best = A.x - rho; n = -rad;
+    if (rho - A.y > best) { best = rho - A.y; n = rad; }
+    if (A.z - p.z > best) { best = A.z - p.z; n = vec3(0.0, 0.0, -1.0); }
+    if (p.z - A.w > best) { best = p.z - A.w; n = vec3(0.0, 0.0, 1.0); }
+  }
+  if (rho - B.z > best) { best = rho - B.z; n = rad; }          // the limits: the floor under the arch, the cutaway
+  if (B.y - rho > best) { best = B.y - rho; n = -rad; }
+  if (p.z - uClipZ > best) n = vec3(0.0, 0.0, 1.0);
+  return n;
+}
+// The surfaces are met exactly, not by sphere tracing (which took up to a hundred steps a pixel where a
+// ray runs nearly along a curved skin): an arch's skins are tori round the drum's axis (a quartic), the
+// floor under it and the tanks are cylinders, the ends planes.
+// real roots of x^4 + a x^3 + b x^2 + c x + d (Ferrari, through the resolvent cubic); returns how many
+int quartic(float a, float b, float c, float d, out vec4 x) {
+  x = vec4(1.0e9);
+  float a2 = a * a, p = b - 0.375 * a2, q = c - 0.5 * a * b + 0.125 * a2 * a, r = d - 0.25 * a * c + 0.0625 * a2 * b - 0.01171875 * a2 * a2;
+  float sh = -0.25 * a; int n = 0;
+  // the resolvent m^3 + p m^2 + (p^2/4 - r) m - q^2/8 = 0: its largest root
+  float A = p, B = 0.25 * p * p - r, C = -0.125 * q * q;
+  float Q = (A * A - 3.0 * B) / 9.0, R3 = (2.0 * A * A * A - 9.0 * A * B + 27.0 * C) / 54.0, m;
+  if (R3 * R3 < Q * Q * Q) { float th = acos(clamp(R3 / sqrt(Q * Q * Q), -1.0, 1.0)); m = -2.0 * sqrt(Q) * cos(th / 3.0) - A / 3.0;
+    m = max(m, max(-2.0 * sqrt(Q) * cos((th + 6.2831853) / 3.0) - A / 3.0, -2.0 * sqrt(Q) * cos((th - 6.2831853) / 3.0) - A / 3.0)); }
+  else { float E = -sign(R3) * pow(abs(R3) + sqrt(R3 * R3 - Q * Q * Q), 1.0 / 3.0); m = E + (E != 0.0 ? Q / E : 0.0) - A / 3.0; }
+  if (m <= 1.0e-6) {                                             // q is (nearly) nothing (a ray square across the arch's middle): a quadratic in y^2
+    float dd = p * p - 4.0 * r; if (dd < 0.0) return 0;
+    float z1 = 0.5 * (-p + sqrt(dd)), z2 = 0.5 * (-p - sqrt(dd));
+    if (z1 >= 0.0) { x[n++] = sqrt(z1) + sh; x[n++] = -sqrt(z1) + sh; }
+    if (z2 >= 0.0) { x[n++] = sqrt(z2) + sh; x[n++] = -sqrt(z2) + sh; }
+    return n;
+  }
+  float s2 = sqrt(2.0 * m), h = q / (2.0 * s2);
+  float d1 = 2.0 * m - 4.0 * (0.5 * p + m - h), d2 = 2.0 * m - 4.0 * (0.5 * p + m + h);
+  if (d1 >= 0.0) { x[n++] = 0.5 * (-s2 + sqrt(d1)) + sh; x[n++] = 0.5 * (-s2 - sqrt(d1)) + sh; }
+  if (d2 >= 0.0) { x[n++] = 0.5 * (s2 + sqrt(d2)) + sh; x[n++] = 0.5 * (s2 - sqrt(d2)) + sh; }
+  return n;
+}
+// where the ray o + t d meets the torus round the axis (centre line radius rc at height zc, tube radius a):
+// solved in units of rc from the point of the ray nearest the axis's middle, then polished on the true distance
+int torusHits(vec3 o, vec3 d, float rc, float zc, float a, out vec4 ts) {
+  vec3 c = vec3(0.0, 0.0, zc); float t0 = dot(c - o, d); vec3 oo = (o + d * t0 - c) / rc; float aa = a / rc;
+  float B = 2.0 * dot(oo, d), C = dot(oo, oo) + 1.0 - aa * aa, k = 4.0, dxy = dot(d.xy, d.xy), oxy = dot(oo.xy, d.xy), cxy = dot(oo.xy, oo.xy);
+  int n = quartic(2.0 * B, B * B + 2.0 * C - k * dxy, 2.0 * B * C - 2.0 * k * oxy, C * C - k * cxy, ts);
+  for (int i = 0; i < 4; i++) {
+    if (i >= n) break;
+    float t = ts[i] * rc + t0;
+    for (int j = 0; j < 2; j++) {                                // Newton on the distance to the tube's surface
+      vec3 q = o + d * t; float rho = max(length(q.xy), 1.0e-6); vec2 m = vec2(rho - rc, q.z - zc); float L = max(length(m), 1.0e-6);
+      float g = (m.x * dot(q.xy, d.xy) / rho + m.y * d.z) / L;
+      if (abs(g) > 1.0e-4) t -= (L - a) / g;
+    }
+    ts[i] = t;
+  }
+  return n;
+}
+// the nearest place ahead (within lim) where the ray goes into or out of some layer, and which layer
+int nextSurface(vec3 p, vec3 d, float lim, out float tn) {
+  tn = lim; int ln = -1;
+  float a = dot(d.xy, d.xy), b = dot(p.xy, d.xy), c0 = dot(p.xy, p.xy);
+  for (int i = 0; i < ${WATER_MAX_LAYERS}; i++) {
+    if (i >= uNL) break;
+    vec4 A = uLA[i], Bq = uLB[i], C = uLC[i];
+    float t[16]; for (int k = 0; k < 16; k++) t[k] = -1.0;
+    float cyl0 = Bq.x < 0.5 ? Bq.z : A.x, cyl1 = Bq.x < 0.5 ? Bq.y : A.y;   // an arch's floor limit; a band's two cylinders
+    for (int k = 0; k < 2; k++) { float r = k == 0 ? cyl0 : cyl1, disc = b * b - a * (c0 - r * r);
+      if (a > 1.0e-9 && disc >= 0.0 && r > 0.0) { float q = sqrt(disc); t[2 * k] = (-b - q) / a; t[2 * k + 1] = (-b + q) / a; } }
+    if (abs(d.z) > 1.0e-9) { t[4] = (uClipZ - p.z) / d.z; if (Bq.x > 0.5) { t[5] = (A.z - p.z) / d.z; t[6] = (A.w - p.z) / d.z; } }
+    if (Bq.x < 0.5) {
+      // the arch nearest along the drum where the ray is (and the next ones), each with its two skins
+      for (int k = 0; k < 4; k++) {
+        if (float(k) >= C.z) break;
+        vec4 r1 = vec4(-1.0), r2; float zc = C.x + float(k) * C.y;
+        int n2 = torusHits(p, d, A.x, zc, A.z + A.w, r2), n1 = 0;   // the inner skin only if the outer one is met (it lies inside it)
+        if (n2 > 0) n1 = torusHits(p, d, A.x, zc, A.z, r1);
+        if (k == 0) { for (int j = 0; j < 4; j++) { if (j < n1) t[7 + j] = r1[j]; } for (int j = 0; j < 4; j++) { if (j < n2) t[11 + j] = r2[j]; } }
+        else for (int j = 0; j < 4; j++) {                       // further arches: keep only what is nearer than found so far
+          if (j < n1 && r1[j] > 1.0e-3 && r1[j] < tn && inLayer(i, p + d * (r1[j] - 1.0e-3)) != inLayer(i, p + d * (r1[j] + 1.0e-3))) { tn = r1[j]; ln = i; }
+          if (j < n2 && r2[j] > 1.0e-3 && r2[j] < tn && inLayer(i, p + d * (r2[j] - 1.0e-3)) != inLayer(i, p + d * (r2[j] + 1.0e-3))) { tn = r2[j]; ln = i; }
+        }
+      }
+    }
+    for (int k = 0; k < 16; k++) if (t[k] > 1.0e-3 && t[k] < tn && inLayer(i, p + d * (t[k] - 1.0e-3)) != inLayer(i, p + d * (t[k] + 1.0e-3))) { tn = t[k]; ln = i; }
+  }
+  return ln;
+}
+// The skins crossed are noted too (up to 4: where, what had got through before it, and which skin: 0 the
+// arch's inner, 1 its outer, 2 a tank's), for the cables on them.
+float skinOf(int i, vec3 p) {
+  vec4 A = uLA[i], C = uLC[i];
+  if (uLB[i].x > 0.5) return 2.0;
+  float zc = C.x + clamp(floor((p.z - C.x) / C.y + 0.5), 0.0, C.z - 1.0) * C.y;
+  return length(vec2(length(p.xy) - A.x, p.z - zc)) < A.z + 0.5 * A.w ? 0.0 : 1.0;
+}
+// Follow a ray from o along d for tEnd metres (path length): T is what gets through, Rk the share mirrored
+// back toward the viewer at the first surface (in the direction Rdir), Rw at the later ones; p and d come
+// back as where the bent ray ends and where it then points.
+// (with each skin: the path so far, and the ray's slant to the skin and to its two grid directions, for
+// how much of the skin one pixel covers)
+vec4 slant(vec3 p, vec3 d, vec3 n, float tr) {
+  vec3 ea = normalize(vec3(-p.y, p.x, 0.0)), eb = normalize(cross(n, ea));
+  return vec4(tr, max(abs(dot(d, n)), 0.02), dot(d, ea), dot(d, eb));
+}
+void waterTrace(vec3 o, inout vec3 d, float tEnd, out vec3 T, out vec3 Rw, out vec3 p, out float nIn, out vec3 Rdir, out vec3 Rk,
+                out vec4 cP[4], out vec3 cT[4], out vec4 cF[4], out int nC) {
+  T = vec3(1.0); Rw = vec3(0.0); Rk = vec3(0.0); Rdir = d; p = o; nIn = 0.0; nC = 0;
+  for (int k = 0; k < 4; k++) { cP[k] = vec4(0.0, 0.0, 0.0, -1.0); cT[k] = vec3(0.0); cF[k] = vec4(0.0); }
+  if (uNL == 0) { p = o + d * tEnd; return; }
+  { // the water all lies within a cylinder round the axis between two ends: a ray that misses that before its
+    // end (most of the picture from outside: the hull, space) has nothing more to do
+    float a = dot(d.xy, d.xy), b = dot(o.xy, d.xy), c = dot(o.xy, o.xy) - uBound.x * uBound.x, disc = b * b - a * c;
+    float t0 = 0.0, t1 = tEnd;
+    if (a > 1.0e-9) { if (disc < 0.0) { p = o + d * tEnd; return; } float q = sqrt(disc); t0 = max(t0, (-b - q) / a); t1 = min(t1, (-b + q) / a); }
+    else if (c > 0.0) { p = o + d * tEnd; return; }
+    if (abs(d.z) > 1.0e-9) { float za = (uBound.y - o.z) / d.z, zb = (uBound.z - o.z) / d.z; t0 = max(t0, min(za, zb)); t1 = min(t1, max(za, zb)); }
+    else if (o.z < uBound.y || o.z > uBound.z) { p = o + d * tEnd; return; }
+    if (t0 > t1 - 0.25) { p = o + d * tEnd; return; }
+  }
+  float tr = 0.0; int cur = -1;                                  // cur: the layer the ray is in (-1: none)
+  for (int i = 0; i < ${WATER_MAX_LAYERS}; i++) { if (i >= uNL) break; if (inLayer(i, p)) cur = i; }
+  for (int i = 0; i < 10; i++) {
+    float rem = tEnd - tr;
+    if (rem <= 0.0) break;
+    float tn; int ev = nextSurface(p, d, rem, tn);
+    if (cur >= 0) T *= exp(-uAbs * tn);
+    p += d * tn; tr += tn;
+    if (ev < 0) break;
+    vec3 n = waterN(ev, p);                                      // out of the water
+    if (cur < 0) {                                               // into the water
+      if (tEnd - tr < 0.25) { p += d * (tEnd - tr); tr = tEnd; break; }   // the solid thing seen is the surface itself
+      float ci = max(1.0e-3, -dot(d, n)), t = skinT(ci);
+      if (nC < 4) { cP[nC] = vec4(p, skinOf(ev, p)); cT[nC] = T; cF[nC] = slant(p, d, n, tr); nC++; }
+      if (nIn < 0.5) { Rdir = reflect(d, n); Rk = T * (1.0 - t); } else Rw += T * (1.0 - t);
+      T *= t; d = refract(d, n, 1.0 / uIor); cur = ev; nIn += 1.0;
+    } else {                                                     // out of it
+      vec3 e = refract(d, -n, uIor);
+      if (dot(e, e) < 0.5) d = reflect(d, -n);                  // held in the water: mirrored inside
+      else { float ce = max(1.0e-3, dot(e, n));
+        if (nC < 4) { cP[nC] = vec4(p, skinOf(ev, p)); cT[nC] = T; cF[nC] = slant(p, e, n, tr); nC++; }
+        Rw += T * (1.0 - skinT(ce)); T *= skinT(ce); d = e; cur = -1; }
+    }
+    p += d * 0.002; tr += 0.002;
+  }
+}
+`;
+  // the full-screen pass: the picture (bg, then the scene) and its depth in, the finished picture out
+  const waterPassMat = new THREE.ShaderMaterial({
+    uniforms: waterU, depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D tColor, tDepth; uniform samplerCube uEnv; uniform float uEnvOn, uLit, uReach, uScreen, uExposure, uPixAng;
+uniform mat4 uProjInv, uCamWorld, uViewProj; uniform vec2 uSpin; uniform vec3 uSunW, uSunCol;
+varying vec2 vUv;
+${WATER_OPTICS}${WATER_TRACE}
+vec3 toDrum(vec3 v) { return vec3(uSpin.x * v.x + uSpin.y * v.y, -uSpin.y * v.x + uSpin.x * v.y, v.z); }
+vec3 toWorld(vec3 v) { return vec3(uSpin.x * v.x - uSpin.y * v.y, uSpin.y * v.x + uSpin.x * v.y, v.z); }
+uniform vec4 uGrid2; uniform vec2 uGrid3; uniform vec3 uCableIn, uCableOut;
+// the share of a pixel covered by lines of half width hw (in grid units) at every whole grid coordinate,
+// each axis exact while a pixel spans less than half a spacing, its mean when it spans more
+float cableCover(vec2 g, vec2 hw, vec2 fw) {
+  fw = max(fw, vec2(1.0e-5)); vec2 f = abs(fract(g + 0.5) - 0.5);
+  vec2 exact = max(vec2(0.0), min(f + 0.5 * fw, hw) - max(f - 0.5 * fw, -hw)) / fw;   // the pixel's box over the line
+  vec2 c = mix(exact, 2.0 * hw, smoothstep(0.25, 0.5, fw));
+  return 1.0 - (1.0 - c.x) * (1.0 - c.y);
+}
+vec2 uvOf(vec4 c) { return c.w > 0.0 ? clamp(c.xy / c.w * 0.5 + 0.5, 0.0005, 0.9995) : vUv; }
+// the picture is drawn in linear light; the screen gets it through the ACES film curve (three.js's own fit) and sRGB
+vec3 acesFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537, b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
+vec3 aces(vec3 c) {
+  c = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777)) * (c * uExposure / 0.6);
+  return clamp(mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602)) * acesFit(c), 0.0, 1.0);
+}
+vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+// Edges smoothed on the picture itself (FXAA, the short form): where the brightness changes across a pixel,
+// it is blended along the edge. Brightness for finding edges is taken after a soft curve (the picture is HDR).
+vec3 sceneAA(vec2 uv) {
+  vec2 px = 1.0 / vec2(textureSize(tColor, 0));
+  vec3 cM = texture2D(tColor, uv).rgb, cNW = texture2D(tColor, uv + vec2(-1.0, -1.0) * px).rgb, cNE = texture2D(tColor, uv + vec2(1.0, -1.0) * px).rgb;
+  vec3 cSW = texture2D(tColor, uv + vec2(-1.0, 1.0) * px).rgb, cSE = texture2D(tColor, uv + vec2(1.0, 1.0) * px).rgb;
+  vec3 W = vec3(0.299, 0.587, 0.114);
+  float lM = dot(cM / (1.0 + cM), W), lNW = dot(cNW / (1.0 + cNW), W), lNE = dot(cNE / (1.0 + cNE), W), lSW = dot(cSW / (1.0 + cSW), W), lSE = dot(cSE / (1.0 + cSE), W);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(0.0312, lMax * 0.125)) return cM;       // no edge here
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+  float red = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0), rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + red);
+  dir = clamp(dir * rcp, -8.0, 8.0) * px;
+  vec3 a = 0.5 * (texture2D(tColor, uv - dir / 6.0).rgb + texture2D(tColor, uv + dir / 6.0).rgb);
+  vec3 b = 0.5 * a + 0.25 * (texture2D(tColor, uv - 0.5 * dir).rgb + texture2D(tColor, uv + 0.5 * dir).rgb);
+  float lB = dot(b / (1.0 + b), W);
+  return (lB < lMin || lB > lMax) ? a : b;
+}
+void main() {
+  vec3 col = sceneAA(vUv);
+  if (uNL > 0) {
+    float z = texture2D(tDepth, vUv).x;
+    bool sky = z >= 0.999999;
+    vec4 vp = uProjInv * vec4(vUv * 2.0 - 1.0, sky ? 1.0 : z * 2.0 - 1.0, 1.0);
+    vec3 v = vp.xyz / vp.w, dv = normalize(v);
+    vec3 oW = uCamWorld[3].xyz, dW = normalize(mat3(uCamWorld) * dv);
+    float tEnd = sky ? uReach : length(v);
+    vec3 o = toDrum(oW), d = toDrum(dW), T, Rw, p, Rd, Rk; float nIn; vec4 cP[4], cF[4]; vec3 cT[4]; int nC;
+    waterTrace(o, d, tEnd, T, Rw, p, nIn, Rd, Rk, cP, cT, cF, nC);
+    if (nIn > 0.5) {
+      vec2 uv = sky ? uvOf(uViewProj * vec4(toWorld(d), 0.0)) : uvOf(uViewProj * vec4(toWorld(p), 1.0));
+      col = texture2D(tColor, uv).rgb * T;
+      if (sky) {                                                 // the Sun: the picture holds it only as its sprite, but its core is
+        float sd = max(0.0, dot(toWorld(d), uSunW));             // far brighter, so after the water it is still white with an aqua glare
+        col += uSunCol * T * uLit * (400.0 * smoothstep(0.999975, 0.999992, sd) + 6.0 * pow(sd, 4000.0) + 1.2 * pow(sd, 400.0) + 0.3 * pow(sd, 40.0));
+      }
+      // the cables on the skins crossed, farthest first: each hides what is behind it by the share of the pixel
+      // it covers, worked out from its true width and the pixel's footprint on the skin (a pixel seen at a slant
+      // covers more of the skin across the slant), where a pixel holds several, their mean share
+      for (int k = 3; k >= 0; k--) {
+        if (k >= nC || cP[k].w > 1.5) continue;
+        vec3 q = cP[k].xyz; float rho = length(q.xy);
+        float zc = uLC[0].x + clamp(floor((q.z - uLC[0].x) / uLC[0].y + 0.5), 0.0, uLC[0].z - 1.0) * uLC[0].y;
+        float rs = uLA[0].z + (cP[k].w > 0.5 ? uLA[0].w : 0.0);
+        vec2 sp = vec2(6.2831853 * rho / uGrid2.x, rs * 2.0 * uGrid2.y / uGrid2.z);   // the spacings in metres
+        vec2 g = vec2(atan(q.y, q.x) / 6.2831853 * uGrid2.x, (atan(q.z - zc, uLA[0].x - rho) + uGrid2.y) / (2.0 * uGrid2.y) * uGrid2.z);
+        vec4 F = cF[k]; float foot = F.x * uPixAng;
+        vec2 fw = foot * sqrt(1.0 + (F.zw / F.y) * (F.zw / F.y)) / sp;
+        col = mix(col, (cP[k].w > 0.5 ? uCableOut : uCableIn) * cT[k], cableCover(g, uGrid3 / sp, fw));
+      }
+      if (uEnvOn > 0.5) {                                        // what the skins mirror: the surroundings, and the Sun's glint
+        vec3 rw = toWorld(Rd), env = textureCube(uEnv, rw).rgb;
+        float g = 14.0 * uLit * smoothstep(0.9990, 0.99988, dot(rw, uSunW));
+        col += Rk * (env + uSunCol * g) + Rw * env * 0.5;
+      }
+    }
+  }
+  gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(col)) : col, 1.0);
+}`,
+  });
+  // the same pass for a face of the reflections' cube: linear light out, nothing mirrored (it is the mirror)
+  const waterEnvMat = waterPassMat.clone();
+  waterEnvMat.uniforms = { ...waterU, tColor: { value: null }, tDepth: { value: null }, uEnvOn: { value: 0 }, uScreen: { value: 0 }, uPixAng: { value: 0.03 },
+    uEnv: { value: null },                       // (never the cube it draws into: a texture read while drawn to draws nothing)
+    uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uViewProj: { value: new THREE.Matrix4() } };
+  const waterQuad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), waterPassMat);
+  waterQuad.frustumCulled = false;
+  const waterScene = new THREE.Scene(); waterScene.add(waterQuad);
+  const waterCam = new THREE.Camera();
+  // the picture is drawn into this (with its depth), then the pass draws it to the screen
+  // (one target per picture size, the last three kept: walking draws a smaller picture, and making a new
+  // 5 million pixel target each time Walk was left cost a frame of 170 ms at 2880 x 1800)
+  const sceneRTs = [];
+  const _rtSize = new THREE.Vector2();
+  function sceneTarget() {
+    renderer.getDrawingBufferSize(_rtSize);
+    // (not multisampled: 4x on a half-float target cost this laptop's graphics 5 ms walking and halved the
+    // frame rate at 2880 x 1800; the pass smooths the edges instead, see sceneAA)
+    let k = sceneRTs.findIndex(t => t.width === _rtSize.x && t.height === _rtSize.y);
+    if (k < 0) {
+      sceneRTs.unshift(new THREE.WebGLRenderTarget(_rtSize.x, _rtSize.y, { type: THREE.HalfFloatType,
+        depthTexture: new THREE.DepthTexture(_rtSize.x, _rtSize.y, THREE.UnsignedIntType) }));
+      if (sceneRTs.length > 3) { const old = sceneRTs.pop(); old.depthTexture.dispose(); old.dispose(); }
+    } else if (k > 0) sceneRTs.unshift(sceneRTs.splice(k, 1)[0]);
+    return sceneRTs[0];
+  }
+  const _vp = new THREE.Matrix4();
+  function setPassCamera(u, cam, heightPx) {     // the matrices of the camera the picture was drawn with
+    cam.updateMatrixWorld();
+    u.uPixAng.value = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / heightPx;   // one pixel's angle
+    u.uProjInv.value.copy(cam.projectionMatrixInverse);
+    u.uCamWorld.value.copy(cam.matrixWorld);
+    u.uViewProj.value.multiplyMatrices(cam.projectionMatrix, _vp.copy(cam.matrixWorld).invert());
+  }
+  // draw the frame: the background and the scene into the target, then the pass to the screen
+  function drawFrame() {
+    const rt = sceneTarget();
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(bg, bgCamera);
+    renderer.clearDepth();
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    waterU.tColor.value = rt.texture; waterU.tDepth.value = rt.depthTexture;
+    setPassCamera(waterU, camera, rt.height);
+    waterQuad.material = waterPassMat;
+    renderer.render(waterScene, waterCam);
+  }
+  // one face of the reflections' cube: drawn into a small target, then through the water into the face
+  let envTmp = null;
+  function envFaceThroughWater(cube, face, bgCam, nearCam) {
+    if (!envTmp) envTmp = new THREE.WebGLRenderTarget(cube.width, cube.width, { type: THREE.HalfFloatType,
+      depthTexture: new THREE.DepthTexture(cube.width, cube.width, THREE.UnsignedIntType) });
+    renderer.setRenderTarget(envTmp);
+    renderer.clear();
+    renderer.render(bg, bgCam);
+    renderer.clearDepth();
+    renderer.render(scene, nearCam);
+    const u = waterEnvMat.uniforms;
+    u.tColor.value = envTmp.texture; u.tDepth.value = envTmp.depthTexture;
+    setPassCamera(u, nearCam, envTmp.height);
+    waterQuad.material = waterEnvMat;
+    renderer.setRenderTarget(cube, face);
+    renderer.render(waterScene, waterCam);
+    waterQuad.material = waterPassMat;
+  }
+
+  // ---- the same optics on the CPU: the sunlight in the town, and the check against a reference ----
   const fresnelJS = (ci, n1, n2) => { const s2 = (n1 / n2) ** 2 * (1 - ci * ci); if (s2 >= 1) return 1;
     const ct = Math.sqrt(1 - s2), rs = (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct), rp = (n1 * ct - n2 * ci) / (n1 * ct + n2 * ci); return 0.5 * (rs * rs + rp * rp); };
   const skinT = (co, ior, glass) => (1 - fresnelJS(co, 1, glass)) * (1 - fresnelJS(Math.sqrt(1 - (1 - co * co) / (glass * glass)), glass, ior));
   const slabT = (ci, W, abs, ior, glass) => { const path = W / Math.sqrt(1 - (1 - ci * ci) / (ior * ior)), t = skinT(ci, ior, glass) ** 2; return abs.map(a => Math.exp(-a * path) * t); };
-  // the far skin (and its cables) as seen through the water: moved to the apparent depth, in the drum's own frame
-  const WATER_APPARENT = `
-  vec3 wN = archN(wP), wTo = uCam - wP;
-  float wSide = sign(dot(wTo, wN));
-  float wBack = step(0.0, -wSide * uSkin);                    // 1: this skin is the far one of its layer, seen through the water
-  float wHidden = wBack * step(0.5, abs(uSkin - uBackSkin));  // ...of a layer that is behind the one in front of the camera: not drawn
-  float wC = abs(dot(normalize(wTo), wN)), wCr = sqrt(1.0 - (1.0 - wC * wC) / (uIor * uIor));
-  wP += wN * wSide * min(uDrum.w * (1.0 - wC / (uIor * wCr)), uDrum.w - 0.6) * wBack;`;
-  function throughWater(m, skin) {              // a standard material on one skin (the cables); skin -1: town side, +1: axis side
-    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
-    m.onBeforeCompile = (sh, r) => {
-      prev.call(m, sh, r);
-      Object.assign(sh.uniforms, { uCam: waterU.uCam, uArch: waterU.uArch, uDrum: waterU.uDrum, uIor: waterU.uIor, uBackSkin: waterU.uBackSkin, uSkin: { value: skin } });
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uSkin;' + WATER_GLSL)
-        .replace('#include <project_vertex>', `#ifdef USE_INSTANCING
-  vec3 wP = (instanceMatrix * vec4(transformed, 1.0)).xyz;${WATER_APPARENT}
-#else
-  vec3 wP = transformed;                                      // a single part in a tug's arm
-#endif
-  vec4 mvPosition = modelViewMatrix * vec4(wP, 1.0);
-  gl_Position = projectionMatrix * mvPosition;`);
-    };
-    m.customProgramCacheKey = () => key.call(m) + '+water' + skin;
-    return m;
+  // the layers as plain numbers (what the shader gets in uLA, uLB, uLC)
+  const waterLayers = [];
+  function layerDJS(L, x, y, z) {
+    const rho = Math.hypot(x, y);
+    let s;
+    if (L.kind === 0) {
+      const zc = L.z0 + Math.min(L.count - 1, Math.max(0, Math.floor((z - L.z0) / L.span + 0.5))) * L.span;
+      s = Math.abs(Math.hypot(rho - L.rc, z - zc) - L.r - 0.5 * L.w) - 0.5 * L.w;
+    } else s = Math.max(L.a - rho, rho - L.b, L.za - z, z - L.zb);
+    return Math.max(s, rho - L.rhoMax, L.rhoMin - rho, z - waterU.uClipZ.value);
   }
-  function skinMat(skin) {                      // the glass of one skin: its frames, and (as the far skin) the view through the water
-    const m = new THREE.ShaderMaterial({
-      uniforms: { ...waterU, uSkin: { value: skin } },
-      transparent: true, depthWrite: true, side: THREE.DoubleSide, toneMapped: false, clipping: true,
-      vertexShader: `uniform float uSkin;${WATER_GLSL}
-varying vec3 vP; varying vec2 vUv; varying float vBack, vDist;
-#include <clipping_planes_pars_vertex>
-void main() {
-  vUv = uv;
-  vec3 wP = (instanceMatrix * vec4(position, 1.0)).xyz;${WATER_APPARENT}
-  vP = wP; vBack = wBack;
-  vec4 mvPosition = modelViewMatrix * vec4(wP, 1.0);
-  vDist = -mvPosition.z;
-  gl_Position = wHidden > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;
-  #include <clipping_planes_vertex>
-}`,
-      fragmentShader: `uniform mat4 projectionMatrix, modelViewMatrix;
-uniform sampler2D uGrab; uniform vec3 uSun, uSunCol, uTown, uFrame, uEarthCol; uniform vec4 uEarth; uniform vec2 uGrid; uniform float uSkin, uLit, uFadeNear, uFadeFar;${WATER_GLSL}
-float off0(float x) { return abs(x) < 0.04 ? (x < 0.0 ? -0.04 : 0.04) : x; }     // keeps a grazing ray from dividing by nothing
-varying vec3 vP; varying vec2 vUv; varying float vBack, vDist;
-${WATER_OPTICS}
-vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
-vec3 toScreen(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-#include <clipping_planes_pars_fragment>
-void main() {
-  #include <clipping_planes_fragment>
-  // The grid at its true size: a 109 mm cable along each long edge of a pane (the panes are 2.5 m wide, so
-  // the cables hide 4.4 % of the view) and a 60 mm joint across every 16 m. How much of each pixel they
-  // cover is worked out exactly, so far away they are a faint even veil instead of a flickering pattern.
-  vec2 fw = min(fwidth(vUv), vec2(1.0)), hw = uGrid;
-  vec2 cv = clamp((hw - (vUv - 0.5 * fw)) / fw, 0.0, 1.0) + clamp(((vUv + 0.5 * fw) - (1.0 - hw)) / fw, 0.0, 1.0);
-  float line = min(1.0, cv.x + cv.y);
-  // lit by the town's own dim light on the town side, by sunlight (no colour of its own) on the side toward space
-  vec3 lineCol = vec3(0.16, 0.17, 0.19) * ((vBack > 0.5) == (uSkin > 0.0) ? uFrame : vec3(0.04 + 0.22 * uLit));
-  if (vBack < 0.5) {                                            // the near skin: only its frames, the glass is clear
-    if (line < 0.02) discard;
-    gl_FragColor = vec4(toScreen(lineCol), line);
-    return;
+  const inBandJS = (L, p) => { const rho = Math.hypot(p[0], p[1]); return rho >= L.a && rho <= L.b && p[2] >= L.za && p[2] <= L.zb && p[2] <= waterU.uClipZ.value; };
+  const inLayerJS = (L, p) => L.kind === 0 ? layerDJS(L, p[0], p[1], p[2]) < 0 : inBandJS(L, p);
+  function quarticJS(a, b, c, d) {               // the same Ferrari as quartic() in the shader
+    const a2 = a * a, p = b - 0.375 * a2, q = c - 0.5 * a * b + 0.125 * a2 * a, r = d - 0.25 * a * c + 0.0625 * a2 * b - 0.01171875 * a2 * a2, sh = -0.25 * a, x = [];
+    const A = p, B = 0.25 * p * p - r, C = -0.125 * q * q, Q = (A * A - 3 * B) / 9, R3 = (2 * A * A * A - 9 * A * B + 27 * C) / 54;
+    let m;
+    if (R3 * R3 < Q * Q * Q) { const th = Math.acos(Math.max(-1, Math.min(1, R3 / Math.sqrt(Q * Q * Q)))), sq = Math.sqrt(Q);
+      m = Math.max(...[th, th + 2 * P, th - 2 * P].map(u => -2 * sq * Math.cos(u / 3) - A / 3)); }
+    else { const E = -Math.sign(R3) * Math.cbrt(Math.abs(R3) + Math.sqrt(R3 * R3 - Q * Q * Q)); m = E + (E !== 0 ? Q / E : 0) - A / 3; }
+    if (m <= 1e-6) {
+      const dd = p * p - 4 * r; if (dd < 0) return x;
+      for (const z of [0.5 * (-p + Math.sqrt(dd)), 0.5 * (-p - Math.sqrt(dd))]) if (z >= 0) x.push(Math.sqrt(z) + sh, -Math.sqrt(z) + sh);
+      return x;
+    }
+    const s2 = Math.sqrt(2 * m), h = q / (2 * s2), d1 = 2 * m - 4 * (0.5 * p + m - h), d2 = 2 * m - 4 * (0.5 * p + m + h);
+    if (d1 >= 0) x.push(0.5 * (-s2 + Math.sqrt(d1)) + sh, 0.5 * (-s2 - Math.sqrt(d1)) + sh);
+    if (d2 >= 0) x.push(0.5 * (s2 + Math.sqrt(d2)) + sh, 0.5 * (s2 - Math.sqrt(d2)) + sh);
+    return x;
   }
-  // the far skin: this pixel's ray through the water layer
-  vec3 V = normalize(vP - uCam);
-  float W = uDrum.w, inner = uArch.x, rNear = uSkin > 0.0 ? inner : inner + W, rFar = uSkin > 0.0 ? inner + W : inner;
-  vec3 Pf = vP;                                                 // where the ray meets the near skin
-  for (int i = 0; i < 2; i++) Pf -= V * ((archD(Pf) - rNear) / off0(dot(V, archN(Pf))));
-  vec3 N1 = archN(Pf); N1 *= -sign(dot(V, N1));
-  float ci = dot(-V, N1);
-  vec3 Wd = refract(V, N1, 1.0 / uIor);
-  vec3 P2 = Pf + Wd * (W / max(0.05, dot(Wd, -N1)));
-  P2 -= Wd * ((archD(P2) - rFar) / off0(dot(Wd, archN(P2))));
-  vec3 N2 = archN(P2); N2 *= -sign(dot(Wd, N2));
-  vec3 E = refract(Wd, N2, uIor);
-  bool held = dot(E, E) < 0.5;                                   // held in the water: nothing gets out here
-  if (held) E = reflect(Wd, N2);
-  float ce = held ? 0.0 : dot(-E, N2);                           // the cosine it leaves at, outside
-  vec3 T1 = held ? vec3(0.0) : layerT(ci, ce, length(P2 - Pf)), T = T1;
-  float thru = held ? 0.0 : skinT(ci) * skinT(ce);               // what is not let through is mirrored
-  // where the ray goes on to: the floor (the far side of the drum, or the town just below)
-  float a = dot(E.xy, E.xy), b = dot(P2.xy, E.xy), c = dot(P2.xy, P2.xy) - uDrum.x * uDrum.x, D = 1.0e5;
-  bool toSky = uSkin > 0.0;                                     // the ray leaves the drum: space, the Earth, the Sun
-  float farGlint = 0.0;
-  if (a > 1.0e-6) {
-    float s = (-b + sqrt(max(0.0, b * b - a * c))) / a, zf = P2.z + E.z * s;
-    if (uSkin < 0.0) D = s;                                     // seen from the axis side: the town under this vault
-    else if (zf > uArch.w && zf < uArch.w + uArch.z * uDrum.y) {   // seen from the town: across the drum, through the vault there
-      float ch = dot(P2.xy, P2.xy) - uDrum.z * uDrum.z, dh = b * b - a * ch;
-      toSky = false;
-      if (uDrum.z > 0.0 && dh > 0.0 && -b - sqrt(dh) > 0.0) D = (-b - sqrt(dh)) / a;      // the hub is in the way
-      else {
-        for (int i = 0; i < 3; i++) { vec3 q = P2 + E * s; s -= (archD(q) - inner - 0.5 * W) / off0(dot(E, archN(q))); }
-        vec3 q = P2 + E * s;
-        float c2 = abs(dot(E, archN(q))), t2 = skinT(c2);
-        T *= slabT(c2, W);
-        D = s;
-        vec3 nq = archN(q);                                       // the far vault's outer face mirrors the Sun toward us
-        farGlint = (1.0 - t2) * smoothstep(0.9990, 0.99988, dot(reflect(E, nq * -sign(dot(E, nq))), uSun));
+  function torusHitsJS(o, d, rc, zc, a) {
+    const c = [0, 0, zc], t0 = dot3(c.map((v, i) => v - o[i]), d), oo = [0, 1, 2].map(i => (o[i] + d[i] * t0 - c[i]) / rc), aa = a / rc;
+    const B = 2 * dot3(oo, d), C = dot3(oo, oo) + 1 - aa * aa, dxy = d[0] * d[0] + d[1] * d[1], oxy = oo[0] * d[0] + oo[1] * d[1], cxy = oo[0] * oo[0] + oo[1] * oo[1];
+    return quarticJS(2 * B, B * B + 2 * C - 4 * dxy, 2 * B * C - 8 * oxy, C * C - 4 * cxy).map(u => {
+      let t = u * rc + t0;
+      for (let j = 0; j < 2; j++) {
+        const q = o.map((v, i) => v + d[i] * t), rho = Math.max(Math.hypot(q[0], q[1]), 1e-6), mx = rho - rc, mz = q[2] - zc, L = Math.max(Math.hypot(mx, mz), 1e-6);
+        const g = (mx * (q[0] * d[0] + q[1] * d[1]) / rho + mz * d[2]) / L;
+        if (Math.abs(g) > 1e-4) t -= (L - a) / g;
       }
-    }
-  }
-  vec4 clip = projectionMatrix * modelViewMatrix * vec4(P2 + E * D, 1.0);
-  vec2 uv = clip.w > 0.0 ? clamp(clip.xy / clip.w * 0.5 + 0.5, 0.001, 0.999) : gl_FragCoord.xy / vec2(textureSize(uGrab, 0));
-  vec3 col = toLinear(texture2D(uGrab, uv).rgb) * T;
-  // The Sun itself: the copied picture holds it only as full white, but it is some hundred thousand times
-  // brighter than that, so after the water it is still blinding: its disc (0.27 degrees across the radius)
-  // stays white with an aqua rim, and the glare round it takes the water's colour
-  col += uSunCol * T1 * (10.0 * uLit * farGlint);
-  if (toSky) { float sd = max(0.0, dot(E, uSun));
-    col += uSunCol * T * uLit * (400.0 * smoothstep(0.999975, 0.999992, sd) + 6.0 * pow(sd, 4000.0) + 1.2 * pow(sd, 400.0) + 0.3 * pow(sd, 40.0)); }
-  // reflected: the town (seen from inside), and the Sun's glint
-  float refl = 1.0 - thru;
-  vec3 Rd = reflect(V, N1);
-  col += refl * (uSkin > 0.0 ? uTown : (dot(Rd, uEarth.xyz) > uEarth.w ? uEarthCol : vec3(0.0)));   // from outside: the Earth, or black space
-  col += uSunCol * (fresnel(ci, 1.0, uGlass) * 14.0 * uLit * smoothstep(0.9990, 0.99988, dot(Rd, uSun)));
-  col = mix(col, lineCol * exp(-uAbs * (W / max(0.3, dot(Wd, -N1)))), line);    // its own frames, seen through the water
-  gl_FragColor = vec4(toScreen(col), 1.0);
-}`,
+      return t;
     });
-    stationMats.push(m);                        // the cutaway clips it like every other part
-    return m;
   }
-  // the colour and strength of the sunlight that gets through the vault: the mean over the arch
-  // and round the drum, weighted by how much light each part of the vault catches
-  const _sunTint = new THREE.Color();
-  function sunTint(alpha, abs, ior, glass, W, phiMax) {   // alpha: the Sun's angle from the drum's axis; phiMax: half the arch's angle
-    let r = 0, g = 0, b = 0, sum = 0;
-    for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
-      const phi = ((i + 0.5) / 6 - 1) * phiMax, psi = (j + 0.5) / 12 * 2 * P;
-      const ci = Math.sin(phi) * Math.cos(alpha) + Math.cos(phi) * Math.sin(alpha) * Math.cos(psi);
-      if (ci <= 0.02) continue;
-      const t = slabT(ci, W, abs, ior, glass);
-      r += t[0] * ci; g += t[1] * ci; b += t[2] * ci; sum += ci;
+  function nextSurfaceJS(p, d, lim) {             // the same as nextSurface in the shader
+    let tn = lim, ln = -1;
+    const a = d[0] * d[0] + d[1] * d[1], b = p[0] * d[0] + p[1] * d[1], c0 = p[0] * p[0] + p[1] * p[1], at = s => p.map((v, k) => v + d[k] * s);
+    waterLayers.forEach((L, i) => {
+      const t = [];
+      for (const r of L.kind === 0 ? [L.rhoMax, L.rhoMin] : [L.a, L.b]) { const disc = b * b - a * (c0 - r * r);
+        if (a > 1e-9 && disc >= 0 && r > 0 && r < 1e8) { const q = Math.sqrt(disc); t.push((-b - q) / a, (-b + q) / a); } }
+      if (Math.abs(d[2]) > 1e-9) { t.push((waterU.uClipZ.value - p[2]) / d[2]); if (L.kind === 1) t.push((L.za - p[2]) / d[2], (L.zb - p[2]) / d[2]); }
+      if (L.kind === 0) for (let k = 0; k < Math.min(4, L.count); k++) { const zc = L.z0 + k * L.span; t.push(...torusHitsJS(p, d, L.rc, zc, L.r), ...torusHitsJS(p, d, L.rc, zc, L.r + L.w)); }
+      for (const tk of t) if (tk > 1e-3 && tk < tn && inLayerJS(L, at(tk - 1e-3)) !== inLayerJS(L, at(tk + 1e-3))) { tn = tk; ln = i; }
+    });
+    return [tn, ln];
+  }
+  function waterNJS(L, p) {                     // the same as waterN in the shader
+    const [x, y, z] = p, rho = Math.max(Math.hypot(x, y), 1e-4), rad = [x / rho, y / rho, 0];
+    let best, n;
+    if (L.kind === 0) {
+      const zc = L.z0 + Math.min(L.count - 1, Math.max(0, Math.floor((z - L.z0) / L.span + 0.5))) * L.span;
+      const mx = rho - L.rc, mz = z - zc, q = Math.max(Math.hypot(mx, mz), 1e-4), sh = q - L.r - 0.5 * L.w, sg = Math.sign(sh);
+      best = Math.abs(sh) - 0.5 * L.w; n = [sg * rad[0] * mx / q, sg * rad[1] * mx / q, sg * mz / q];
+    } else {
+      best = L.a - rho; n = rad.map(v => -v);
+      if (rho - L.b > best) { best = rho - L.b; n = rad; }
+      if (L.za - z > best) { best = L.za - z; n = [0, 0, -1]; }
+      if (z - L.zb > best) { best = z - L.zb; n = [0, 0, 1]; }
     }
-    return _sunTint.setRGB(r / sum, g / sum, b / sum);
+    if (rho - L.rhoMax > best) { best = rho - L.rhoMax; n = rad; }
+    if (L.rhoMin - rho > best) { best = L.rhoMin - rho; n = rad.map(v => -v); }
+    if (z - waterU.uClipZ.value > best) n = [0, 0, 1];
+    return n;
   }
-  // for the check (tools/test_page.py): the shader's own slabT for a few angles, read back, and the CPU's
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  function refractJS(d, n, eta) {               // GLSL's refract (n against d); null where it is held
+    const c = dot3(n, d), k = 1 - eta * eta * (1 - c * c);
+    if (k < 0) return null;
+    const f = eta * c + Math.sqrt(k); return d.map((v, i) => eta * v - f * n[i]);
+  }
+  const reflectJS = (d, n) => { const c = 2 * dot3(n, d); return d.map((v, i) => v - c * n[i]); };
+  // the same steps as waterTrace in the shader: T, the share mirrored, where it ends and its direction
+  function waterTraceJS(o, d0, tEnd) {            // the same steps as waterTrace in the shader
+    const abs = waterU.uAbs.value.toArray(), ior = waterU.uIor.value, glass = waterU.uGlass.value;
+    const T = [1, 1, 1]; let Rk = [0, 0, 0], Rw = [0, 0, 0], p = [...o], d = [...d0], tr = 0, nIn = 0, cur = -1;
+    if (!waterLayers.length) return { T, Rk, Rw, p: o.map((v, i) => v + d[i] * tEnd), d, nIn };
+    const go = s => { p = p.map((v, k) => v + d[k] * s); tr += s; };
+    waterLayers.forEach((L, i) => { if (inLayerJS(L, p)) cur = i; });
+    for (let i = 0; i < 10; i++) {
+      const rem = tEnd - tr;
+      if (rem <= 0) break;
+      const [tn, ev] = nextSurfaceJS(p, d, rem);
+      if (cur >= 0) for (let k = 0; k < 3; k++) T[k] *= Math.exp(-abs[k] * tn);
+      go(tn);
+      if (ev < 0) break;
+      const n = waterNJS(waterLayers[ev], p);
+      if (cur < 0) {
+        if (tEnd - tr < 0.25) { go(tEnd - tr); break; }
+        const ci = Math.max(1e-3, -dot3(d, n)), t = skinT(ci, ior, glass);
+        if (nIn < 0.5) Rk = T.map(v => v * (1 - t)); else Rw = Rw.map((v, k) => v + T[k] * (1 - t));
+        for (let k = 0; k < 3; k++) T[k] *= t;
+        d = refractJS(d, n, 1 / ior); cur = ev; nIn++;
+      } else {
+        const nn = n.map(v => -v), e = refractJS(d, nn, ior);
+        if (!e) d = reflectJS(d, nn);
+        else { const t = skinT(Math.max(1e-3, dot3(e, n)), ior, glass); Rw = Rw.map((v, k) => v + T[k] * (1 - t)); for (let k = 0; k < 3; k++) T[k] *= t; d = e; cur = -1; }
+      }
+      go(0.002);
+    }
+    return { T, Rk, Rw, p, d, nIn };
+  }
+  // The sunlight in the town: sunlight followed from points spread over the floor toward the Sun,
+  // through whatever water is on the way; light that runs into the drum's own floor on the far side
+  // is the shadow map's business, not counted. The mean of what gets through is the colour and
+  // strength of all light in the air (sunlight, earthshine, the bounce light).
+  const _sunTint = new THREE.Color(1, 1, 1), _sunTintAt = new THREE.Vector3(9, 9, 9);
+  function sunTintTrace(sunD, R, z0, len) {     // sunD: toward the Sun, in the drum's frame
+    if (_sunTintAt.distanceToSquared(sunD) < 1e-5) return _sunTint;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < 24; i++) for (let j = 0; j < 3; j++) {
+      const a = (i + 0.5) / 24 * 2 * P, z = z0 + (j + 0.5) / 3 * len, o = [Math.cos(a) * (R - 2), Math.sin(a) * (R - 2), z];
+      const res = waterTraceJS(o, [sunD.x, sunD.y, sunD.z], 2.2 * R);
+      // blocked: the sunlight's last straight run meets the floor between the drum's two ends
+      const p = res.p, d = res.d, A = d[0] * d[0] + d[1] * d[1], B = p[0] * d[0] + p[1] * d[1], Cc = p[0] * p[0] + p[1] * p[1] - R * R;
+      if (A > 1e-9) { const s = (-B + Math.sqrt(Math.max(0, B * B - A * Cc))) / A, zf = p[2] + d[2] * s;
+        if (s > 0 && zf > z0 && zf < z0 + len && Math.hypot(p[0], p[1]) < R) continue; }
+      if (res.nIn < 0.5) continue;                // light that came in past the vault (none in these drums)
+      r += res.T[0]; g += res.T[1]; b += res.T[2]; n++;
+    }
+    if (n) _sunTint.setRGB(r / n, g / n, b / n);
+    _sunTintAt.copy(sunD);
+    return _sunTint;
+  }
+  // for the check (tools/test_page.py): the shader's own slabT for a few angles, and the CPU's
   function waterProbe(cosines) {
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: false });
-    const m = new THREE.ShaderMaterial({ uniforms: { uAbs: waterU.uAbs, uIor: waterU.uIor, uGlass: waterU.uGlass, uC: { value: 1 }, uW: { value: waterU.uDrum.value.w } },
+    const m = new THREE.ShaderMaterial({ uniforms: { uAbs: waterU.uAbs, uIor: waterU.uIor, uGlass: waterU.uGlass, uC: { value: 1 }, uW: { value: DR.shield ? DR.shield.water_m : 5 } },
       vertexShader: 'void main() { gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
-      fragmentShader: `uniform float uIor, uC, uW;${WATER_OPTICS}\nvoid main() { gl_FragColor = vec4(slabT(uC, uW), 1.0); }` });
+      fragmentShader: `uniform float uC, uW;${WATER_OPTICS}\nvoid main() { gl_FragColor = vec4(slabT(uC, uW), 1.0); }` });
     const sc = new THREE.Scene(), cam = new THREE.Camera(), buf = new Float32Array(4), out = [];
     sc.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m));
     for (const c of cosines) {
       m.uniforms.uC.value = c;
       renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.readRenderTargetPixels(rt, 0, 0, 1, 1, buf); renderer.setRenderTarget(null);
-      out.push({ cos: c, shader: [buf[0], buf[1], buf[2]], cpu: slabT(c, waterU.uDrum.value.w, waterU.uAbs.value.toArray(), waterU.uIor.value, waterU.uGlass.value) });
+      out.push({ cos: c, shader: [buf[0], buf[1], buf[2]], cpu: slabT(c, DR.shield.water_m, waterU.uAbs.value.toArray(), waterU.uIor.value, waterU.uGlass.value) });
     }
     rt.dispose(); m.dispose();
     return out;
   }
-  // once a frame: where the camera and the Sun are in the drum's own turning frame, how full the
-  // shield is (during the construction it fills while the air goes in), and the light in the town
+  // for the check: whole rays (origin, direction, length, in the drum's frame) through the shader's
+  // waterTrace and the CPU's, with the layers as they are now
+  function waterRays(rays) {
+    const rt = new THREE.WebGLRenderTarget(4, 1, { type: THREE.FloatType, depthBuffer: false });
+    const m = new THREE.ShaderMaterial({ uniforms: { ...waterU, uO: { value: new THREE.Vector3() }, uD: { value: new THREE.Vector3() }, uT: { value: 1 } },
+      vertexShader: 'void main() { gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
+      fragmentShader: `uniform vec3 uO, uD; uniform float uT;${WATER_OPTICS}${WATER_TRACE}
+void main() { vec3 d = normalize(uD), T, Rw, p, Rd, Rk; float nIn; vec4 cP[4], cF[4]; vec3 cT[4]; int nC; waterTrace(uO, d, uT, T, Rw, p, nIn, Rd, Rk, cP, cT, cF, nC);
+  int k = int(gl_FragCoord.x); gl_FragColor = k == 0 ? vec4(T, nIn) : k == 1 ? vec4(Rk, 0.0) : k == 2 ? vec4(d, 0.0) : vec4(p, 0.0); }` });
+    const sc = new THREE.Scene(), cam = new THREE.Camera(), buf = new Float32Array(16), out = [];
+    sc.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m));
+    for (const r of rays) {
+      const dn = new THREE.Vector3(...r.d).normalize();
+      m.uniforms.uO.value.set(...r.o); m.uniforms.uD.value.copy(dn); m.uniforms.uT.value = r.t;
+      renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.readRenderTargetPixels(rt, 0, 0, 4, 1, buf); renderer.setRenderTarget(null);
+      const cpu = waterTraceJS(r.o, dn.toArray(), r.t);
+      out.push({ shader: { T: [buf[0], buf[1], buf[2]], nIn: buf[3], Rk: [buf[4], buf[5], buf[6]], d: [buf[8], buf[9], buf[10]], p: [buf[12], buf[13], buf[14]] },
+        cpu: { T: cpu.T, nIn: cpu.nIn, Rk: cpu.Rk, d: cpu.d, p: cpu.p } });
+    }
+    rt.dispose(); m.dispose();
+    return out;
+  }
+  // The layers from the data: the vault's arch of water (or a round tube), the tanks under the floor.
+  function setWaterLayers(built, fill) {
+    waterLayers.length = 0;
+    const SH = DR.shield;
+    if (built && SH && SH.layers) {
+      const d = built.drum, V = d.vault, z0 = -d.len / 2, vaultDone = built.parts.vault.meshes[1].count >= built.parts.vault.place.length;
+      for (const spec of SH.layers) {
+        if (spec.shape === 'arch' && vaultDone)          // between the arch's two skins, above the floor
+          waterLayers.push({ kind: 0, rc: d.R - (V.rise - V.r), r: V.r, w: SH.water_m, z0: z0 + V.span / 2, span: V.span, count: V.arches, rhoMin: 0, rhoMax: d.R });
+        else if (spec.shape === 'tube')                  // a round tube of habitat: water all round it (no floor limit)
+          waterLayers.push({ kind: 0, rc: d.R - spec.tube_radius_m, r: spec.tube_radius_m, w: SH.water_m, z0: 0, span: 1, count: 1, rhoMin: 0, rhoMax: 1e9 });
+        else if (spec.shape === 'band' && built.tankCaps.every(r => r.visible))   // the tanks under the floor, once the floor is whole
+          waterLayers.push({ kind: 1, a: d.R, b: d.R + SH.tank_depth_m, za: z0, zb: -z0, rhoMin: 0, rhoMax: 1e9 });
+      }
+    }
+    waterLayers.splice(WATER_MAX_LAYERS);
+    waterU.uNL.value = waterLayers.length;
+    { let rb = 0, z0 = 1e9, z1 = -1e9;
+      for (const L of waterLayers) {
+        if (L.kind === 0) { rb = Math.max(rb, Math.min(L.rhoMax, L.rc + L.r + L.w)); z0 = Math.min(z0, L.z0 - L.r - L.w); z1 = Math.max(z1, L.z0 + (L.count - 1) * L.span + L.r + L.w); }
+        else { rb = Math.max(rb, L.b); z0 = Math.min(z0, L.za); z1 = Math.max(z1, L.zb); }
+      }
+      waterU.uBound.value.set(rb + 0.01, z0 - 0.01, z1 + 0.01, 0); }
+    waterLayers.forEach((L, i) => {
+      if (L.kind === 0) { waterU.uLA.value[i].set(L.rc, 0, L.r, L.w); waterU.uLC.value[i].set(L.z0, L.span, L.count, 0); }
+      else { waterU.uLA.value[i].set(L.a, L.b, L.za, L.zb); waterU.uLC.value[i].set(0, 1, 1, 0); }
+      waterU.uLB.value[i].set(L.kind, L.rhoMin, L.rhoMax, 0);
+    });
+    if (SH) {
+      waterU.uAbs.value.fromArray(SH.absorption_per_m_rgb.map(a => a * fill));
+      waterU.uIor.value = 1 + (SH.refractive_index - 1) * fill; waterU.uGlass.value = SH.glass_index;
+    }
+  }
+  // once a frame: the layers (they fill during construction, while the air goes in), where the drum
+  // has turned to, the Sun, and the light in the town
+  const _sunD = new THREE.Vector3(), _camD = new THREE.Vector3();
   function waterFrame(built, lit) {
-    const d = built.drum, V = d.vault, SH = DR.shield, z0 = -d.len / 2;
+    const d = built ? built.drum : null;
+    waterU.uExposure.value = renderer.toneMappingExposure;
+    if (!d || !DR.shield) { waterLayers.length = 0; waterU.uNL.value = 0; inTintU.value.setRGB(1, 1, 1); return; }
+    const V = d.vault;
     const fill = build.on && build.drum && build.tl ? clamp01((build.t - build.tl.tPress) / PRESSURISE) : 1;
-    const abs = SH.absorption_per_m_rgb.map(a => a * fill), ior = 1 + (SH.refractive_index - 1) * fill;
-    waterU.uArch.value.set(V.r, V.rise - V.r, V.span, z0);
+    setWaterLayers(built, fill);
+    if (feat.water === false) waterU.uNL.value = 0;           // for checks: the picture without the water's optics
+    waterU.uClipZ.value = cutaway ? 0 : 1e9;
+    waterU.uSpin.value.set(Math.cos(spinAngle), Math.sin(spinAngle));
+    waterU.uSunW.value.copy(sunDir); waterU.uSunCol.value.copy(sun.color); waterU.uLit.value = lit;
+    waterU.uReach.value = camera.position.length() + 3 * (d.R + DR.shield.tank_depth_m);
+    waterU.uEnv.value = envCube.texture; waterU.uEnvOn.value = feat.env ? 1 : 0; waterU.uExposure.value = renderer.toneMappingExposure;
     airU.value.set(2 * Math.sqrt(2 * d.R * V.rise), 1.5 * V.rise);   // the longest sight line under the vault; the air at the two ends of one across the drum
-    waterU.uDrum.value.set(d.R, V.arches, built.parts.hub ? DR.hub_radius_m : 0, SH.water_m);
-    waterU.uAbs.value.fromArray(abs); waterU.uIor.value = ior; waterU.uLit.value = lit; waterU.uGlass.value = SH.glass_index;
-    waterU.uGrid.value.set(DV.cable_diameter_m / 2 / DV.cable_spacing_m, SH.cross_joint_m / 2 / DV.pane_m[1]);
     built.parts.vault.meshes[0].visible = build.on;      // the cables are part of the pane's own picture (4.4 % of it); as tubes only while being built
-    const c = waterU.uCam.value.copy(camera.position).applyAxisAngle(zAxis, -spinAngle);
-    waterU.uSun.value.copy(sunDir).applyAxisAngle(zAxis, -spinAngle);
-    waterU.uSunCol.value.copy(sun.color);
-    { const e = _v1.copy(earthPivot.position), dist = e.length(); e.divideScalar(dist);
-      const day = THREE.MathUtils.smoothstep(-e.dot(sunDir), -0.25, 0.35);      // how much of the Earth below is in daylight
-      waterU.uEarthCol.value.setRGB(0.10, 0.17, 0.30).multiplyScalar(0.03 + 0.97 * day);
-      e.applyAxisAngle(zAxis, -spinAngle);
-      waterU.uEarth.value.set(e.x, e.y, e.z, Math.sqrt(Math.max(0, 1 - (RE / dist) ** 2))); }
-    inTintU.value.copy(sunTint(Math.acos(Math.min(1, Math.abs(sunDir.z))), abs, ior, SH.glass_index, SH.water_m, V.phi));
-    waterU.uTown.value.setRGB(0.11, 0.13, 0.11).multiply(inTintU.value).multiplyScalar(0.15 + 0.85 * lit);   // what the vault mirrors from inside: the lit town
-    waterU.uFrame.value.copy(inTintU.value).multiplyScalar(0.06 + 0.34 * lit);                               // the frames, in the town's light
+    // (the layers are the same all round the axis, so only the Sun's angle from the axis matters)
+    _sunD.copy(sunDir).applyAxisAngle(zAxis, -spinAngle); _sunD.set(Math.hypot(_sunD.x, _sunD.y), 0, _sunD.z);
+    inTintU.value.copy(sunTintTrace(_sunD, d.R, -d.len / 2, d.len));
+    frameU.uGrid.value.set(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DR.shield.cross_joint_m / 2 / DV.pane_m[1]);
+    // the frames are grey metal (albedo about 0.3) in the light that falls on the side seen: from the town,
+    // the side facing it, lit only by light bounced off the town (so they are dark lines against the sky);
+    // from outside, the side facing space, in sunlight
+    const cam = _camD.copy(camera.position).applyAxisAngle(zAxis, -spinAngle), rhoC = Math.hypot(cam.x, cam.y);
+    const inTown = rhoC < d.R && Math.hypot(rhoC - (d.R - (V.rise - V.r)), cam.z - (-d.len / 2 + (Math.floor(Math.min(V.arches - 0.001, Math.max(0, (cam.z + d.len / 2) / V.span))) + 0.5) * V.span)) < V.r;
+    waterU.uCableIn.value.copy(inTintU.value).multiplyScalar(0.3 * bounceU.value);
+    waterU.uCableOut.value.setScalar(0.3 * 0.5 * lit + 0.003);
+    frameU.uFrame.value.copy(inTown ? waterU.uCableIn.value : waterU.uCableOut.value);
+    { const VT = vaultOf(d.n), rows = Math.max(1, Math.round(VT.arc / DV.pane_m[1]));
+      waterU.uGrid2.value.set(Math.round(2 * P * d.R / DV.cable_spacing_m), VT.phi, rows, 0);
+      waterU.uGrid3.value.set(DV.cable_diameter_m / 2, DR.shield.cross_joint_m / 2); }
+    // the panes' frames as geometry only while the vault is being built: once it is whole, the pass draws them
+    built.parts.vault.meshes[1].visible = built.parts.vault.meshes[2].visible = !waterU.uNL.value || !waterLayers.some(L => L.kind === 0);
     if (scene.fog) scene.fog.color.multiply(inTintU.value);                       // the haze is that same light, scattered
-    // the far skin of the layer in front of the camera is drawn first, its near skin's frames over it
-    const rho = Math.hypot(c.x, c.y), zc = z0 + (Math.floor(Math.min(V.arches - 0.001, Math.max(0, (c.z - z0) / V.span))) + 0.5) * V.span;
-    const inTown = rho < d.R && Math.hypot(c.z - zc, d.R - rho - (V.rise - V.r)) < V.r;
-    const m = built.parts.vault.meshes;
-    m[1].renderOrder = inTown ? 12 : 11; m[2].renderOrder = inTown ? 11 : 12;
-    waterU.uBackSkin.value = inTown ? 1 : -1;
     // the rings that close the tanks at the drum's two ends: there once the floor is whole
     const fl = built.parts.floor;
     built.tankCaps.forEach(r => { r.visible = fl.meshes[0].count >= fl.place.length; });
   }
-  // the copy of the picture the far skin reads: taken once a frame, just before the vault is drawn
-  // (one texture per picture size, the last few kept: walking draws a smaller picture, and making a
-  // new 5 million pixel texture each time Walk is left cost several slow frames)
-  const grabTexs = [];
-  const _grabSize = new THREE.Vector2();
-  function grabPicture() {
-    renderer.getDrawingBufferSize(_grabSize);
-    let k = grabTexs.findIndex(t => t.image.width === _grabSize.x && t.image.height === _grabSize.y);
-    if (k < 0) {
-      const t = new THREE.FramebufferTexture(_grabSize.x, _grabSize.y);
-      t.minFilter = t.magFilter = THREE.LinearFilter;
-      grabTexs.unshift(t); k = 0;
-      if (grabTexs.length > 3) grabTexs.pop().dispose();
-    } else if (k > 0) grabTexs.unshift(grabTexs.splice(k, 1)[0]);
-    waterU.uGrab.value = grabTexs[0];
-    renderer.copyFramebufferToTexture(grabTexs[0]);
+  // The skins' frames: a 109 mm cable along each long edge of a pane (the panes are 2.5 m wide, so the
+  // cables hide 4.4 % of the view) and a 60 mm joint across every 16 m. How much of each pixel they cover
+  // is worked out exactly, so far away they are a faint even veil instead of a flickering pattern. The
+  // glass itself is clear: what it does to the light is the water pass's. Lit by the town's light on the
+  // town side, by sunlight on the side toward space.
+  const frameU = { uFrame: { value: new THREE.Color(0.1, 0.1, 0.1) },
+    uGrid: { value: new THREE.Vector2(0.02, 0.002) } };
+  function frameMat() {
+    const m = new THREE.ShaderMaterial({
+      uniforms: frameU, transparent: true, depthWrite: false, side: THREE.DoubleSide, clipping: true,
+      vertexShader: `varying vec2 vUv;
+#include <clipping_planes_pars_vertex>
+void main() { vUv = uv; vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;
+  #include <clipping_planes_vertex>
+}`,
+      fragmentShader: `uniform vec3 uFrame; uniform vec2 uGrid; varying vec2 vUv;
+#include <clipping_planes_pars_fragment>
+void main() {
+  #include <clipping_planes_fragment>
+  vec2 fw = min(fwidth(vUv), vec2(1.0)), hw = uGrid;
+  vec2 cv = clamp((hw - (vUv - 0.5 * fw)) / fw, 0.0, 1.0) + clamp(((vUv + 0.5 * fw) - (1.0 - hw)) / fw, 0.0, 1.0);
+  float line = min(1.0, cv.x + cv.y);
+  if (line < 0.01) discard;
+  gl_FragColor = vec4(uFrame, line);
+}`,
+    });
+    stationMats.push(m);                        // the cutaway clips it like every other part
+    return m;
   }
 
   // ---------- house facades: one texture atlas, chosen per house ----------
@@ -1833,7 +2226,8 @@ void main() {
       const cradle = mergeGeos([new THREE.BoxGeometry(B.cradle_len_m, 1.2, 10).translate(0, -1.0, 0),
         ...[-1, 1].flatMap(sx => [-18, 0, 18].map(x => new THREE.BoxGeometry(1.0, 6, 1.0).translate(x, -4.0, sx * 5.2)))]);
       const tank = new THREE.CylinderGeometry(3, 3, 20, 16).rotateZ(P / 2).translate(0, -3.5, -12);
-      part('berth', [cradle, tank], [mat({ color: 0x3d4248, roughness: 0.5, metalness: 0.6 }), mat({ color: 0xc9cdd2, roughness: 0.4, metalness: 0.7 })],
+      // painted, like the hull (bare dark metal mirrored black space and read as holes in the rim)
+      part('berth', [cradle, tank], [mat({ color: 0xa3a9b0, roughness: 0.7, metalness: 0.15 }), mat({ color: 0xdcdfe2, roughness: 0.55, metalness: 0.1 })],
         sp.T.berth.items.map(it => floorFrame(it.a, it.z, RO)),
         { label: 'catch berth', approach: m4 => radialOut(m4), radius: 6, center: new THREE.Vector3(0, -3, 0), shadow: () => false });   // no shadow: the Sun skims the hull, and at 0.7 m a pixel the shadow map smeared a cradle's long shadow into streaks
       parts.berth.meshes.forEach(im => { im.receiveShadow = false; });
@@ -1945,19 +2339,15 @@ void main() {
     const cableGeo = new THREE.CylinderGeometry(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DV.cable_diameter_m / 2 / DV.cable_spacing_m, L0 + 0.05, 4, 1, true)
       .rotateX(P / 2).translate(-0.5, -0.12, 0);           // the main cable along the pane's long edge, just outside the glass (x is scaled by the bay width)
     // two skins with the water between them: meshes 0 and 1 are the first skin (cables, glass), 2 and 3 the second
-    const cableMat = skin => { const m = throughWater(fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })), skin); m.userData.noMirror = true; return m; };
+    const cableMat = () => { const m = fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })); m.userData.noMirror = true; return m; };
     const outerM = sp.T.vault.items.map(it => vaultFrame(it, GAP));
     // (the second skin's cables are the dark lines along its panes' long edges, in the pane's own
     // picture: as a tube each is 11 cm thick, 5 m further out and behind water, and 34,000 of them cost frames)
-    part('vault', [cableGeo, glassGeo, glassGeo], [cableMat(-1), skinMat(-1), skinMat(1)],
+    part('vault', [cableGeo, glassGeo, glassGeo], [cableMat(), frameMat(), frameMat()],
       sp.T.vault.items.map(it => vaultFrame(it)),
       { label: 'vault panel', approach: up, radius: 2, center: new THREE.Vector3(), shadow: () => false,     // cast while walking (thin frames, too fine for the overview)
         places: [null, null, outerM] });
-    parts.vault.meshes.forEach((im, i) => { im.renderOrder = i ? 11 : 13; });        // after the copy of the picture (below); the cables last
-    // the picture so far is copied just before the vault is drawn: the far skin shows it through the water
-    const grabber = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false, depthTest: false }));
-    grabber.frustumCulled = false; grabber.renderOrder = 10; grabber.onBeforeRender = grabPicture;
-    group.add(grabber);
+    parts.vault.meshes.forEach((im, i) => { im.renderOrder = i ? 11 : 13; });        // the frames after the solid scene, the cables last
     // Only the pane frames and cables cast shadows (while walking): a copy of the first skin's panes
     // drawn into the shadow map only, with a material that cuts the clear glass out. (A custom depth
     // material on the glass itself does not work: three.js copies the glass's own map and alpha test
@@ -1975,11 +2365,8 @@ void main() {
     const pw = 2 * P * R / sp.panelsAround;
     const rimB = [[pw, 0.1, 0, -sp.plen / 2], [pw, 0.1, 0, sp.plen / 2], [0.1, sp.plen, -pw / 2, 0], [0.1, sp.plen, pw / 2, 0]]
       .map(([x, z, px, pz]) => new THREE.BoxGeometry(x, 0.33, z).translate(px, -R + 0.165, pz));
-    // under the glass there is the shield's water too: a second pane at the bottom of the tank, and the
-    // water's colour over the 5 m between them (it multiplies whatever is seen through it, from either side)
-    const wTint = new THREE.MeshBasicMaterial({ blending: THREE.MultiplyBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
-    wTint.color.setRGB(...SH.absorption_per_m_rgb.map(a => Math.exp(-a * SH.water_m * 1.08)));
-    stationMats.push(wTint);
+    // under the glass there is the shield's water too, with a second pane at the bottom of the tank (what
+    // the water does to the view down through it is the water pass's, like everywhere)
     const cellGeo = (() => {                     // the walls of the water cell under the glass, floor to tank bottom
       const pos = [], uv = [], z0 = -sp.plen / 2, z1 = sp.plen / 2, t0 = -sp.dA / 2, t1 = sp.dA / 2;
       const pt = (r, th, z) => [r * Math.sin(th), -r * Math.cos(th), z];
@@ -1992,11 +2379,10 @@ void main() {
       return g;
     })();
     const cellMat = mat({ map: drumTexture('#9aa1aa', '#d9dce0', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
-    part('window', [mergeGeos(rimB), panelGeo(R - 0.03, sp.dA), panelGeo(RO, sp.dA), panelGeo(RO - 0.15, sp.dA), cellGeo], [mat({ map: layersTex, roughness: 0.9 }), wGlass, wGlass, wTint, cellMat],
+    part('window', [mergeGeos(rimB), panelGeo(R - 0.03, sp.dA), panelGeo(RO, sp.dA), cellGeo], [mat({ map: layersTex, roughness: 0.9 }), wGlass, wGlass, cellMat],
       sp.T.window.items.map(it => new THREE.Matrix4().makeRotationZ(it.a + P / 2).setPosition(0, 0, it.z)),
       { label: 'glass floor', approach: m4 => radialOut(m4), radius: 1, center: new THREE.Vector3(0, -R, 0),
         shadow: i => i === 0 });
-    parts.window.meshes[3].renderOrder = 2; parts.window.meshes[3].receiveShadow = false;
     // solar panels: a flat band hanging out from the rim at the end that faces the Sun, across the axis, so
     // it faces the Sun (8 to 32 degrees off square) the whole year and turns with the drum. No mirrors.
     {
@@ -2295,7 +2681,7 @@ void main() {
   // Sun (the Sun's own glint comes from the sunlight itself, as with every light). Inside the air the water's colour is then applied to it like to all light in the town
   // (inAir). Only the mirror part is used: what a rough surface gets from round about stays the
   // town's bounce light, so nothing is lit twice.
-  const ENV_LAYER = 7, ENV_SIZE = 32;
+  const ENV_LAYER = 7, ENV_SIZE = 64;
   const envCube = new THREE.WebGLCubeRenderTarget(ENV_SIZE, { type: THREE.HalfFloatType, generateMipmaps: false });
   const envBgCam = new THREE.CubeCamera(1e4, 4e8, envCube), envNearCam = new THREE.CubeCamera(0.3, 4000, envCube);
   for (const cc of [envBgCam, envNearCam]) { cc.coordinateSystem = renderer.coordinateSystem; cc.updateCoordinateSystem(); }
@@ -2309,13 +2695,18 @@ void main() {
     const f = envState.face, inside = walk.on && !!walk.eye && !!design.drum;
     const pos = inside ? walk.eye : _envAt.set(0, 0, 0);
     envBgCam.position.copy(pos); envBgCam.updateMatrixWorld(true);
-    renderer.setRenderTarget(envCube, f);
-    renderer.clear();
-    renderer.render(bg, envBgCam.children[f]);
-    if (inside) {
+    if (inside && waterLayers.length) {          // walking under the vault: the surroundings as seen through the water
       envNearCam.position.copy(pos); envNearCam.updateMatrixWorld(true);
-      renderer.clearDepth();
-      renderer.render(scene, envNearCam.children[f]);
+      envFaceThroughWater(envCube, f, envBgCam.children[f], envNearCam.children[f]);
+    } else {
+      renderer.setRenderTarget(envCube, f);
+      renderer.clear();
+      renderer.render(bg, envBgCam.children[f]);
+      if (inside) {
+        envNearCam.position.copy(pos); envNearCam.updateMatrixWorld(true);
+        renderer.clearDepth();
+        renderer.render(scene, envNearCam.children[f]);
+      }
     }
     renderer.setRenderTarget(null);
     envState.face = (f + 1) % 6;
@@ -2567,8 +2958,10 @@ void main() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    bg.add(new THREE.Points(g, new THREE.PointsMaterial({
-      size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false, toneMapped: false })));
+    // (not in the reflections' picture: 1.6 pixels a star on a 32 pixel cube face filled it with noise)
+    const stars = new THREE.Points(g, new THREE.PointsMaterial({
+      size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false, toneMapped: false }));
+    stars.layers.set(1); bg.add(stars);
   }
   const sunTex = canvasTexture(256, 256, (g, w) => {
     const grd = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
@@ -4672,6 +5065,8 @@ void main() {
   perf.parts = () => builtCache[DKEY] && builtCache[DKEY].parts;   // for checks: toggle drum parts to profile them
   perf.walk = () => walk;                                          // for checks: place the walker
   perf.waterProbe = c => waterProbe(c);                            // for checks: the shader's optics against a reference
+  perf.waterRays = r => waterRays(r);                              // for checks: whole rays through the water layers, shader and CPU
+  perf.waterLayers = () => waterLayers.map(L => ({ ...L }));       // for checks: the layers as the page has them
   perf.sunSpot = () => {                                           // for checks: move the walker along to where nothing stands between them and the Sun's end of the drum
     for (let k = 0; k < 200; k++) {
       const x = (walk.x + k * 7) % CITY_L;
@@ -4718,6 +5113,7 @@ void main() {
   resize();
 
   function frame(now) {
+    renderer.info.reset();
     const rawMs = Math.max(0, now - last);
     if (frameLogN >= 0 && frameLogN < frameLog.length) frameLog[frameLogN++] = rawMs;
     const dt = paused ? 0 : Math.min(0.1, rawMs / 1000);   // paused: everything holds still
@@ -4855,7 +5251,7 @@ void main() {
       camera.lookAt(0, 0, 0);
     }
     if (design.drum && builtCache[DKEY] && !build.on) lodUpdate(builtCache[DKEY]);
-    if (design.drum && builtCache[DKEY]) waterFrame(builtCache[DKEY], lit);
+    waterFrame(design.drum ? builtCache[DKEY] : null, lit);
     // near plane: as far out as the view allows, so the city 3 cm inside the drum hull never bleeds through it (depth precision)
     const near = walk.on || ride ? 0.05 : THREE.MathUtils.clamp(view.r * (design.drum ? 0.02 : 0.004), 0.05, design.drum ? 30 : 10);
     const far = view.r + (design.extent || 400);
@@ -4885,10 +5281,7 @@ void main() {
     if (photoWanted) { photoWanted = false; loadPhotos(); }
     if (photoQueue.length) applyPhoto();
     if (warmDraw) { const w = warmDraw; warmDraw = null; w(); renderer.shadowMap.needsUpdate = true; }
-    renderer.clear();
-    renderer.render(bg, bgCamera);
-    renderer.clearDepth();
-    renderer.render(scene, camera);
+    drawFrame();
     requestAnimationFrame(frame);
   }
   // compile every shader off the main thread where the browser allows it, then start

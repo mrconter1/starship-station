@@ -117,43 +117,48 @@ between two glass skins over the vault and in tanks under the floor, and solar
 panels on the rim instead of reactors. So far only the 3D view has it; its
 mass, hull, launches, cost, dose, power and heat are not counted yet.
 
-- **Vault**: a second glass skin 5 m outside the first, with its own frames and
-  cables. The two grids move against each other as you walk. The grid is drawn
-  at its true size: 109 mm cables 2.5 m apart hide 4.4 % of the view, with a
-  60 mm joint every 16 m, worked out per pixel, so far away it is a faint even
-  veil. (The cables are tubes only during construction.)
+- **One optical model for every view** (`waterPass` in `src/app.js`): the
+  scene is drawn into a target with its depth, then one pass over the picture
+  rebuilds each pixel's ray from the camera and the depth and follows it
+  through the water layers. The layers are data (`shield.layers`): solids of
+  revolution round the drum's axis, an `arch` (the vault's water between its
+  two skins, above the floor) and a `band` (the tanks under the floor); a round
+  habitat tube would be a `tube`. The ray meets each surface exactly (an arch's
+  skins are tori: a quartic, polished with Newton; the tanks are cylinders and
+  planes), so one layer, two layers (the far side of the town), grazing views,
+  the view from outside, the Sun, the Earth and the view down through the glass
+  floor all come out of the same lines, with no special cases.
 - **Colour**: pure water absorbs red. Per metre it takes 0.26 of the red, 0.05
   of the green and 0.012 of the blue (pure-water absorption averaged over each
-  screen colour), over a path of 5 m / cos(angle in the water): square through
-  the layer 27 % of the red, 78 % of the green and 94 % of the blue are left.
-  Space, the Earth and the Sun are seen through one layer, the far side of the
-  town through two. The sunlight in the town has crossed the layer too, so the
-  town is dimmer and aqua (about a fifth of the red, two thirds of the green):
-  that is what the shield does, and the picture does not correct for it.
-- **Bending**: every pixel's ray is refracted into the water (index 1.33) at
-  the near skin and out again at the far one. The skins are curved, so the ray
-  leaves in a slightly different direction: about 0.5 degrees at 30 degrees
-  from square, 2 degrees at 60 and 7 degrees at 80, so the view is squeezed
-  toward the vault where you look along it. The far skin and its cables sit at
-  their apparent depth (3.8 m square on, less at a low angle). The path in the
-  water is never longer than about 7.6 m, because the ray inside the water is
-  at most 48.8 degrees from square. Reflection follows Fresnel's formulas at
-  all four surfaces of a layer (glass index 1.5) and grows steeply only in the
-  last 15 to 20 degrees; there the view fades into a mirror of the lit town
-  (from inside) or of space and the Earth (from outside), with a glint of the
-  Sun. The Sun itself stays blinding: a white disc with an aqua glare.
-- **Method**: the picture without the vault is copied once a frame, and the
-  far skin of the layer in front of the camera shows that copy read where the
-  bent ray lands; a second layer further on (the far side of the drum) is
-  added by following the same ray to it. One set of formulas (`WATER_OPTICS`
-  in `src/app.js`) is used by the view, by the light in the town (the mean of
-  what gets through the vault) and by the test, which compares the shader and
-  the CPU against a reference worked out in Python. There is no air haze
-  across the empty middle of the drum, only under each vault. Not done: this
-  is drawn on the vault's own panes, not as one pass over the whole picture
-  with the depth of every pixel, so a few cases are still handled separately
-  (the glass floor, which only takes the water's colour; reflections use a
-  mean colour, not a picture of the surroundings).
+  screen colour), over the path the refracted ray really takes in the water:
+  square through a layer 27 % of the red, 78 % of the green and 94 % of the
+  blue are left, and the path is never longer than about 7.6 m, because inside
+  the water the ray is at most 48.8 degrees from square. The sunlight in the
+  town is the same function run on the CPU from points over the floor toward
+  the Sun, so the town is dimmer and aqua (about a fifth of the red): that is
+  what the shield does, and the picture does not correct for it.
+- **Bending and reflection**: refraction at every surface (water 1.33, glass
+  1.5; total internal reflection where it happens). The skins are nearly
+  parallel, so the view through them is only shifted and slightly bent, not
+  warped. Reflection follows Fresnel's formulas at the two interfaces of each
+  skin and grows steeply only in the last 15 to 20 degrees; what a skin mirrors
+  is the cube picture of the surroundings (64 pixels a side, itself seen
+  through the water), with a glint of the Sun. The Sun stays blinding: a white
+  disc with an aqua glare.
+- **Cables**: 109 mm cables 2.5 m apart along each skin's panes (4.4 % of the
+  view) and a 60 mm joint every 16 m, drawn by the same pass where the ray
+  crosses a skin, with the share of the pixel they cover worked out from their
+  true width and the pixel's footprint on the skin (wider at a slant), so far
+  away they are a faint even veil. From the town they are dark against the
+  sky (lit only by light bounced off the town); from outside, sunlit. During
+  construction the panes are drawn as before, without water.
+- **Checks**: `tools/test_page.py` compares the shader and its CPU twin with
+  `tools/water_ref.py`, an independent tracer (exact quartic roots with numpy)
+  for seven rays: up through both vaults, out through one, the vault's foot, a
+  grazing chord, edge-on from outside, skew through two layers, down through
+  the tanks. They agree within 0.0002. The edges of the picture are smoothed
+  by the pass (FXAA): a multisampled half-float target cost this laptop 5 ms a
+  frame walking.
 - **Floor**: every hull panel carries a 5 m water tank, so the hull's outer
   face is 5 m further out; the glass floor viewpoint looks down through the
   water and a second pane.
@@ -162,9 +167,9 @@ mass, hull, launches, cost, dose, power and heat are not counted yet.
   from the side too (about 130,000 m2 for about 30 MW on design 5, a first
   estimate). No mirrors.
 - **From outside** the vault mirrors black space or the Earth, more the lower
-  the angle, and shows the town's colour only where you look steeply through
-  it; frames too fine to see are not drawn. The catch berths cast no shadow:
-  the Sun skims the hull and the shadow map smeared them into streaks.
+  the angle, and shows the lit town through the water where you look more
+  steeply. The catch berths are painted like the hull and cast no shadow: the
+  Sun skims the hull and the shadow map smeared them into streaks.
 - **Construction**: tanks come with the hull panels; the second skin follows
   the first; the water is pumped in while the air goes in, and the panels are
   hung in those hours. These are not launches yet.

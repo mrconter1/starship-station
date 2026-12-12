@@ -91,6 +91,11 @@
     "water_m": 5,
     "skin_gap_m": 5,
     "tank_depth_m": 5,
+    "layers": [
+      {"shape": "arch", "note": "the vault: water between the two skins, from the arch's inner radius out by water_m, above the floor"},
+      {"shape": "band", "note": "the tanks under the floor: from the floor radius out by tank_depth_m, between the drum's two ends"}
+    ],
+    "layers_basis": "The water as solids of revolution round the drum's axis, for the optics (src/app.js, waterPass): every view, the sunlight inside and the check in tools/test_page.py use these. A round habitat tube would be {\"shape\": \"tube\", \"tube_radius_m\": 50}: water all round a circle of that radius, its lowest line on the floor radius.",
     "refractive_index": 1.33,
     "glass_index": 1.5,
     "cross_joint_m": 0.06,

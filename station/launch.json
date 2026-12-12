@@ -151,5 +151,26 @@
         "drum5_period_days": 9.0
       }
     }
+  },
+  "vehicles": {
+    "starship_18m": {
+      "label": "Starship 18 m (assumed)",
+      "status": "Not a SpaceX product or announced plan with numbers. Musk floated an 18 m diameter successor to the 9 m Starship in 2019; no payload, mass or price has been published. Everything below is an assumption for design 6.",
+      "diameter_m": 18,
+      "payload_leo_t": 500,
+      "payload_sso_t": 215,
+      "pack_sso_t": 200,
+      "launch_usd": {
+        "goal": 25000000,
+        "cheap": 50000000,
+        "realistic": 250000000
+      },
+      "launches_per_day": 10,
+      "basis": "Twice the diameter with a similar height gives about four times the propellant and thrust (cross-section area) and, with a similar structural fraction, roughly five times today's ~100 t to the 51.6 degree LEO: 500 t assumed. The 700 km dawn-dusk orbit loses Earth's rotation and climbs 300 km higher: V3 drops from 100 t to 43 t there (orbits.sso); the same ratio gives about 215 t, packed at 200 t like V3's 40 t of 43. Price: a stack about four times the size costs more to build, fly and recover; realistic $250 M (2.8 times V3's $90 M, so about half the price per tonne), cheap $50 M, goal $25 M. Ten launches a day assumes pads in Florida and Louisiana both reaching the dawn-dusk plane on its descending pass, spaced a minute apart.",
+      "sources": [
+        "https://www.gizmodo.jp/2019/09/spacex-next-gen-18m-diameter-rocket.html",
+        "https://www.spacex.com/vehicles/starship/"
+      ]
+    }
   }
 }

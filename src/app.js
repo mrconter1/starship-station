@@ -100,6 +100,95 @@
   }
   function seeded(seed) { return () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646; }
 
+  // ---------- photo textures (vendor/textures: CC0 maps from ambientCG, inlined by build.py as TEX.<name>_<map>) ----------
+  // A texture starts as one neutral pixel and is swapped for the photo when the
+  // browser has decoded it (off the main thread, started with the first frame);
+  // one is handed to the graphics card per frame, so nothing stalls.
+  // A colour map is used as detail: it multiplies the surface's own colour, so
+  // the per-instance tints stay, and it is divided by its own mean colour
+  // (userData.k), so the average colour does not change and the far level of
+  // detail, which has no photo detail, still matches.
+  const photos = {}, photoQueue = [];
+  let photoWanted = false;
+  function photo(name, kind = 'color') {
+    const key = name + '_' + (kind === 'normal' ? 'normalgl' : kind);
+    if (photos[key]) return photos[key];
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const g = c.getContext('2d'); g.fillStyle = kind === 'normal' ? '#8080ff' : '#ffffff'; g.fillRect(0, 0, 1, 1);
+    const t = new THREE.Texture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = maxAniso;
+    if (kind === 'color') t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    t.userData = { key, kind, k: new THREE.Vector3(1, 1, 1) };
+    photoWanted = true;
+    return (photos[key] = t);
+  }
+  function loadPhotos() {
+    for (const t of Object.values(photos)) {
+      if (t.userData.asked || typeof TEX === 'undefined' || !TEX[t.userData.key]) continue;
+      t.userData.asked = true;
+      const img = new Image();
+      img.src = TEX[t.userData.key];
+      img.decode().then(() => photoQueue.push([t, img])).catch(() => {});
+    }
+  }
+  function applyPhoto() {
+    const [t, img] = photoQueue.shift();
+    if (t.userData.kind === 'color') {           // 1 / mean colour, in linear light
+      const c = document.createElement('canvas'); c.width = c.height = 16;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 16, 16);
+      const d = g.getImageData(0, 0, 16, 16).data, sum = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) for (let ch = 0; ch < 3; ch++) sum[ch] += (d[i + ch] / 255) ** 2.2;
+      t.userData.k.set(...sum.map(v => 1 / Math.max(0.02, v / 256)));
+    }
+    t.dispose(); t.image = img; t.needsUpdate = true;
+  }
+  // Photo detail on a material. names: [texture, repeats per unit of uv] picked by `pick`
+  // (a vertex-shader float: 0, 1, 2); uv: a vertex-shader vec2 (phL = the vertex in metres in the
+  // object's own frame, phS = its scale, phWall = metres across and up the face it is on);
+  // normal: strength of the matching normal maps (0 = none); mask: a fragment-shader float, 0
+  // where the surface is something else (a window); gain: a fragment-shader factor;
+  // extra: more textures, by uniform name.
+  const PHOTO_VERT = `
+#ifdef USE_INSTANCING
+  vec3 phS = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+#else
+  vec3 phS = vec3(1.0);
+#endif
+  vec3 phL = position * phS;
+  vec2 phWall = abs(normal.y) > 0.9 ? phL.xz : (abs(normal.x) > abs(normal.z) ? phL.zy : phL.xy);`;
+  function photoDetail(m, { names, uv = 'phWall', pick = '0.0', normal = 0, mask = '1.0', gain = '1.0', extra = {} }) {
+    const prev = m.onBeforeCompile, pkey = m.customProgramCacheKey;
+    const cols = names.map(([n]) => photo(n)), nrms = normal ? names.map(([n]) => photo(n, 'normal')) : [];
+    if (normal) { m.normalMap = nrms[0]; m.normalScale = new THREE.Vector2(normal, normal); }
+    const sel = (first, rest) => names.reduce((acc, [, rp], i) => i ? `mix(${acc}, ${rest(i, rp)}, step(${i - 0.5}, vPhPick))` : first(rp), '');
+    const col = sel(rp => `texture2D(uPh0, vPhUv * ${rp.toFixed(4)}).rgb * uPhK0`, (i, rp) => `texture2D(uPh${i}, vPhUv * ${rp.toFixed(4)}).rgb * uPhK${i}`);
+    const nrm = sel(rp => `texture2D(normalMap, vPhUv * ${rp.toFixed(4)}).xyz`, (i, rp) => `texture2D(uPhN${i}, vPhUv * ${rp.toFixed(4)}).xyz`);
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      cols.forEach((t, i) => { sh.uniforms['uPh' + i] = { value: t }; sh.uniforms['uPhK' + i] = { value: t.userData.k }; });
+      nrms.forEach((t, i) => { if (i) sh.uniforms['uPhN' + i] = { value: t }; });
+      for (const [u, t] of Object.entries(extra)) sh.uniforms[u] = { value: t };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPhUv;\nvarying float vPhPick;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>${PHOTO_VERT}
+  vPhUv = ${uv};
+  vPhPick = ${pick};
+#ifdef USE_NORMALMAP
+  vNormalMapUv = vPhUv;
+#endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPhUv;\nvarying float vPhPick;\n'
+          + cols.map((t, i) => `uniform sampler2D uPh${i};\nuniform vec3 uPhK${i};\n`).join('') + nrms.map((t, i) => i ? `uniform sampler2D uPhN${i};\n` : '').join('')
+          + Object.keys(extra).map(u => `uniform sampler2D ${u};\n`).join(''))
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  float phMask = ${mask};
+  diffuseColor.rgb *= mix(vec3(1.0), (${col}) * ${gain}, phMask);`);
+      if (normal) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps
+        .replace('texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0', `(${nrm}) * 2.0 - 1.0`).replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * phMask;'));
+    };
+    m.customProgramCacheKey = () => pkey.call(m) + '+photo:' + JSON.stringify([names, uv, pick, normal, mask, gain, Object.keys(extra)]);
+    return m;
+  }
+
   // Solar strip: 120 degrees of circumference at r = 3.8 m is ~8 m wide, 13 m long.
   const solarTex = canvasTexture(256, 256, (g, w, h) => {
     g.fillStyle = '#8e969f'; g.fillRect(0, 0, w, h);
@@ -996,21 +1085,34 @@
   // drum; soil can be bare (brown) until the lawns are sown (uGreen)
   function groundMat(green) {
     const m = mat({ color: 0xffffff, roughness: green ? 0.95 : 0.85, metalness: 0 });
+    // photo detail by place in the city (metres round the drum and along it), so it runs on across the tiles:
+    // lawn, or soil for allotments (aKind 1) and before sowing; slab paving, or cobbles on the plazas (aKind 1)
+    const phA = photo(green ? 'grass' : 'slabs'), phB = photo(green ? 'soil' : 'cobbles'), phNB = photo(green ? 'soil' : 'cobbles', 'normal');
+    const rpA = green ? 1 / 2.0 : 1 / 1.3, rpB = green ? 1 / 3.0 : 1 / 1.4;
+    m.normalMap = photo(green ? 'grass' : 'slabs', 'normal'); m.normalScale = new THREE.Vector2(green ? 0.5 : 0.45, green ? 0.5 : 0.45);
     m.userData.uGreen = { value: 1 };
     m.customProgramCacheKey = () => 'cityground' + green + CITY_L;
     const period = CITY_L;                     // noise periods divide the circumference: no seam
     m.onBeforeCompile = sh => {
       sh.uniforms.cityNoise = { value: cityNoiseTex };
       sh.uniforms.uGreen = m.userData.uGreen;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCity;')
+      Object.assign(sh.uniforms, { uPhA: { value: phA }, uPhB: { value: phB }, uPhKA: { value: phA.userData.k }, uPhKB: { value: phB.userData.k }, uPhNB: { value: phNB } });
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCity;\nattribute float aKind;\nvarying float vKind;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
   vec4 cityP = instanceMatrix * vec4(transformed, 1.0);
 #else
   vec4 cityP = vec4(transformed, 1.0);
 #endif
-  vCity = vec2((atan(cityP.y, cityP.x) / 6.2831853 + 0.5) * ${period.toFixed(3)}, cityP.z);`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vCity;\nuniform sampler2D cityNoise;\nuniform float uGreen;')
+  vCity = vec2((atan(cityP.y, cityP.x) / 6.2831853 + 0.5) * ${period.toFixed(3)}, cityP.z);
+  vKind = aKind;
+#ifdef USE_NORMALMAP
+  vNormalMapUv = vCity;
+#endif`);
+      const other = green ? 'max(vKind, 1.0 - uGreen)' : 'vKind';      // how much of the second texture
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vCity;\nvarying float vKind;\nuniform sampler2D cityNoise, uPhA, uPhB, uPhNB;\nuniform vec3 uPhKA, uPhKB;\nuniform float uGreen;')
+        .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0',
+          `mix(texture2D(normalMap, vCity * ${rpA.toFixed(4)}).xyz, texture2D(uPhNB, vCity * ${rpB.toFixed(4)}).xyz, ${other}) * 2.0 - 1.0`))
         .replace('#include <color_fragment>', `#include <color_fragment>
   ${green ? 'diffuseColor.rgb = mix(vec3(0.30, 0.22, 0.15), diffuseColor.rgb, uGreen);' : ''}
   float cn = texture2D(cityNoise, vCity * vec2(${(176 / period).toFixed(6)}, 0.125)).r * 0.55
@@ -1019,10 +1121,8 @@
   ${green ? `float fn = texture2D(cityNoise, vCity * vec2(0.83, 0.83)).r;
   diffuseColor.rgb *= 0.86 + 0.28 * fn;
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.1, 0.68), smoothstep(0.58, 0.82, cn) * 0.55 * uGreen);`
-  : `vec2 sl = fract(vCity / vec2(0.75, 0.75));
-  float jt = smoothstep(0.0, 0.045, min(min(sl.x, 1.0 - sl.x), min(sl.y, 1.0 - sl.y)));
-  diffuseColor.rgb *= 0.8 + 0.2 * jt;
-  diffuseColor.rgb *= 0.93 + 0.14 * texture2D(cityNoise, vCity * vec2(1.7, 1.7)).r;`}`);
+  : ''}
+  diffuseColor.rgb *= mix(texture2D(uPhA, vCity * ${rpA.toFixed(4)}).rgb * uPhKA, texture2D(uPhB, vCity * ${rpB.toFixed(4)}).rgb * uPhKB, ${other});`);
     };
     return glow(m);
   }
@@ -1147,6 +1247,9 @@
     m.customProgramCacheKey = () => 'foliage';
     return glow(m);
   }
+  // leaves on a crown: the leaf photo as detail, darker in the gaps between the leaves (its opacity map)
+  // (three layers of the sheet, turned and scaled against each other, so its 3 x 3 rows of leaves do not show as a grid)
+  const leafMat = uv => photoDetail(foliageMat(), { names: [['leaves', 1]], uv, gain: 'mix(0.5, 1.1, max(max(texture2D(uPhOp, vPhUv).r, texture2D(uPhOp, mat2(0.80, -0.60, 0.60, 0.80) * vPhUv * 1.37 + 0.31).r), texture2D(uPhOp, mat2(0.33, -0.95, 0.95, 0.33) * vPhUv * 0.71 + 0.67).r))', extra: { uPhOp: photo('leaves', 'opacity') } });
   // a crown of several foliage clusters, lumpy (displaced by a hash of the position, so
   // shared corners stay together) with ambient occlusion baked into the vertex colours
   function crownGeo(kind) {
@@ -1178,25 +1281,6 @@
     return g;
   }
   const withWhite = g => { g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(g.attributes.position.count * 3).fill(1), 3)); return g; };
-  function tiledRoof(m) {                        // rows of roof tiles or standing seams, by height above the floor
-    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
-    m.onBeforeCompile = (sh, r) => {
-      prev.call(m, sh, r);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vRoofR;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
-#ifdef USE_INSTANCING
-  vRoofR = length((instanceMatrix * vec4(transformed, 1.0)).xy);
-#else
-  vRoofR = length(transformed.xy);
-#endif`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vRoofR;')
-        .replace('#include <color_fragment>', `#include <color_fragment>
-  float rr = fract(vRoofR * 3.4);
-  diffuseColor.rgb *= 0.78 + 0.22 * smoothstep(0.0, 0.3, rr);`);
-    };
-    m.customProgramCacheKey = () => key.call(m) + '+tiles';
-    return m;
-  }
   const fadeU = { near: { value: 1e6 }, far: { value: 2e6 } };   // walking: far glass and cables fade out (no moire grid)
   function fadeFar(m) {
     const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
@@ -1224,8 +1308,6 @@
       const x0 = col * TW, y0 = (2 - row) * TH;         // the texture is flipped: row 0 at the bottom
       g.save(); g.beginPath(); g.rect(x0, y0, TW, TH); g.clip();
       g.fillStyle = ['#f2f2f0', '#e2ddd6', '#dcd3cc'][row]; g.fillRect(x0, y0, TW, TH);
-      if (row === 1) { g.strokeStyle = 'rgba(80,60,40,0.35)'; g.lineWidth = 1; for (let x = x0 + 4; x < x0 + TW; x += 6) { g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + TH); g.stroke(); } }
-      if (row === 2) { g.fillStyle = 'rgba(90,60,50,0.28)'; for (let y = y0; y < y0 + TH; y += 4) { g.fillRect(x0, y, TW, 1); for (let x = x0 + ((y / 4) % 2) * 6; x < x0 + TW; x += 12) g.fillRect(x, y, 1, 4); } }
       const glass = (x, y, ww, hh) => {               // in metres-ish units of the 128 x 64 tile (wall 3.6 m: 1 m = 17.8 px)
         const gr = g.createLinearGradient(0, y0 + y, 0, y0 + y + hh);   // the sky reflected at the top, the room behind lower down
         gr.addColorStop(0, '#a9c2d4'); gr.addColorStop(0.35, '#5b7890'); gr.addColorStop(1, '#22303c');
@@ -1251,7 +1333,9 @@
         .replace('#include <uv_vertex>', `#include <uv_vertex>\n  vMapUv = vMapUv * vec2(${(1 / 7).toFixed(6)}, ${(1 / 3).toFixed(6)}) + vec2(${col} / 7.0, aHouse.z / 3.0);`);
     };
     m.customProgramCacheKey = () => 'atlas' + mode;
-    return glow(m);
+    // the cladding itself is a photo (render, timber boards, brick: aHouse.z), tinted by the house's colour; not on glass and doors
+    return photoDetail(glow(m), { names: [['plaster', 1 / 2.5], ['boards', 1 / 2.0], ['brick', 1 / 1.0]], pick: 'aHouse.z', normal: 0.8,
+      mask: 'smoothstep(0.56, 0.64, texture2D(map, vMapUv).g)' });
   }
   // roofs and other unit shapes (bottom at y = 0, footprint -0.5..0.5)
   const triGeo = v => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v.flat(), 3));
@@ -1340,11 +1424,13 @@
       const sh = new THREE.Matrix4().set(w, 0, 0, 0, gx * w, H, gz * dd, y0, 0, 0, dd, 0, 0, 0, 0, 1);   // the top follows the slope
       return at(xc, t.z0w, zc).multiply(sh);
     };
-    part('paving', [unitBox], [groundMat(false)], sp.T.paving.items.map(t => tileM(t)),
+    part('paving', [unitBox.clone()], [groundMat(false)], sp.T.paving.items.map(t => tileM(t)),
       { label: 'paving and fill', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
+        attrs: [{ name: 'aKind', size: 1, values: sp.T.paving.items.map(t => [t.type === 'plaza' ? 1 : 0]) }],
         colors: [sp.T.paving.items.map((t, k) => vary(LAND[t.type], k, 0.4))] });
-    part('soil', [unitBox], [groundMat(true)], sp.T.soil.items.map(t => tileM(t)),
+    part('soil', [unitBox.clone()], [groundMat(true)], sp.T.soil.items.map(t => tileM(t)),
       { label: 'growing medium and fill', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
+        attrs: [{ name: 'aKind', size: 1, values: sp.T.soil.items.map(t => [t.type === 'allot' ? 1 : 0]) }],
         colors: [sp.T.soil.items.map((t, k) => vary(LAND[t.type], k, 0.6))] });
     part('water', [unitBox], [glow(mat({ color: 0xffffff, roughness: 0.08, metalness: 0.1 }))], sp.T.water.items.map(t => tileM(t, 0.25)),
       { label: 'pond liner and water', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
@@ -1353,7 +1439,7 @@
       { label: 'hill', approach: up, radius: 4, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
         colors: [sp.T.mound.items.map((m, k) => vary(LAND.park, k + 5, 0.5))] });
     // retaining walls (with a railing where the drop is 0.5 m or more), steps, ramps
-    const wallMat = glow(mat({ color: 0xb9b4aa, roughness: 0.9, metalness: 0 }));
+    const wallMat = photoDetail(glow(mat({ color: 0xb9b4aa, roughness: 0.9, metalness: 0 })), { names: [['concrete', 1 / 2.5]] });
     const railMat = mat({ color: 0x3a3f45, roughness: 0.5, metalness: 0.6 });
     const wallM = (w, rail) => {
       const xm = (w.x0 + w.x1) / 2, zm = (w.z0 + w.z1) / 2, len = Math.hypot(w.x1 - w.x0, w.z1 - w.z0) + 0.3, alongX = Math.abs(w.x1 - w.x0) > Math.abs(w.z1 - w.z0);
@@ -1373,7 +1459,7 @@
       const bottom = Math.min(f.dh0, f.dh1) - 0.3;
       return scaled(at((x0 + x1) / 2, s.z0w, (z0 + z1) / 2, s.base + bottom), x1 - x0, top - bottom, z1 - z0);
     };
-    part('step', [unitBox], [glow(mat({ color: 0xc9c3b6, roughness: 0.85 }))], sp.T.step.items.map(stepM),
+    part('step', [unitBox], [photoDetail(glow(mat({ color: 0xc9c3b6, roughness: 0.85 })), { names: [['concrete', 1 / 2.5]] })], sp.T.step.items.map(stepM),
       { label: 'steps', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => true, lod: true });
     const rampM = r => {
       const f = r.f, xm = (f.x0 + f.x1) / 2, zm = (f.z0 + f.z1) / 2, lo = Math.min(f.dh0, f.dh1), hi = Math.max(f.dh0, f.dh1);
@@ -1381,10 +1467,10 @@
       const across = f.ax === 'z' ? f.x1 - f.x0 : f.z1 - f.z0, long = f.ax === 'z' ? f.z1 - f.z0 : f.x1 - f.x0;
       return scaled(at(xm, r.z0w, zm, r.base + lo).multiply(new THREE.Matrix4().makeRotationY(rot)), across, hi - lo, long);
     };
-    part('ramp', [wedgeGeo], [glow(mat({ color: 0xd3cdbf, roughness: 0.9 }))], sp.T.ramp.items.map(rampM),
+    part('ramp', [wedgeGeo], [photoDetail(glow(mat({ color: 0xd3cdbf, roughness: 0.9 })), { names: [['concrete', 1 / 2.5]] })], sp.T.ramp.items.map(rampM),
       { label: 'ramp', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => true, lod: true });
     // halls: neighbourhood centres and utility plant rooms, one storey, built from 4 m modules (on a plinth)
-    const hallTex = facadeTexture('hall'), hallWall = glow(mat({ map: hallTex, roughness: 0.6, metalness: 0.05 }));
+    const hallTex = facadeTexture('hall'), hallWall = photoDetail(glow(mat({ map: hallTex, roughness: 0.6, metalness: 0.05 })), { names: [['concrete', 1 / 2.5]], mask: 'smoothstep(0.5, 0.8, texture2D(map, vMapUv).g)' });   // not on the glass
     const hallRoof = glow(mat({ color: 0xd0d2d4, roughness: 0.75, metalness: 0.2 }));
     part('hall', [unitBox], [[hallWall, hallWall, hallRoof, hallRoof, hallWall, hallWall]],
       sp.T.hall.items.map(b => scaled(at((b.x0 + b.x1) / 2, b.z0w, (b.z0 + b.z1) / 2, b.base - 0.5), b.x1 - b.x0 - 0.05,
@@ -1393,7 +1479,9 @@
         colors: [sp.T.hall.items.map((b, k) => vary(b.kind === 'utility' ? 0xb9bcc0 : 0xf1e6d2, k, 0.3))] });
     // houses: a body (and an L-wing), one of four roof shapes, facade from the atlas, colours from the plan
     const frontMat = atlasMat(0), backMat = atlasMat(1), sideMat = atlasMat(2);
-    const roofMat = glow(tiledRoof(mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide })));
+    // roof tiles: rows along the eaves, by the distance down the slope from the ridge (flat roofs: straight across)
+    const roofMat = photoDetail(glow(mat({ color: 0xffffff, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide })), { names: [['roof', 1 / 2.4]], normal: 0.9,
+      uv: `abs(normal.y) > 0.9 ? phL.xz : (abs(normal.x) > abs(normal.z) ? vec2(phL.z, (1.0 - position.y) * length(vec2(phS.y, 0.25 * phS.x))) : vec2(phL.x, (1.0 - position.y) * length(vec2(phS.y, 0.5 * phS.z))))` });
     const H = sp.T.house.items;
     const hFrame = h => at(h.x, h.z0w, h.z, h.base).multiply(new THREE.Matrix4().makeRotationY(h.rot));
     const body = h => scaled(hFrame(h).multiply(new THREE.Matrix4().makeTranslation(0, -0.4, 0)), h.w, h.h + 0.4, h.d);
@@ -1454,7 +1542,7 @@
       return scaled(at(tr.x, tr.z0w, tr.z, tr.base - 0.1).multiply(new THREE.Matrix4().makeRotationY(k * 2.4)), sc, sc, sc); };
     const tm = TR.map(treeM);
     part('tree', [trunkGeo, crowns.round, crowns.conifer, crowns.column],
-      [foliageMat(0.95), foliageMat(), foliageMat(), foliageMat()],
+      [photoDetail(foliageMat(0.95), { names: [['bark', 1]], uv: 'uv * vec2(1.0, 3.0)', normal: 1 }), leafMat('uv * vec2(36.0, 18.0)'), leafMat('uv * vec2(30.0, 30.0)'), leafMat('uv * vec2(30.0, 15.0)')],
       tm, { label: 'tree', shadow: i => i > 0, lod: true, split: true,
         places: [null, ...['round', 'conifer', 'column'].map(s => TR.map((tr, k) => (tr.s || 'round') === s ? tm[k] : ZERO))],
         colors: [TR.map(() => new THREE.Color(0x5b4636)), ...[0, 1, 2].map(() => TR.map((t, k) => { const g = GREENS[t.s || 'round']; return vary(g[k % g.length], k, 0.5); }))] });
@@ -1472,7 +1560,7 @@
     const gM = (it, kind) => it.kind !== kind ? ZERO : kind === 'bush' ? scaled(fM(it), it.s, it.s, it.s)
       : scaled(fM(it), it.len, kind === 'hedge' ? 1.1 : kind === 'fence' ? 1.0 : 0.28, kind === 'fence' ? 0.05 : kind === 'hedge' ? 0.65 : 1.1);
     const hedgeGeo = withWhite(new THREE.BoxGeometry(1, 1, 1, 4, 2, 1).translate(0, 0.5, 0));
-    part('green', [crownGeo('bush'), hedgeGeo, unitBox, unitBox], [foliageMat(), foliageMat(), glow(mat({ color: 0xffffff, roughness: 0.7 })), groundMat(true)],
+    part('green', [crownGeo('bush'), hedgeGeo, unitBox, unitBox], [leafMat('uv * vec2(16.0, 8.0)'), leafMat('phWall * 4.0'), glow(mat({ color: 0xffffff, roughness: 0.7 })), groundMat(true)],
       GR.map(fM), { label: 'garden greenery', shadow: i => i < 3, lod: true, finish: true, split: true,
         places: ['bush', 'hedge', 'fence', 'flower'].map(k => GR.map(it => gM(it, k))),
         colors: [GR.map((it, k) => vary(0x4f7d34, k + 3, 0.7)), GR.map((it, k) => vary(0x3f6a2c, k + 5, 0.3)),
@@ -4164,6 +4252,8 @@
       lightEl.className = state === 'Sunlight' ? 'ok' : 'warn';
       if (state !== lastState) { srEl.textContent = `Station is in ${state.toLowerCase()}`; lastState = state; }
     }
+    if (photoWanted) { photoWanted = false; loadPhotos(); }
+    if (photoQueue.length) applyPhoto();
     if (warmDraw) { const w = warmDraw; warmDraw = null; w(); renderer.shadowMap.needsUpdate = true; }
     renderer.clear();
     renderer.render(bg, bgCamera);

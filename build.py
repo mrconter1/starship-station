@@ -6,6 +6,7 @@ and refuses to build if it would not fit.
 
     python build.py
 """
+import base64
 import json
 import math
 import re
@@ -51,6 +52,12 @@ def three_as_global(src: str) -> str:
     return "const THREE=(()=>{" + body + "\nreturn{" + ",".join(pairs) + "};})();"
 
 
+def textures() -> dict[str, str]:
+    """Every vendor/textures/*.jpg (CC0 photo maps, see the README there) as a data URI: TEX.<name>_<map>."""
+    return {f.stem: "data:image/jpeg;base64," + base64.b64encode(f.read_bytes()).decode("ascii")
+            for f in sorted((ROOT / "vendor/textures").glob("*.jpg"))}
+
+
 def main() -> None:
     station = json.loads((ROOT / "station/station.json").read_text(encoding="utf-8"))
     errors = check(station)
@@ -76,7 +83,8 @@ def main() -> None:
         + ";\nconst LAUNCH = " + json.dumps(json.loads((ROOT / "station/launch.json").read_text(encoding="utf-8")))
         + ";\nconst CITY = " + json.dumps(json.loads((ROOT / "station/city.json").read_text(encoding="utf-8")), separators=(",", ":"))
         + ";\nconst DRUM5 = " + json.dumps(json.loads((ROOT / "station/drum5.json").read_text(encoding="utf-8")))
-        + ";\nconst CITY5 = " + json.dumps(json.loads((ROOT / "station/city5.json").read_text(encoding="utf-8")), separators=(",", ":")) + ";",
+        + ";\nconst CITY5 = " + json.dumps(json.loads((ROOT / "station/city5.json").read_text(encoding="utf-8")), separators=(",", ":"))
+        + ";\nconst TEX = " + json.dumps(textures(), separators=(",", ":")) + ";",
         "/*THREE_JS*/": three.replace("</script", "<\\/script"),
         "/*APP_JS*/": app,
     }.items():

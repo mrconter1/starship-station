@@ -2822,7 +2822,7 @@ void main() {
       inst(unitBox(), mat({ color: 0x3d4248, roughness: 0.5, metalness: 0.6 }), items, { phase: 'hull' }); }
 
     // ---- the valley floor: lawn or paving by district, a promenade all round, woodland paths
-    const KIND_GROUND = { park: 0x5f8f3e, forest: 0x46703a, rows: 0x6a9547, courts: 0x6e9a4a, campus: 0x6f9a4b, food: 0x78894a,
+    const KIND_GROUND = { park: 0x62a83e, forest: 0x3a5a2a, rows: 0x6a9547, courts: 0x739c4c, campus: 0x6f9a4b, food: 0x8d8a4c,
       street: 0xd3cbbb, mall: 0xcfc8ba, towers: 0xc9c3b6 };
     const PAVED = new Set(['street', 'mall', 'towers']);
     const dOf = x => C6.districts.find(d => x >= d.x0 && x < d.x1) || C6.districts[C6.districts.length - 1];
@@ -2889,30 +2889,74 @@ void main() {
     // ---- the terraces up the anti-sunward wall: four levels of two storeys, each on a fill with a
     // retaining wall, a garden terrace on the roof in front of the level above; greenhouses above the
     // food districts, orchards above the forests
-    const gardens = [], bushes = [], orchard = [];
+    const gardens = [], bushes = [], orchard = [], balcony = [], rails = [];
     const LV = C6.terrace_levels;
+    // Each district's terraces have their own look: a palette of render colours, a cladding, a window
+    // rhythm; along a level the blocks come in lengths of 8 to 16 m, some one storey with a bigger roof
+    // garden, some with balconies, and now and then a gap with a garden and steps up to the next level.
+    const TPAL = [[0xe9c7a0, 0xd99a74, 0xf2e3c6, 0xc9d4bd, 0xe4b48c], [0xd5dee6, 0xb6c7d6, 0xeef0ef, 0xc4b8d2, 0xa9bccc],
+      [0xf1d8a2, 0xe3b685, 0xd8e3c6, 0xf4ece0, 0xd6a26e], [0xcfdac4, 0xa8c0a1, 0xe8e2cf, 0xd9c2a2, 0xb8cfb3], [0xe7d0d0, 0xd3a9a3, 0xf2e6dc, 0xc7c1d8, 0xe0bfa8]];
     C6.terraces.forEach((t, k) => {
-      const lv = LV[t.level], nxt = LV[t.level + 1], len = t.x1 - t.x0, n = Math.max(1, Math.round(len / 12)), sl = len / n;
+      const lv = LV[t.level], nxt = LV[t.level + 1], rs = seeded(t.d * 131 + t.level * 17 + 5);
       const zb = lv.z_back - 1.5, zf = lv.z_front, dd = zf - zb, zc = (zb + zf) / 2, g0 = t6Floor(zf) - 0.3;
-      for (let i = 0; i < n; i++) {
-        const x = t.x0 + (i + 0.5) * sl, ki = k * 31 + i;
+      const pal = TPAL[t.d % TPAL.length], spacing = [2.6, 3.0, 3.4, 2.8, 3.2][t.d % 5], clad = [0, 2, 1, 0, 2][(t.d + t.level) % 5];
+      const gz0 = nxt ? nxt.z_front : zb;
+      for (let x0 = t.x0; x0 < t.x1 - 0.5;) {
+        const sl = Math.min(t.x1 - x0, 8 + rs() * 8), x = x0 + sl / 2, ki = k * 131 + Math.round(x0);
+        const kind = t.use !== 'housing' ? t.use : rs() < 0.12 ? 'gap' : rs() < 0.18 ? 'low' : 'full';
         walls.push({ x, m4: t6Box(x, zc, g0, sl + 0.02, lv.h_floor - g0, dd), col: vary(0xb9b4aa, ki, 0.3), aWin: [0, 3, 0, -1], aPick: [3] });
-        if (t.use === 'housing') walls.push({ x, m4: t6Box(x, zc, lv.h_floor, sl + 0.02, lv.h_top - lv.h_floor, dd),
-          col: vary([0xeee6d8, 0xdfe4e6, 0xe8d9c4, 0xd6cfc2][(k + i) % 4], ki, 0.4), aWin: [0, 3.0, 0, lv.h_top - lv.h_floor - 0.3], aPick: [i % 3 === 0 ? 2 : 0] });
-        else if (t.use === 'greenhouse') { glassB.push({ x, m4: t6Box(x, zc, lv.h_floor, sl, lv.h_top - lv.h_floor, dd) });
-          crops.push({ x, m4: t6Box(x, zc, lv.h_floor, sl - 1, 0.9, dd - 2), col: vary(0x507f33, ki, 0.6) }); }
-        else walls.push({ x, m4: t6Box(x, zc, lv.h_floor, sl + 0.02, 1.1, dd), col: vary(0xb9b4aa, ki, 0.3), aWin: [0, 3, 0, -1], aPick: [3] });
-        const top = t.use === 'orchard' ? lv.h_floor + 1.1 : lv.h_top, gz0 = nxt ? nxt.z_front : zb;
-        if (zf - gz0 > 1) {
-          gardens.push({ x, m4: t6Box(x, (gz0 + zf) / 2, top, sl + 0.02, 0.35, zf - gz0), col: vary(t.use === 'orchard' ? 0x5c7f38 : 0x64913f, ki, 0.5) });
-          for (let j = 0; j < Math.round(sl / 3); j++) {
-            const xb = x - sl / 2 + 1.5 + j * 3;
-            if (t.use === 'orchard') orchard.push({ x: xb, s: 'round', r: 1.5 + rnd() * 0.5, z: (gz0 + zf) / 2 + (rnd() - 0.5) * 2, base: top + 0.35 });
-            else if (t.use === 'housing' && rnd() < 0.7) bushes.push({ x: xb, m4: t6Frame(xb, zf - 0.8, top + 0.35).multiply(new THREE.Matrix4().makeScale(1.1, 1.1, 1.1)), col: vary(0x4f7d34, ki + j, 0.7) });
+        let top = lv.h_top;
+        if (kind === 'full' || kind === 'low') {
+          const hh = kind === 'low' ? 3.2 : lv.h_top - lv.h_floor;
+          top = lv.h_floor + hh;
+          walls.push({ x, m4: t6Box(x, zc - (kind === 'low' ? 0 : rs() * 0.8), lv.h_floor, sl + 0.02, hh, dd), col: vary(pal[Math.floor(rs() * pal.length)], ki, 0.35),
+            aWin: [0, spacing, 0, hh - 0.3], aPick: [rs() < 0.25 ? (clad + 1) % 3 : clad] });
+          if (kind === 'full' && rs() < 0.55) for (let st = 1; st < 2; st++) {    // balconies on the upper storey's front
+            const y = lv.h_floor + 3.2 * st - 0.12;
+            balcony.push({ x, m4: t6Box(x, zf + 0.65, y, sl - 1.2, 0.18, 1.3), col: vary(0xe9e6e0, ki, 0.2) });
+            rails.push({ x, m4: t6Box(x, zf + 1.27, y + 0.18, sl - 1.2, 1.0, 0.05), col: C([0x3a3f45, 0x5b6f5a, 0x8a5a3c][t.d % 3]) });
+          }
+        } else if (kind === 'greenhouse') {
+          glassB.push({ x, m4: t6Box(x, zc, lv.h_floor, sl, lv.h_top - lv.h_floor, dd) });
+          crops.push({ x, m4: t6Box(x, zc, lv.h_floor, sl - 1, 0.9, dd - 2), col: vary(0x507f33, ki, 0.6) });
+        } else {                                       // an orchard, or a gap: a low wall, a garden, steps
+          top = lv.h_floor + (kind === 'gap' ? 0 : 1.1);
+          if (kind !== 'gap') walls.push({ x, m4: t6Box(x, zc, lv.h_floor, sl + 0.02, 1.1, dd), col: vary(0xb9b4aa, ki, 0.3), aWin: [0, 3, 0, -1], aPick: [3] });
+          else for (let sp = 0; sp < 8; sp++)          // steps up the retaining wall toward the next level
+            walls.push({ x: x - sl / 2 + 1.2, m4: t6Box(x - sl / 2 + 1.2, zf - 0.6 - sp * 0.35, top + sp * 1.0, 1.6, 1.0, 0.4), col: vary(0xcac4b8, ki + sp, 0.2), aWin: [0, 3, 0, -1], aPick: [3] });
+        }
+        const gz = kind === 'full' || kind === 'greenhouse' ? gz0 : zb;
+        if (zf - gz > 1) {
+          gardens.push({ x, m4: t6Box(x, (gz + zf) / 2, top, sl + 0.02, 0.35, zf - gz), col: vary(t.use === 'orchard' ? 0x5c7f38 : 0x64913f, ki, 0.5) });
+          for (let j = 0; j < Math.round(sl / 2.6); j++) {
+            const xb = x - sl / 2 + 1.3 + j * 2.6;
+            if (t.use === 'orchard' || kind === 'gap') orchard.push({ x: xb, s: 'round', r: 1.3 + rs() * 0.6, z: (gz + zf) / 2 + (rs() - 0.5) * 3, base: top + 0.35 });
+            else if (rs() < 0.75) bushes.push({ x: xb, m4: t6Frame(xb, zf - 0.8 - rs() * 2, top + 0.35).multiply(new THREE.Matrix4().makeScale(1.1, 0.8 + rs() * 0.8, 1.1)),
+              col: vary([0x4f7d34, 0x6a8a3a, 0x8a5a7a, 0xb06a4a][Math.floor(rs() * 4)], ki + j, 0.6) });   // hedges and flowering shrubs
           }
         }
+        x0 += sl;
       }
     });
+    // ---- the districts' own dressing: tree clusters and flower beds in the parks, undergrowth in the forests
+    { const rp = seeded(60061), pz = (C6.paths.find(q => q.kind === 'promenade') || { z: 6 }).z;
+      T6_EXTRA_TREES.length = 0; t6Blocks = null;
+      for (const d of C6.districts) {
+        if (d.kind === 'park') for (let i = 0; i < 70; i++) {
+          const cx = d.x0 + 6 + rp() * (d.x1 - d.x0 - 12), cz = -11 + rp() * 33;
+          if (Math.abs(cz - pz) < 4.5 || t6Blocked(cx, cz)) continue;
+          if (i % 3) { T6_EXTRA_TREES.push({ x: cx, z: cz, r: 1.8 + rp() * 1.6, s: ['round', 'round', 'column', 'conifer'][i % 4], base: t6Floor(cz) });
+            if (T6_EXTRA_TREES.length > 400) break; }
+          else pads.push({ x: cx, m4: t6Box(cx, cz, t6Floor(Math.abs(cz) - 0.6) - 0.35, 2.5 + rp() * 3, 0.6, 1.2), col: C([0xd0413a, 0xe6b422, 0x8a4fb8, 0xe07aa8, 0xf2efe6][i % 5]) });   // flower beds
+        }
+        if (d.kind === 'forest') for (let i = 0; i < 160; i++) {
+          const cx = d.x0 + 2 + rp() * (d.x1 - d.x0 - 4), cz = -12 + rp() * 35;
+          if (Math.abs(cz - pz) < 3.5) continue;
+          bushes.push({ x: cx, m4: t6Frame(cx, cz, t6Floor(cz)).multiply(new THREE.Matrix4().makeScale(1.2 + rp(), 0.9 + rp() * 0.8, 1.2 + rp())), col: vary([0x2f5226, 0x3d6a2e, 0x4a5f2a][i % 3], i, 0.6) });
+        }
+      }
+      t6Blocks = null;                                 // the new trees stop the walker too
+    }
 
     // ---- the kits
     const WALL_ATTRS = [['aWin', 4], ['aPick', 1]];
@@ -2932,27 +2976,33 @@ void main() {
         new THREE.ConeGeometry(1.25, 0.6, 8, 1, true).translate(0, 2.4, 0)]);
       inst(tbl, glow(mat({ color: 0xffffff, roughness: 0.8, side: THREE.DoubleSide })), tables); }
     inst(unitBox(), photoDetail(glow(mat({ color: 0xffffff, roughness: 0.95 })), { names: [['grass', 1 / 2.0]], normal: 0.4 }), gardens, { cast: false });
-    inst(crownGeo('bush', 0), foliageMat(), bushes);
+    built.treeMeshes = [inst(crownGeo('bush', 0), foliageMat(), bushes)];
+    inst(unitBox(), glow(mat({ color: 0xffffff, roughness: 0.8 })), balcony);
+    inst(unitBox(), glow(mat({ color: 0xffffff, roughness: 0.5, metalness: 0.4 })), rails, { cast: false });
 
     // ---- trees: three kinds, sizes and greens varied; orchards on the terraces above the forests
-    { const all = [...C6.trees, ...orchard];
+    { const all = [...C6.trees, ...T6_EXTRA_TREES, ...orchard];
       const trunkGeo = withWhite(mergeGeos([new THREE.CylinderGeometry(0.13, 0.27, 3.8, 7).translate(0, 1.9, 0),
         ...[0, 2.1, 4.2].map(a => new THREE.CylinderGeometry(0.045, 0.1, 2.0, 5).translate(0, 1.0, 0).rotateZ(0.8).rotateY(a).translate(0, 3.1, 0))]));
       const GREENS = { round: [0x3f6e2f, 0x4c7d34, 0x5a8a3a, 0x6b8f3d, 0x7a8f35], conifer: [0x2c4f2a, 0x35602a, 0x29452c], column: [0x4f7d34, 0x5d8a3a] };
       const tm = all.map((tr, k) => { const sc = tr.r / 2.5 * (0.85 + 0.3 * seeded(k + 7)());
         return { x: tr.x, s: tr.s || 'round', k, m4: t6Frame(tr.x, tr.z, tr.base - 0.1).multiply(new THREE.Matrix4().makeRotationY(k * 2.4)).multiply(new THREE.Matrix4().makeScale(sc, sc, sc)) }; });
-      inst(trunkGeo, foliageMat(0.95), tm.map(t => ({ ...t, col: C(0x5b4636) })), { phase: 'plant' });
+      built.treeMeshes.push(inst(trunkGeo, foliageMat(0.95), tm.map(t => ({ ...t, col: C(0x5b4636) })), { phase: 'plant' }));
       for (const s of ['round', 'conifer', 'column'])
-        inst(crownGeo(s, 1), foliageMat(), tm.filter(t => t.s === s).map(t => ({ ...t, col: vary(GREENS[s][t.k % GREENS[s].length], t.k, 0.5) })), { phase: 'plant' });
+        built.treeMeshes.push(inst(crownGeo(s, 1), foliageMat(), tm.filter(t => t.s === s).map(t => ({ ...t, col: vary(GREENS[s][t.k % GREENS[s].length], t.k, 0.5) })), { phase: 'plant' }));
       built.trees = all; }
 
     // ---- the farm decks under the crown: six decks 3 m apart, crops under lamps; their fronts glow
-    { const deckMat = glow(mat({ color: 0x4a4f55, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide }));
+    { // the decks step back toward the crown, the lowest the narrowest, so from the town they read as lit shelves;
+      // their undersides carry the grow lamps of the deck below (a row every 2.4 m), their fronts the crops
+      const lampTex = canvasTexture(64, 64, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.fillRect(0, 26, w, 12); }, 1 / 8, 1 / 2.4);   // a lamp row every 2.4 m
+      const deckMat = glow(mat({ color: 0xc8ccd0, roughness: 0.8, metalness: 0.1, emissive: 0xffd6ef, emissiveMap: lampTex, emissiveIntensity: 0.8, side: THREE.DoubleSide }));
       const lipMat = mat({ color: 0x3f6b2e, roughness: 0.8, emissive: 0xd9a6ff, emissiveIntensity: 0.55, side: THREE.DoubleSide });
-      for (let k = 0; k < C6.farms.decks; k++) {
-        const h = 98 - 3 * (C6.farms.decks - 1) + 3 * k - 10, rho = T6R - h, zw = -Math.sqrt(Math.max(0, T6A * T6A - (T6A - h) ** 2));
-        add(mesh(t6Band(rho, zw, -1.5, true, 240), deckMat), 'town', 'range');
-        add(mesh(t6Annulus(rho - 1.0, rho, -1.5, true, 240), lipMat, false), 'town', 'range');
+      const ND = C6.farms.decks;
+      for (let k = 0; k < ND; k++) {
+        const h = 73 + 3 * k, rho = T6R - h, zw = -Math.sqrt(Math.max(0, T6A * T6A - (T6A - h) ** 2)), edge = -1.5 - 3.5 * (ND - 1 - k);
+        add(mesh(t6Band(rho, zw, edge, true, 240), deckMat), 'town', 'range');
+        add(mesh(t6Annulus(rho - 1.0, rho, edge, true, 240), lipMat, false), 'town', 'range');
       }
     }
 
@@ -2981,13 +3031,14 @@ void main() {
 
   // ---- design 6 walking: the valley floor; the glass's foot, the terraces' front wall and the buildings stop you
   let t6Blocks = null;
+  const T6_EXTRA_TREES = [];                     // park trees added by the viewer (city6.json has few there)
   function t6BlockList() {
     if (t6Blocks) return t6Blocks;
     const buckets = new Map(), put = (x0, x1, z0, z1) => {
       for (let b = Math.floor(x0 / 10); b <= Math.floor(x1 / 10); b++) { const k = ((b % 189) + 189) % 189; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push([x0, x1, z0, z1]); } };
     for (const b of C6.buildings) if (b.storeys > 0 || b.kind === 'greenhouse') put(b.x - b.w / 2, b.x + b.w / 2, b.z - b.dd / 2, b.z + b.dd / 2);
     for (const w of C6.water) put(w.x - w.w / 2, w.x + w.w / 2, w.z - w.dd / 2, w.z + w.dd / 2);
-    for (const t of C6.trees) put(t.x - 0.4, t.x + 0.4, t.z - 0.4, t.z + 0.4);
+    for (const t of [...C6.trees, ...T6_EXTRA_TREES]) put(t.x - 0.4, t.x + 0.4, t.z - 0.4, t.z + 0.4);
     return (t6Blocks = buckets);
   }
   function t6Blocked(x, z) {
@@ -3029,6 +3080,7 @@ void main() {
   }
   function torusWaterFrame(built, lit) {
     const SH = T6.shield, GS = T6.glass_side;
+    if (built) for (const m of built.treeMeshes) m.castShadow = walk.on;   // trees and shrubs cast only while walking (from outside they are a few pixels)
     waterU.uExposure.value = renderer.toneMappingExposure;
     waterLayers.length = 0;
     const tl = build.on && build.torus ? build.tl : null;
@@ -3782,7 +3834,8 @@ void main() {
     const asWalking = fn => {                  // run fn with the walking render state, then put everything back
       const fog0 = scene.fog, type0 = renderer.shadowMap.type, cast0 = glass.castShadow, far0 = farSun.visible;
       scene.fog = haze; renderer.shadowMap.type = THREE.PCFSoftShadowMap; glass.castShadow = true; farSun.visible = !!design.drum && feat.far;   // and the far shadow map's second Sun (the drums only: the torus walks with one wider map)
-      try { return fn(); } finally { scene.fog = fog0; renderer.shadowMap.type = type0; glass.castShadow = cast0; farSun.visible = far0; }
+      const tms = built.treeMeshes || [], tc0 = tms.map(m => m.castShadow); tms.forEach(m => { m.castShadow = true; });   // the torus's trees cast only while walking
+      try { return fn(); } finally { scene.fog = fog0; renderer.shadowMap.type = type0; glass.castShadow = cast0; farSun.visible = far0; tms.forEach((m, i) => { m.castShadow = tc0[i]; }); }
     };
     perf.walkWarm = false; warmBusy = true;
     asWalking(() => Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(scene, envNearCam.children[0])])).catch(() => {}).then(() => {   // and the reflections' town

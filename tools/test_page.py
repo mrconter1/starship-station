@@ -1,0 +1,249 @@
+"""Drive dist/station.html in a hidden (headless) Chromium and check that it holds 30 fps.
+
+    python build.py
+    python tools/test_page.py            every design; drum5 also uncapped and at 2880 x 1800
+    python tools/test_page.py --quick    drum5 only, 1920 x 1080
+    python tools/test_page.py --full     every design in all three set-ups
+
+For each design it loads the page, orbits and zooms the camera, plays the
+construction at three points of the timeline and, in the drums, walks, jogs and
+looks around (and runs Ship visit on design 5). Each phase is timed by the page's
+own recorder (window.__stationPerf.begin / end in src/app.js): mean frame rate,
+the 1 % low (from the 99th percentile frame time) and the worst frame.
+
+It fails (exit code 1) when, at 1920 x 1080 with the normal frame cap, a phase
+averages under 30 fps or its 1 % low is under 30 fps, when entering Walk has a
+frame longer than 100 ms, or when the page logs an error. The uncapped and
+2880 x 1800 runs are reported for headroom only. Other programs on the machine
+steal frames now and then, so a design with a slow phase is run once more and
+each phase keeps its better result; only a phase that is slow twice fails.
+
+Screenshots of every phase and results.json go to test-out/ (not in git).
+Needs: pip install playwright, and a Chromium from `playwright install chromium`.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = ROOT / "dist" / "station.html"
+OUT = ROOT / "test-out"
+DESIGNS = ["module", "ring", "ring2", "drum", "drum5"]
+MIN_FPS, MAX_WALK_FREEZE_MS = 30, 100
+# On a 60 Hz screen a 30 fps frame lasts 33.3 ms, and the timer reads 33 to 34: judge the 1 % low with that margin.
+MIN_LOW = 1000 / 34.5
+
+# camera drivers that run inside the page, one step per frame
+DRIVERS = """
+(() => {
+  const P = window.__stationPerf; let id = 0, undo = null;
+  window.__drive = kind => {
+    cancelAnimationFrame(id); if (undo) undo(); undo = null;
+    if (!kind) return;
+    const t0 = performance.now();
+    if (kind === 'orbit') {                     // turn round the station, tilt, and zoom in and out
+      const v = P.view(), r0 = v.r, el0 = v.el;
+      undo = () => { v.r = r0; v.el = el0; };
+      const step = () => { const t = (performance.now() - t0) / 1000;
+        v.az += 0.012; v.el = el0 + 0.25 * Math.sin(t * 0.9); v.r = r0 * (1 - 0.45 * Math.sin(t * 0.7) ** 2);
+        id = requestAnimationFrame(step); };
+      step();
+    } else if (kind === 'look') {               // walking: look round and up and down
+      const w = P.walk();
+      const step = () => { const t = (performance.now() - t0) / 1000;
+        w.yaw += 0.02; w.pitch = 0.05 + 0.5 * Math.sin(t * 1.1);
+        id = requestAnimationFrame(step); };
+      step();
+    }
+  };
+})();
+"""
+
+
+def chromium_path():
+    base = Path.home() / "AppData/Local/ms-playwright"
+    found = sorted(base.glob("chromium-*/chrome-win64/chrome.exe"), key=lambda p: int(p.parts[-3].split("-")[1]))
+    return str(found[-1]) if found else None
+
+
+class Run:
+    def __init__(self, pw, name, width, height, capped, shots):
+        self.name, self.shots, self.rows, self.errors, self.loads = name, shots, [], [], {}
+        args = ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl"]
+        if not capped:
+            args += ["--disable-frame-rate-limit", "--disable-gpu-vsync"]
+        self.browser = pw.chromium.launch(headless=True, args=args, executable_path=chromium_path())
+        self.page = self.browser.new_page(viewport={"width": width, "height": height})
+        self.page.on("console", lambda m: m.type == "error" and self.errors.append(f"console: {m.text}"))
+        self.page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
+        self.design = ""
+
+    def js(self, code):
+        return self.page.evaluate(code)
+
+    def phase(self, label, seconds, before=None, drive=None):
+        """Time one phase; `before` runs just after the recorder starts (so its own hitch is counted)."""
+        if drive:
+            self.js(f"() => window.__drive('{drive}')")
+        self.js("() => window.__stationPerf.begin()")
+        if before:
+            before()
+        time.sleep(seconds)
+        r = self.js("() => window.__stationPerf.end()")
+        if self.shots:
+            d = OUT / self.name.replace(" ", "-")
+            d.mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=str(d / f"{self.design}-{label.replace(' ', '-')}.png"))
+            time.sleep(0.8)                                 # reading the picture back disturbs a few frames: let them pass
+        if drive:
+            self.js("() => window.__drive(null)")
+        r.update(design=self.design, phase=label)
+        self.rows.append(r)
+        return r
+
+    def load(self, design):
+        self.design = design
+        self.page.goto("about:blank")
+        t = time.time()
+        self.page.goto(PAGE.as_uri() + "#" + design)
+        self.page.wait_for_function("() => window.__stationPerf && window.__stationPerf.bakeMs > 0", timeout=180000)
+        self.js(DRIVERS)
+        info = self.js("() => ({ firstFrameMs: window.__stationPerf.firstFrameMs, earthMs: window.__stationPerf.bakeMs })")
+        info["readyS"] = round(time.time() - t, 1)
+        if not self.loads:
+            info["gpu"] = self.js("""() => { const g = document.createElement('canvas').getContext('webgl2');
+                const e = g && g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : '?'; }""")
+        self.loads[design] = info
+        time.sleep(2)
+
+    def construction(self):
+        self.page.click("#btn-build")
+        time.sleep(1.5)
+        self.phase("build start", 4)
+        for frac in (0.35, 0.8):
+            self.js(f"() => {{ const s = document.getElementById('bb-slider'); s.value = String(Math.round(s.max * {frac})); s.dispatchEvent(new Event('input')); }}")
+            time.sleep(0.5)
+            self.phase(f"build {round(frac * 100)} %", 4, drive="orbit")
+        self.page.click("#btn-build")
+        time.sleep(1)
+
+    def design_run(self, design):
+        self.load(design)
+        self.phase("overview", 3)
+        self.phase("orbit and zoom", 5, drive="orbit")
+        if design.startswith("drum"):
+            try:
+                self.page.wait_for_function("() => window.__stationPerf.walkWarm !== false", timeout=60000)
+            except Exception:
+                self.errors.append(f"{design}: walk shaders were not ready after 60 s")
+            self.phase("enter walk", 2, before=lambda: self.page.click("#btn-walk"))
+            self.phase("walk standing", 3)
+            self.page.keyboard.down("KeyW")
+            self.phase("walk", 4)
+            self.page.keyboard.down("ShiftLeft")
+            self.phase("jog", 6)
+            self.phase("jog and look round", 5, drive="look")
+            self.page.keyboard.up("ShiftLeft")
+            self.page.keyboard.up("KeyW")
+            self.phase("leave walk", 2, before=lambda: self.page.click("#btn-walk"))
+            if self.js("() => !document.getElementById('btn-dock').hidden"):
+                self.phase("ship visit", 8, before=lambda: self.page.click("#btn-dock"))
+                self.page.click("#btn-dock")
+                time.sleep(0.5)
+        self.construction()
+
+    def close(self):
+        self.browser.close()
+
+
+def slow(r):
+    return (not r.get("frames") or r["fps"] < MIN_FPS or r["low1"] < MIN_LOW
+            or (r["phase"] == "enter walk" and r["worstMs"] > MAX_WALK_FREEZE_MS))
+
+
+def retry_slow(pw, run, width, height, capped):
+    """Run the designs that had a slow phase once more; each phase keeps the better of its two results."""
+    again = sorted({r["design"] for r in run.rows if slow(r)})
+    if not again:
+        return
+    print(f"slow phase in {', '.join(again)}: running again")
+    second = Run(pw, run.name, width, height, capped, shots=False)
+    for d in again:
+        try:
+            second.design_run(d)
+        except Exception as e:
+            second.errors.append(f"{d} (second run): {type(e).__name__}: {str(e).splitlines()[0]}")
+    second.close()
+    better = {(r["design"], r["phase"]): r for r in second.rows}
+    for i, r in enumerate(run.rows):
+        b = better.get((r["design"], r["phase"]))
+        if b and b.get("frames") and (not r.get("frames") or (slow(r), -b["low1"]) > (slow(b), -r["low1"])):
+            b["retried"] = True
+            run.rows[i] = b
+    run.errors += second.errors
+
+
+def table(run, gated):
+    print(f"\n{run.name}" + ("" if gated else "  (headroom only, not judged)"))
+    print(f"{'design':8}{'phase':22}{'fps':>7}{'1% low':>8}{'worst ms':>10}{'calls':>7}{'triangles':>11}{'px ratio':>9}  verdict")
+    bad = []
+    for r in run.rows:
+        if not r.get("frames"):
+            bad.append(f"{r['design']} {r['phase']}: no frames"); continue
+        why = []
+        if r["fps"] < MIN_FPS: why.append(f"mean {r['fps']:.0f} fps")
+        if r["low1"] < MIN_LOW: why.append(f"1 % low {r['low1']:.0f} fps")
+        if r["phase"] == "enter walk" and r["worstMs"] > MAX_WALK_FREEZE_MS: why.append(f"Walk froze {r['worstMs']:.0f} ms")
+        verdict = ("ok" if not why else "SLOW: " + ", ".join(why)) + (" (second run)" if r.get("retried") else "")
+        if why and gated: bad.append(f"{r['design']} {r['phase']}: {', '.join(why)}")
+        print(f"{r['design']:8}{r['phase']:22}{r['fps']:7.0f}{r['low1']:8.0f}{r['worstMs']:10.0f}{r['calls']:7d}{r['triangles']:11d}{r['pixelRatio']:9.2f}  {verdict}")
+    print("load: " + "; ".join(f"{d} first frame {i['firstFrameMs']} ms, Earth +{i['earthMs']} ms" for d, i in run.loads.items()))
+    return bad
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quick", action="store_true", help="drum5 only, 1920 x 1080 with the frame cap")
+    ap.add_argument("--full", action="store_true", help="every design in all three set-ups")
+    ap.add_argument("--designs", help="comma-separated designs instead of all")
+    a = ap.parse_args()
+    if not PAGE.exists():
+        sys.exit("dist/station.html is missing: run python build.py first")
+    designs = a.designs.split(",") if a.designs else ["drum5"] if a.quick else DESIGNS
+    setups = [("1080p capped", 1920, 1080, True, designs)]
+    if not a.quick:
+        extra = designs if a.full else [d for d in designs if d == "drum5"] or designs[-1:]
+        setups += [("1080p uncapped", 1920, 1080, False, extra), ("2880x1800 capped", 2880, 1800, True, extra)]
+    failures, results = [], {}
+    with sync_playwright() as pw:
+        for k, (name, w, h, capped, ds) in enumerate(setups):
+            run = Run(pw, name, w, h, capped, shots=True)
+            for d in ds:
+                try:
+                    run.design_run(d)
+                except Exception as e:                      # a broken phase is a failure, not a crash of the whole run
+                    run.errors.append(f"{d}: {type(e).__name__}: {str(e).splitlines()[0]}")
+            run.close()
+            if k == 0:
+                retry_slow(pw, run, w, h, capped)
+            bad = table(run, gated=k == 0)
+            failures += bad + [f"{name}: {e}" for e in run.errors]
+            for e in run.errors: print("  ERROR", e)
+            if k == 0: print("graphics: " + next(iter(run.loads.values()), {}).get("gpu", "?"))
+            results[name] = {"rows": run.rows, "loads": run.loads, "errors": run.errors}
+    OUT.mkdir(exist_ok=True)
+    (OUT / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    print(f"\nscreenshots and results.json: {OUT}")
+    if failures:
+        print(f"\nFAIL ({len(failures)})")
+        for f in failures: print("  " + f)
+        sys.exit(1)
+    print("\nPASS: every phase holds 30 fps at 1920 x 1080")
+
+
+if __name__ == "__main__":
+    main()

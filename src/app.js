@@ -1286,6 +1286,11 @@
       parts[type] = { type, meshes, place, geo: geos[0], mat: mats[0], items: sp.T[type] ? sp.T[type].items : [], ...extra };
       setPartOrder(parts[type], place.map((_, k) => k));
       meshes.forEach(im => im.computeBoundingSphere());
+      if (extra.split) {                       // a second set of meshes: while walking, the instances near enough to cast a shadow (see lodApply)
+        parts[type].cast0 = meshes.map(im => im.castShadow);
+        parts[type].twins = meshes.map(im => { const t = new THREE.InstancedMesh(im.geometry, im.material, Math.max(1, place.length));
+          t.count = 0; t.castShadow = im.castShadow; t.receiveShadow = true; t.frustumCulled = false; spin.add(t); return t; });
+      }
     }
     // the frame of a point on the floor: x around (with the spin), y up toward the axis, z along the axis
     const floorFrame = (a, z, r = R) => { const c = Math.cos(a), s = Math.sin(a);
@@ -1421,7 +1426,7 @@
     };
     const L0 = sp.T.vault.items[0].L;
     const glassGeo = new THREE.PlaneGeometry(1, L0).rotateX(-P / 2);
-    const cableGeo = new THREE.CylinderGeometry(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DV.cable_diameter_m / 2 / DV.cable_spacing_m, L0 + 0.05, 6)
+    const cableGeo = new THREE.CylinderGeometry(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DV.cable_diameter_m / 2 / DV.cable_spacing_m, L0 + 0.05, 4, 1, true)
       .rotateX(P / 2).translate(-0.5, -0.12, 0);           // the main cable along the pane's long edge, just outside the glass (x is scaled by the bay width)
     const glassMat = fadeFar(mat({ map: glassNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false }));
     part('vault', [cableGeo, glassGeo], [fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })), glassMat],
@@ -1450,7 +1455,7 @@
     const tm = TR.map(treeM);
     part('tree', [trunkGeo, crowns.round, crowns.conifer, crowns.column],
       [foliageMat(0.95), foliageMat(), foliageMat(), foliageMat()],
-      tm, { label: 'tree', shadow: i => i > 0, lod: true,
+      tm, { label: 'tree', shadow: i => i > 0, lod: true, split: true,
         places: [null, ...['round', 'conifer', 'column'].map(s => TR.map((tr, k) => (tr.s || 'round') === s ? tm[k] : ZERO))],
         colors: [TR.map(() => new THREE.Color(0x5b4636)), ...[0, 1, 2].map(() => TR.map((t, k) => { const g = GREENS[t.s || 'round']; return vary(g[k % g.length], k, 0.5); }))] });
     // street furniture and garden greenery, put in place with the trees at the end
@@ -1468,7 +1473,7 @@
       : scaled(fM(it), it.len, kind === 'hedge' ? 1.1 : kind === 'fence' ? 1.0 : 0.28, kind === 'fence' ? 0.05 : kind === 'hedge' ? 0.65 : 1.1);
     const hedgeGeo = withWhite(new THREE.BoxGeometry(1, 1, 1, 4, 2, 1).translate(0, 0.5, 0));
     part('green', [crownGeo('bush'), hedgeGeo, unitBox, unitBox], [foliageMat(), foliageMat(), glow(mat({ color: 0xffffff, roughness: 0.7 })), groundMat(true)],
-      GR.map(fM), { label: 'garden greenery', shadow: i => i < 3, lod: true, finish: true,
+      GR.map(fM), { label: 'garden greenery', shadow: i => i < 3, lod: true, finish: true, split: true,
         places: ['bush', 'hedge', 'fence', 'flower'].map(k => GR.map(it => gM(it, k))),
         colors: [GR.map((it, k) => vary(0x4f7d34, k + 3, 0.7)), GR.map((it, k) => vary(0x3f6a2c, k + 5, 0.3)),
           GR.map((it, k) => new THREE.Color([0xf4f2ec, 0xe8e2d4, 0x6d5a45][k % 3])),
@@ -1488,8 +1493,8 @@
     return built;
   }
   // write a part's instances in the given order of its places (so that a count reveals the first ones)
-  function setPartOrder(pt, idxs) {
-    pt.meshes.forEach((im, i) => {
+  function setPartOrder(pt, idxs, meshes = pt.meshes) {
+    meshes.forEach((im, i) => {
       const cols = pt.colors && pt.colors[i], pl = (pt.places && pt.places[i]) || pt.place, at = pt.attrs && pt.attrs[i];
       const buf = at ? im.geometry.getAttribute(at.name) : null;
       idxs.forEach((src, k) => {
@@ -1498,7 +1503,7 @@
         if (buf) buf.array.set(at.values[src], k * at.size);
       });
       im.instanceMatrix.needsUpdate = true;
-      if (cols) im.instanceColor.needsUpdate = true;
+      if (cols && im.instanceColor) im.instanceColor.needsUpdate = true;
       if (buf) buf.needsUpdate = true;
     });
   }
@@ -1597,9 +1602,18 @@
       else if (s === 2 && dd < LOD_MID[0]) s = 1;
       if (s !== c.state) { if ((s === 0) !== (c.state === 0)) changed = true; c.state = s; }
     }
-    lodApply(built, lod, changed);
+    // the shadow casters follow the walker: split again after every 12 m, and when walking starts or stops
+    const resplit = !changed && (walk.on !== !!lod.split || (walk.on && Math.hypot(wrapDx(walk.x - lod.split.x), (walk.sec - lod.split.sec) * CITY_W + walk.z - lod.split.z) > 12));
+    lodApply(built, lod, changed || resplit, resplit);
   }
-  function lodApply(built, lod, rewrite) {
+  // While walking the shadow map covers 45 m round the walker, but an instanced
+  // mesh is drawn whole into it: every tree and bush of the near neighbourhoods,
+  // about a third of the frame. So trees and garden greenery are split in two
+  // sets: those within SHADOW_NEAR of the walker (the Sun is low: a 10 m tree
+  // throws a 40 m shadow) cast shadows, the rest are only drawn.
+  const SHADOW_NEAR = 100;
+  const wrapDx = dx => { dx = ((dx % CITY_L) + CITY_L) % CITY_L; return dx > CITY_L / 2 ? dx - CITY_L : dx; };
+  function lodApply(built, lod, rewrite, splitOnly = false) {
     for (const c of lod.chunks) {
       c.grp.visible = c.state > 0;
       c.clumps.visible = c.state === 1;
@@ -1607,9 +1621,22 @@
     }
     if (!rewrite) return;
     const near = new Set(lod.chunks.filter(c => c.state === 0).map(c => c.id)), NB = CT.layout.neighbourhoods;
-    for (const pt of Object.values(built.parts)) if (pt.lod) {
-      const idxs = [];
+    lod.split = walk.on ? { x: walk.x, z: walk.z, sec: walk.sec } : null;
+    for (const pt of Object.values(built.parts)) if (pt.lod && (pt.twins || !splitOnly)) {
+      let idxs = [];
       pt.items.forEach((it, k) => { if (near.has(it.sec * NB + (it.nb ?? 0))) idxs.push(k); });
+      if (pt.twins) {
+        const cast = [];
+        if (lod.split) {
+          const rest = [];
+          for (const k of idxs) { const it = pt.items[k];
+            (Math.hypot(wrapDx(it.x - walk.x), (it.sec - walk.sec) * CITY_W + it.z - walk.z) < SHADOW_NEAR ? cast : rest).push(k); }
+          idxs = rest;
+        }
+        setPartOrder(pt, cast, pt.twins);
+        pt.twins.forEach(t => { t.count = cast.length; });
+        pt.meshes.forEach((im, i) => { im.castShadow = lod.split ? false : pt.cast0[i]; });
+      }
       setPartOrder(pt, idxs);
       pt.meshes.forEach(im => { im.count = idxs.length; });
     }
@@ -1618,6 +1645,8 @@
     if (!built.lod) return;
     built.lod.on = on;
     built.lod.root.visible = on;
+    if (!on) for (const pt of Object.values(built.parts)) if (pt.twins) {       // one set again, all casting
+      pt.twins.forEach(t => { t.count = 0; }); pt.meshes.forEach((im, i) => { im.castShadow = pt.cast0[i]; }); built.lod.split = null; }
     if (on) { built.lod.chunks.forEach(c => { c.state = 2; }); lodUpdate(built, true); }
   }
 
@@ -2111,6 +2140,7 @@
     scene.fog = on ? new THREE.FogExp2(0x9fb4c6, 0.00042) : null;
     fadeU.near.value = on ? 60 : 1e6; fadeU.far.value = on ? 520 : 2e6;
     renderer.shadowMap.type = on ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    resize();                                  // walking draws fewer pixels on a large screen (see prCap)
     if (!on) walk.eye = null;
     btnWalk.setAttribute('aria-pressed', String(on));
     document.body.classList.toggle('walking', on);
@@ -3930,6 +3960,7 @@
   const adapt = { start: 0, frames: 0, trial: null, lockedUntil: 0 };
   const perf = { fps: 0, pixelRatio };
   window.__stationPerf = perf;
+  perf.renderer = renderer; perf.scene = scene;
   perf.info = renderer.info;                                       // for checks: draw calls, triangles, programs
   // frame-time recorder for the test harness (tools/test_page.py): begin(), then end() gives the phase's numbers
   const frameLog = new Float32Array(120000);
@@ -3941,7 +3972,7 @@
     const slow = [];                                               // [frame number, ms] of the frames over 25 ms, to place a hitch
     for (let i = 0; i < n && slow.length < 40; i++) if (frameLog[i] > 25) slow.push([i, Math.round(frameLog[i])]);
     const a = Array.from(frameLog.subarray(0, n)).sort((x, y) => x - y), sum = a.reduce((v, x) => v + x, 0), p99 = a[Math.min(n - 1, Math.floor(n * 0.99))];
-    return { frames: n, avgMs: sum / n, p99Ms: p99, worstMs: a[n - 1], fps: 1000 * n / sum, low1: 1000 / p99,
+    return { frames: n, avgMs: sum / n, medMs: a[n >> 1], p99Ms: p99, worstMs: a[n - 1], fps: 1000 * n / sum, low1: 1000 / p99,
       calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length, pixelRatio, slow };
   };
   perf.build = () => build;                                        // for checks: the construction playback
@@ -3952,8 +3983,24 @@
   perf.sun = () => sun;
   perf.spin = () => spinAngle;
 
+  // The picture is drawn with at most so many pixels: the cost of a frame is
+  // mostly per pixel, and on a large or high-density screen walking in the city
+  // (shadows every frame, the whole vault overhead) fell to 21 to 24 fps at
+  // 2880 x 1800, and at full HD it sat right at the 60 Hz limit, so every other
+  // program on the machine cost a frame. Walking draws about 1.6 million pixels
+  // (1690 x 950 on a 16:9 screen) and the browser scales the picture up; from
+  // outside, where a frame is cheaper, up to 5.6 million.
+  const PX_WALK = 1.6e6, PX_VIEW = 5.6e6;
+  const prCap = () => Math.min(MAX_PR, Math.sqrt((walk.on ? PX_WALK : PX_VIEW) / Math.max(1, window.innerWidth * window.innerHeight)));
+  function fitPixelRatio() {                    // on a resize and when walking starts or stops
+    const pr = prCap();
+    if (pr === pixelRatio) return;
+    pixelRatio = perf.pixelRatio = pr; renderer.setPixelRatio(pr);
+    adapt.trial = null; adapt.start = performance.now(); adapt.frames = 0;
+  }
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    fitPixelRatio();
     renderer.setSize(w, h, false);
     camera.aspect = bgCamera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -3976,11 +4023,11 @@
       if (adapt.trial) {
         if (ms > adapt.trial.ms * 0.88) { setPR(adapt.trial.pr); adapt.lockedUntil = now + 30000; } // no real gain: undo
         adapt.trial = null;
-      } else if (ms > 24 && pixelRatio > 0.75 && now > adapt.lockedUntil) {
+      } else if (ms > 24 && pixelRatio > 0.75 * prCap() && now > adapt.lockedUntil) {
         adapt.trial = { ms, pr: pixelRatio };
-        setPR(Math.max(0.75, pixelRatio - 0.25));
-      } else if (ms < 18 && pixelRatio < MAX_PR) {
-        setPR(Math.min(MAX_PR, pixelRatio + 0.1));
+        setPR(Math.max(0.75 * prCap(), pixelRatio - 0.25));
+      } else if (ms < 18 && pixelRatio < prCap()) {
+        setPR(Math.min(prCap(), pixelRatio + 0.1));
       }
       perf.pixelRatio = pixelRatio;
     }

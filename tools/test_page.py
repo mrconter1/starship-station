@@ -1,8 +1,8 @@
 """Drive dist/station.html in a hidden (headless) Chromium and check that it holds 30 fps.
 
     python build.py
-    python tools/test_page.py            every design; drum5 also uncapped and at 2880 x 1800
-    python tools/test_page.py --quick    drum5 only, 1920 x 1080
+    python tools/test_page.py            every design; drum5 also at 2880 x 1800 and uncapped
+    python tools/test_page.py --quick    drum5 only, at 1920 x 1080 and 2880 x 1800
     python tools/test_page.py --full     every design in all three set-ups
 
 For each design it loads the page, orbits and zooms the camera, plays the
@@ -11,10 +11,10 @@ looks around (and runs Ship visit on design 5). Each phase is timed by the page'
 own recorder (window.__stationPerf.begin / end in src/app.js): mean frame rate,
 the 1 % low (from the 99th percentile frame time) and the worst frame.
 
-It fails (exit code 1) when, at 1920 x 1080 with the normal frame cap, a phase
-averages under 30 fps or its 1 % low is under 30 fps, when entering Walk has a
-frame longer than 100 ms, or when the page logs an error. The uncapped and
-2880 x 1800 runs are reported for headroom only. Other programs on the machine
+It fails (exit code 1) when, at 1920 x 1080 or at 2880 x 1800 with the normal
+frame cap, a phase averages under 30 fps or its 1 % low is under 30 fps, when
+entering Walk has a frame longer than 100 ms, or when the page logs an error.
+The uncapped run is reported for headroom only. Other programs on the machine
 steal frames now and then, so a design with a slow phase is run once more and
 each phase keeps its better result; only a phase that is slow twice fails.
 
@@ -207,20 +207,20 @@ def table(run, gated):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--quick", action="store_true", help="drum5 only, 1920 x 1080 with the frame cap")
+    ap.add_argument("--quick", action="store_true", help="drum5 only, at both judged sizes with the frame cap")
     ap.add_argument("--full", action="store_true", help="every design in all three set-ups")
     ap.add_argument("--designs", help="comma-separated designs instead of all")
     a = ap.parse_args()
     if not PAGE.exists():
         sys.exit("dist/station.html is missing: run python build.py first")
     designs = a.designs.split(",") if a.designs else ["drum5"] if a.quick else DESIGNS
-    setups = [("1080p capped", 1920, 1080, True, designs)]
+    extra = designs if a.full else [d for d in designs if d == "drum5"] or designs[-1:]
+    setups = [("1080p capped", 1920, 1080, True, designs, True), ("2880x1800 capped", 2880, 1800, True, extra, True)]
     if not a.quick:
-        extra = designs if a.full else [d for d in designs if d == "drum5"] or designs[-1:]
-        setups += [("1080p uncapped", 1920, 1080, False, extra), ("2880x1800 capped", 2880, 1800, True, extra)]
+        setups += [("1080p uncapped", 1920, 1080, False, extra, False)]
     failures, results = [], {}
     with sync_playwright() as pw:
-        for k, (name, w, h, capped, ds) in enumerate(setups):
+        for k, (name, w, h, capped, ds, gated) in enumerate(setups):
             run = Run(pw, name, w, h, capped, shots=True)
             for d in ds:
                 try:
@@ -228,9 +228,9 @@ def main():
                 except Exception as e:                      # a broken phase is a failure, not a crash of the whole run
                     run.errors.append(f"{d}: {type(e).__name__}: {str(e).splitlines()[0]}")
             run.close()
-            if k == 0:
+            if gated:
                 retry_slow(pw, run, w, h, capped)
-            bad = table(run, gated=k == 0)
+            bad = table(run, gated=gated)
             failures += bad + [f"{name}: {e}" for e in run.errors]
             for e in run.errors: print("  ERROR", e)
             if k == 0: print("graphics: " + next(iter(run.loads.values()), {}).get("gpu", "?"))
@@ -242,7 +242,7 @@ def main():
         print(f"\nFAIL ({len(failures)})")
         for f in failures: print("  " + f)
         sys.exit(1)
-    print("\nPASS: every phase holds 30 fps at 1920 x 1080")
+    print("\nPASS: every phase holds 30 fps at 1920 x 1080 and at 2880 x 1800")
 
 
 if __name__ == "__main__":

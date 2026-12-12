@@ -32,3 +32,14 @@ and the spinning ring's in-plane waves with Coriolis coupling, checked against a
 a spinning hoop and a bead model of a spinning chain. Keeping the hoop direction
 overturns two findings of `structure.py`: the vault needs no ribs, and the tide is not a
 resonance.
+
+## Design 6: the 600 m torus (`design6.py`)
+
+    python plan/make_city6.py      # the town first: station/city6.json, plan/city-plan6.html
+    python sim/design6.py
+
+sizes design 6 (tube centre line r 250 m, tube radius 50 m, 1.50 rpm for 0.75 g on the
+valley floor) with the same shell model, materials and load cases as `cradle.py`, plus
+the panes, catch berths, the tide, light, power and heat, and the failure cases of one
+open tube with no compartments. Writes `sim/design6_results.json`; results and reasoning
+in `docs/design6-2026-12-12.md`; the design's data in `station/drum6.json`.

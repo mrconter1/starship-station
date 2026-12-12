@@ -1,0 +1,217 @@
+{
+  "name": "Torus, 600 m, valley town",
+  "status": "Design 6 (2026-12-12): a torus 500 m across its tube's centre line (600 m outside), living tube 100 m across, one open space all the way round; a valley town with terraces facing the Sun, stacked farms under the crown, 5 m water-equivalent shield, solar collar. Built with an assumed 18 m Starship, 10 launches a day.",
+  "shape": "torus",
+  "tube_centre_radius_m": 250.0,
+  "tube_radius_m": 50.0,
+  "radius_m": 300.0,
+  "outer_diameter_m": 600.0,
+  "spin_rpm": 1.4952,
+  "gravity_g": 0.75,
+  "gravity_crown_g": 0.5,
+  "rim_speed_m_s": 46.97,
+  "atmosphere_kpa": 56.5,
+  "air_volume_m3": 12336182,
+  "compartments": "none: one open tube all the way round, no bulkheads or doors (Rasmus, 2026-12-12); built from repeated segments joined into one tube",
+  "orbit": "sso",
+  "launch_vehicle": "starship_18m",
+  "launches_per_day": 10,
+  "launch_payload_t": 200,
+  "zones_deg": {
+    "glass": [
+      30.0,
+      180.0
+    ],
+    "valley": [
+      -30.0,
+      30.0
+    ],
+    "terraces": [
+      -115.0,
+      -30.0
+    ],
+    "farms": [
+      -180.0,
+      -115.0
+    ]
+  },
+  "zones_basis": "Angle round the tube's centre, 0 at the valley floor (outermost), + toward the Sun's end. The Sun is 8 to 32 degrees off the axis, so it shines across the tube from the + side: glass from +30 degrees over the sunward side to the crown; the valley town -30 to +30; terraces climb the anti-sunward wall (-115 to -30) and face the light; stacked farm decks hang under the crown (-180 to -115).",
+  "hull": {
+    "material": "carbon-fibre composite, 500 MPa allowable in tension, 350 in compression",
+    "carbon_mm": {
+      "valley": 13.8,
+      "terraces": 12.1,
+      "farms": 9.8
+    },
+    "deck_kg_m2": 20
+  },
+  "glass_side": {
+    "skins": 2,
+    "glass_mm": 50,
+    "pane_m": [
+      2.5,
+      16
+    ],
+    "water_m": 4.7,
+    "cell_height_max_m": 6.03,
+    "cables_cm2_per_m": {
+      "meridional": 21.2,
+      "hoop": 79.5
+    }
+  },
+  "shield": {
+    "note": "5 m water equivalent everywhere, decided 2026-12-12. Glass side: clear water between the two skins (the glass, cell walls and cables count toward the 5 m). Opaque side: polyethylene blocks under the hull, 15 % better than water per kg and cheaper than water once launches are counted (no tanks, about 190 kt lighter); hull, deck and soil count toward the 5 m.",
+    "water_m": 5,
+    "skin_gap_m": 4.7,
+    "polyethylene_m": 4.36,
+    "polyethylene_kg_m2": 4146,
+    "pe_factor_vs_water": 1.15,
+    "layers": [
+      {
+        "shape": "tube",
+        "tube_radius_m": 50.0,
+        "theta_deg": [
+          30.0,
+          180.0
+        ],
+        "material": "water",
+        "note": "clear water between the glass skins over the sunward side and the crown"
+      },
+      {
+        "shape": "tube",
+        "tube_radius_m": 50.0,
+        "theta_deg": [
+          -180,
+          30
+        ],
+        "material": "polyethylene",
+        "note": "opaque: under the valley, terraces and farms"
+      }
+    ],
+    "refractive_index": 1.33,
+    "glass_index": 1.5,
+    "absorption_per_m_rgb": [
+      0.26,
+      0.05,
+      0.012
+    ],
+    "dose": "About 5 t/m2 of water equivalent all round: comparable to the drums and to Earth's background over a lifetime, a few mSv a year (estimate, not computed)."
+  },
+  "solar_collar": {
+    "area_m2": 168325,
+    "width_m": 78.9,
+    "inner_radius_m": 300.0,
+    "kg_m2": 15,
+    "mass_t": 2525,
+    "basis": "A flat ring square to the axis at the sunward end, outside the floor's radius; 30 % cells, 90 % packing, the Sun 8 to 32 degrees off its normal; 15 % margin for ageing and storage. No mirrors."
+  },
+  "power": {
+    "electric_MW": 48.9,
+    "kW_per_person": {
+      "homes, life support, water, air (per person)": 4.0,
+      "stacked farms under lamps (per person, 45 m2 of crops)": 8.5,
+      "grown meat bioreactors and feed crops (per person)": 2.5,
+      "industry and workshops (per person)": 1.0
+    }
+  },
+  "heat": {
+    "total_MW": 153.2,
+    "sunlight_into_tube_MW": {
+      "equinox": 74.5,
+      "December": 72.6,
+      "June": 64.1
+    },
+    "vault_water_absorbs_MW": 111.7,
+    "vault_glass_radiates_MW": 81.9,
+    "shaded_skin_radiator_m2": 207970,
+    "fins_m2": 170710,
+    "fins_t": 1366,
+    "basis": "Everything that comes in leaves as infrared at about 300 K: sunlight through the glass, the electricity, and what the vault water absorbs beyond what its own outer glass radiates. The anti-sunward outer skin is the main radiator, fed by pumped loops through the polyethylene; fins at the anti-sunward end take the rest."
+  },
+  "daylight": {
+    "town_W_m2": {
+      "equinox": 338,
+      "December": 330,
+      "June": 291
+    },
+    "visible_transmission": 0.75,
+    "basis": "Sunlight entering the sunward glass, after 5 m of water (40 % of the energy, about 75 % of the visible light) and four surfaces, averaged over the valley and terrace surface. Earth's ground gets 180-200 W/m2 averaged over day and night. It comes from one side, low and constant: terraces and fronts facing the glass get the most, floors between buildings less."
+  },
+  "rim_berths": {
+    "count": 4,
+    "cradle_t": 80,
+    "tank_t": 330,
+    "ballast_water_t": 300,
+    "cradle_radius_m": 311.5,
+    "catch_speed_m_s": 48.8,
+    "catch_force_MN": 1.99
+  },
+  "masses_t": {
+    "hull carbon (x1.5 stiffeners)": 17226,
+    "deck": 5908,
+    "glass skins and frames": 51101,
+    "glass cell walls": 4407,
+    "glass-side cables": 3138,
+    "solar collar": 2525,
+    "radiator fins": 1366,
+    "catch berths (4 cradles, ballast)": 1640,
+    "pumped heat loops in the shield": 475,
+    "water over the glass": 931689,
+    "polyethylene under the town": 1236725,
+    "town and farms: valley": 25444,
+    "town and farms: terraces": 48295,
+    "town and farms: farms": 49700,
+    "air": 8400
+  },
+  "total_t": 2388040,
+  "launches": {
+    "starship_18m": 11941,
+    "starship_v3": 59702
+  },
+  "build_days": {
+    "starship_18m": 1493,
+    "starship_v3": 7463
+  },
+  "costs_usd": {
+    "goal": {
+      "hardware": 40766000000.0,
+      "total_18m": 339000000000.0,
+      "total_v3": 638000000000.0
+    },
+    "cheap": {
+      "hardware": 110318000000.0,
+      "total_18m": 707000000000.0,
+      "total_v3": 1304000000000.0
+    },
+    "realistic": {
+      "hardware": 630185000000.0,
+      "total_18m": 3615000000000.0,
+      "total_v3": 6003000000000.0
+    }
+  },
+  "people": 3056,
+  "farms_feed": 6838,
+  "city": "station/city6.json",
+  "structure_usd_per_kg": {
+    "goal": 300,
+    "cheap": 800,
+    "realistic": 5000
+  },
+  "city_usd_per_kg": {
+    "goal": 100,
+    "cheap": 300,
+    "realistic": 1500
+  },
+  "polyethylene_usd_per_kg": {
+    "goal": 1.2,
+    "cheap": 1.5,
+    "realistic": 2.5
+  },
+  "basis": {
+    "dimensions": "Read from Rasmus's request: ring about 500 m across, living tube about 100 m. Here the tube's centre line has radius 250 m and the tube radius is 50 m, so the valley floor (outermost) is at r = 300 m and the whole ring is 600 m across its outside.",
+    "spin": "0.75 g at the valley floor: omega = sqrt(0.75 g / 300 m) = 1.50 rpm, below 2 rpm, comfortable for nearly everyone. Gravity falls with height: 0.66 g on a 36 m tower's top, 0.50 g at the crown farms.",
+    "structure": "sim/design6.py: a membrane shell of revolution (sim/shell.py) with the materials, load cases and sizing of sim/cradle.py; checked on a torus under pressure (0.03 %) and a spinning torus of mass (0.000 %). Everything stays in tension in every case that is not avoidable; the glass side needs no ribs. Results in docs/design6-2026-12-12.md.",
+    "launch": "The 18 m Starship is not a published vehicle: 200 t packed to this orbit and $250 M a flight (realistic) are assumptions, station/launch.json vehicles.starship_18m.",
+    "no_compartments": "One open tube (Rasmus). A leak empties the whole air volume, but it is 12 million m3: a 10 cm hole costs 1 % of the air in 22 hours; losing a whole pane pair (40 m2) brings the pressure to 35 kPa in about 13 minutes, so every building is a sealable refuge and robots patch from both sides. Fire cannot be closed off: rated materials, water mist and smoke extraction instead."
+  }
+}

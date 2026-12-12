@@ -1,0 +1,341 @@
+{
+ "verification": {
+  "torus r 250 / 50 m under 56.5 kPa: meridional N (worst edge)": {
+   "model": 2589546.7620617272,
+   "exact": 2589588.711710076,
+   "error": 1.3199546298238367e-05
+  },
+  "torus r 250 / 50 m under 56.5 kPa: hoop N (worst node)": {
+   "model": 1412865.0693730474,
+   "exact": 1412500.0,
+   "error": 0.00025845619330792566
+  },
+  "spinning torus of mass: sum of hoop forces against the load": {
+   "model": 491007954.82038397,
+   "exact": 491007954.8203839,
+   "error": 1.213924218339694e-16
+  }
+ },
+ "geometry": {
+  "tube_centre_radius_m": 250.0,
+  "tube_radius_m": 50.0,
+  "floor_radius_m": 300.0,
+  "outer_diameter_m": 600.0,
+  "spin_rpm": 1.4952083859863134,
+  "omega_rad_s": 0.15657785603334848,
+  "g_floor": 0.75,
+  "g_crown": 0.5,
+  "rim_speed_m_s": 46.973356810004546,
+  "zones_deg": {
+   "glass": [
+    30.0,
+    180.0
+   ],
+   "valley": [
+    -30.0,
+    30.0
+   ],
+   "terraces": [
+    -115.0,
+    -30.0
+   ],
+   "farms": [
+    -180.0,
+    -115.0
+   ]
+  },
+  "tower_max_m": 36.0,
+  "glass_clearance_m": 15.0
+ },
+ "areas_m2": {
+  "valley": 97337.83403829735,
+  "terraces": 122763.62431023155,
+  "farms": 75303.45221055983,
+  "glass": 198067.07652079136
+ },
+ "under_town_choice": {
+  "polyethylene": {
+   "total_t": 2382034.5464941356,
+   "shield_under_t": 1236725.2339998737
+  },
+  "water": {
+   "total_t": 2570024.732842813,
+   "shield_under_t": 1423177.0310749908
+  }
+ },
+ "forces": {
+  "operating (air, spin, water)": {
+   "glass_merid_MN": [
+    2.617012741985176,
+    3.1779570977123854
+   ],
+   "opaque_merid_MN": [
+    2.589449796536825,
+    3.1779570977123885
+   ],
+   "glass_hoop_MN": [
+    6.31649051520634,
+    11.927034155068332
+   ],
+   "opaque_hoop_MN": [
+    6.325997294106698,
+    11.428648271262487
+   ],
+   "residual": 1.270617197241818e-13
+  },
+  "construction: air, no spin": {
+   "glass_merid_MN": [
+    2.6170127419851754,
+    3.177957097712385
+   ],
+   "opaque_merid_MN": [
+    2.5894497965368246,
+    3.177957097712387
+   ],
+   "glass_hoop_MN": [
+    1.3990466364136094,
+    1.4258119715007538
+   ],
+   "opaque_hoop_MN": [
+    1.4001299559044504,
+    1.4247286520212916
+   ],
+   "residual": 1.965744590534294e-13
+  },
+  "spun up, no air, no water (build order)": {
+   "glass_merid_MN": [
+    -2.27820026385281e-15,
+    1.3540795447889624e-05
+   ],
+   "opaque_merid_MN": [
+    -3.320803896077293e-15,
+    0.00020799225390347178
+   ],
+   "glass_hoop_MN": [
+    0.2873770298043504,
+    0.6458008276481032
+   ],
+   "opaque_hoop_MN": [
+    2.6095520091899433,
+    9.915913812685462
+   ],
+   "residual": 5.820309741432434e-15
+  },
+  "spinning, vault water not yet in": {
+   "glass_merid_MN": [
+    2.6170127419851763,
+    3.1779570977123854
+   ],
+   "opaque_merid_MN": [
+    2.589449796536825,
+    3.1779570977123885
+   ],
+   "glass_hoop_MN": [
+    1.6998063337224545,
+    2.058230131580718
+   ],
+   "opaque_hoop_MN": [
+    4.0219813131076805,
+    11.328343116583072
+   ],
+   "residual": 1.337881599591032e-13
+  },
+  "air lost while spinning": {
+   "glass_merid_MN": [
+    -2.6308112547785273e-15,
+    0.00022628835248576085
+   ],
+   "opaque_merid_MN": [
+    -2.8180538710359276e-15,
+    0.00020799225390358668
+   ],
+   "glass_hoop_MN": [
+    4.904061211266525,
+    10.514604851135722
+   ],
+   "opaque_hoop_MN": [
+    4.913567990188942,
+    10.016218967311493
+   ],
+   "residual": 6.7283377982145265e-15
+  },
+  "half the vault water drained": {
+   "glass_merid_MN": [
+    2.6170127419851763,
+    3.1779570977123854
+   ],
+   "opaque_merid_MN": [
+    2.589449796536825,
+    3.1779570977123885
+   ],
+   "glass_hoop_MN": [
+    1.6998063337224545,
+    2.058230131580718
+   ],
+   "opaque_hoop_MN": [
+    4.0219813131076805,
+    11.328343116583072
+   ],
+   "residual": 1.337881599591032e-13
+  }
+ },
+ "glass_compression_N_per_m": {
+  "glass_meridional": 2.630811254778527e-09,
+  "glass_hoop": 0.0
+ },
+ "panes": {
+  "pane_allow_kpa": 53.33333333333334,
+  "g_at_lowest_glass_mps2": 7.190757253252834,
+  "cell_height_max_m": 6.026254510779228,
+  "cells_round_the_tube": 20
+ },
+ "masses_t": {
+  "hull carbon (x1.5 stiffeners)": 17226.07932069953,
+  "deck": 5908.098211181774,
+  "glass skins and frames": 51101.30574236417,
+  "glass cell walls": 4406.992452587609,
+  "glass-side cables": 3138.0399917415175,
+  "solar collar": 2524.880498577147,
+  "radiator fins": 1365.681142290013,
+  "catch berths (4 cradles, ballast)": 1640,
+  "pumped heat loops in the shield": 475.3609836498993,
+  "water over the glass": 931689.0444172635,
+  "polyethylene under the town": 1236725.2339998737,
+  "town and farms: valley": 25444.109817610926,
+  "town and farms: terraces": 48295.20980364509,
+  "town and farms: farms": 49700.278458969486,
+  "air": 8400.1542781982
+ },
+ "structure_t": 87786.43834309166,
+ "water_t": 931689.0444172635,
+ "pe_t": 1236725.2339998737,
+ "city_t": 123439.5980802255,
+ "air_t": 8400.1542781982,
+ "total_t": 2388040.4691186524,
+ "launches_18m": 11941,
+ "launches_v3": 59702,
+ "pack_18m_t": 200,
+ "pack_v3_t": 40,
+ "build_days_18m": 1492.625,
+ "build_days_v3": 7462.75,
+ "per_day": 10,
+ "scrub": 0.2,
+ "costs": {
+  "goal": {
+   "launch_usd_18m": 25000000,
+   "hardware_usd": 40765824969.838745,
+   "total_usd_18m": 339290824969.83875,
+   "launch_usd_v3": 10000000,
+   "total_usd_v3": 637785824969.8387
+  },
+  "cheap": {
+   "launch_usd_18m": 50000000,
+   "hardware_usd": 110317981327.62967,
+   "total_usd_18m": 707367981327.6296,
+   "launch_usd_v3": 20000000,
+   "total_usd_v3": 1304357981327.6296
+  },
+  "realistic": {
+   "launch_usd_18m": 250000000,
+   "hardware_usd": 630185265298.8853,
+   "total_usd_18m": 3615435265298.8853,
+   "launch_usd_v3": 90000000,
+   "total_usd_v3": 6003365265298.885
+  }
+ },
+ "catch": {
+  "cradle_radius_m": 311.5,
+  "catch_speed_m_s": 48.77400215438805,
+  "gravity_g": 0.7787500000000002,
+  "hold_force_MN": 1.9856014587500002,
+  "propellant_in_t": 3.380792176867364,
+  "propellant_out_t": 1.97615303558889,
+  "centre_shift_m": 0.03391483563504716
+ },
+ "failures": {
+  "air_volume_m3": 12336182.216264823,
+  "air_t": 8400.1542781982,
+  "a 1 cm debris hole": {
+   "area_m2": 7.853981633974483e-05,
+   "leak_kg_s": 0.010473356439491342,
+   "minutes_to_35_kPa": 6401595.562820163,
+   "minutes_to_lose_1_percent": 134343.35494329204
+  },
+  "a 10 cm hole": {
+   "area_m2": 0.007853981633974483,
+   "leak_kg_s": 1.0473356439491344,
+   "minutes_to_35_kPa": 64015.95562820161,
+   "minutes_to_lose_1_percent": 1343.4335494329202
+  },
+  "one inner and outer pane lost together (2.5 x 16 m)": {
+   "area_m2": 40.0,
+   "leak_kg_s": 5334.036633946816,
+   "minutes_to_35_kPa": 12.569503494630526,
+   "minutes_to_lose_1_percent": 0.26378256059278266
+  },
+  "a 1 m2 tear in the hull": {
+   "area_m2": 1.0,
+   "leak_kg_s": 133.3509158486704,
+   "minutes_to_35_kPa": 502.78013978522097,
+   "minutes_to_lose_1_percent": 10.551302423711308
+  },
+  "debris_1cm": "Glass side: the outer 50 mm pane is holed and the debris breaks up; the cloud stops in the first metre of water (a Whipple shield 5 m deep). The cell's water boils into the hole and freezes over it; the inner pane and the air are not touched. The cell is refilled after a robot replaces the outer pane. Opaque side: about 4.3 m of polyethylene and the hull, nothing reaches the air.",
+  "fire": "One 12 million m3 space with 34 % oxygen at 56.5 kPa (the drums' exploration atmosphere): materials burn more readily than in Earth's air, and with no compartments smoke spreads round the whole ring. Countermeasures: materials rated for 34 % oxygen, water-mist suppression in every building and farm deck, smoke extraction along the crown, and buildings that are their own refuges (sealed rooms with air for a day). The cost is mostly in materials and the mist system, not mass; there is no way to close off a burning district.",
+  "leak_basis": "With no bulkheads a leak empties the whole tube, but the air volume is so large that even losing a whole pane pair (40 m2) gives time to act. Detection: pressure and acoustic sensors on every cable node; patching: robot crawlers with patch plates on both skins; refuges: every building can be sealed and holds air for a day for its residents; a pressurised tunnel or shuttle to the berths for evacuation."
+ },
+ "tide": {
+  "eps": 37.00760454067937,
+  "eps_resonance_retrograde": 0.04062668152352872,
+  "prograde_amp_m": 0.000696008553069877,
+  "retrograde_amp_m": 0.000697535134848629,
+  "prograde_detune": -0.6882472448502562,
+  "retrograde_detune": -0.6839966368682784
+ },
+ "light_power": {
+  "aperture_m2": 157079.63267948964,
+  "sunlight_into_tube_W": {
+   "equinox": 74483090.07588762,
+   "December": 72585312.55743092,
+   "June": 64094541.750767134
+  },
+  "town_receives_W_m2": {
+   "equinox": 338.40343737270587,
+   "December": 329.78115230155663,
+   "June": 291.2045300911816
+  },
+  "visible_transmission": 0.75,
+  "power_kW_per_person": {
+   "homes, life support, water, air (per person)": 4.0,
+   "stacked farms under lamps (per person, 45 m2 of crops)": 8.5,
+   "grown meat bioreactors and feed crops (per person)": 2.5,
+   "industry and workshops (per person)": 1.0
+  },
+  "electric_W": 48896000.0,
+  "collar_area_m2": 168325.3665718098,
+  "collar_width_m": 78.91902601389341,
+  "collar_t": 2524.880498577147,
+  "heat_W": 153228685.35977107,
+  "vault_water_absorbs_W": 111724635.11383142,
+  "vault_glass_radiates_W": 81875039.82994798,
+  "vault_water_residual_W": 29849595.283883438,
+  "radiator_skin_m2": 207970.43034683098,
+  "radiator_skin_W_m2": 263.37026460000004,
+  "radiator_fins_m2": 170710.1427862516,
+  "radiator_fins_t": 1365.681142290013
+ },
+ "people": 3056,
+ "shield_kg_m2": {
+  "glass_water": 4704.739404079671,
+  "pe_valley": 4146.345352125441,
+  "pe_farms": 4293.345223873198
+ },
+ "hull_carbon_mm": {
+  "valley": 13.813407346888836,
+  "terraces": 12.105671365168803,
+  "farms": 9.830543368193739
+ },
+ "glass_cables_cm2_per_m": {
+  "meridional": 21.186380651415906,
+  "hoop": 79.51356103378889
+ }
+}

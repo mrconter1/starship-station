@@ -1214,13 +1214,38 @@
   // bounce light: adds the surface's own colour (map and per-instance colour
   // included) times a shared factor, so shade is lit, never black
   const bounceU = { value: 0.2 };
+  // Every ray of sunlight that reaches the town has first crossed the water
+  // shield in the vault (5 m of clear water takes most of the red, see "the
+  // water shield" below), so everything inside the air is lit by that dimmer,
+  // aqua light: sunlight, earthshine and the bounce light alike.
+  const inTintU = { value: new THREE.Color(1, 1, 1) }, airU = { value: new THREE.Vector2(700, 150) };
+  function inAir(m) {
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      sh.uniforms.uInTint = inTintU; sh.uniforms.uAir = airU;
+      // haze only where there is air: a sight line stays under the vault for at most uAir.x metres; anything
+      // farther is on the other side of the drum, seen across its empty middle, with air only at the two ends
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uInTint;\nuniform vec2 uAir;')
+        .replace('#include <fog_fragment>', `#ifdef USE_FOG
+  float airDepth = min(vFogDepth, uAir.x) - smoothstep(uAir.x, 1.3 * uAir.x, vFogDepth) * (uAir.x - uAir.y);
+#endif
+` + THREE.ShaderChunk.fog_fragment.replace(/vFogDepth/g, 'airDepth'))
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+  reflectedLight.directDiffuse *= uInTint; reflectedLight.directSpecular *= uInTint;
+  reflectedLight.indirectDiffuse *= uInTint; reflectedLight.indirectSpecular *= uInTint;`);
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+inair';
+    return m;
+  }
   function glow(m) {
+    inAir(m);
     const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
     m.onBeforeCompile = (sh, r) => {
       prev.call(m, sh, r);
       sh.uniforms.uBounce = bounceU;
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uBounce;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uBounce;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uBounce * uInTint;');
     };
     m.customProgramCacheKey = () => key.call(m) + '+bounce';
     cityGlow.push(m);
@@ -1295,6 +1320,273 @@
     m.customProgramCacheKey = () => key.call(m) + '+fade';
     m.transparent = true; m.depthWrite = false;
     return m;
+  }
+
+  // ---------- the water shield: 5 m of clear water in the vault (drum.json "shield") ----------
+  // The vault is two glass skins 5 m apart with clear water between them, and
+  // the floor has water tanks under it: the radiation shield. What that does
+  // to the picture is worked out from the optics, nothing is tuned to look good:
+  // - Colour. Pure water absorbs red: per metre 0.26 of the red, 0.05 of the
+  //   green and 0.012 of the blue (pure-water absorption averaged over each
+  //   screen colour). A ray crosses 5 m / cos(angle in the water), so square
+  //   through the layer 27 % of the red, 78 % of the green and 94 % of the blue
+  //   are left, and less of the red at a low angle. The far side of the town is
+  //   seen through two layers.
+  // - Bending. Each pixel's ray is refracted into the water (index 1.33) at the
+  //   near skin, runs to the far skin and is refracted out again. The skins are
+  //   curved (the arch, and the drum), so the two surfaces are not parallel
+  //   where the ray meets them: the view is shifted and bent a little, more at
+  //   low angles. What is behind is taken from a copy of the picture drawn so
+  //   far (everything but the vault), read where the bent ray lands.
+  // - The far skin and its cables are seen through the water, so they sit at
+  //   their apparent depth: 5 m / 1.33 square on, closer at a low angle.
+  // - Reflection by Fresnel's formulas for unpolarised light, rising steeply
+  //   toward grazing angles, and a glint of the Sun.
+  // The sunlight that lights the town has crossed the layer too: its colour is
+  // the mean over the vault of what gets through (sunTint), for everything in the air.
+  const waterU = {
+    uGrab: { value: null }, uCam: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3(0, 0, 1) },
+    uSunCol: { value: new THREE.Color(1, 1, 1) }, uTown: { value: new THREE.Color(0.1, 0.1, 0.1) }, uFrame: { value: new THREE.Color(0.3, 0.3, 0.3) },
+    uEarth: { value: new THREE.Vector4(0, -1, 0, 0.9) }, uEarthCol: { value: new THREE.Color(0, 0, 0) },   // where the Earth is (and the cosine of its half angle), its mean colour
+    uArch: { value: new THREE.Vector4(100, 0, 200, -100) },     // arch radius, height of its centre above the floor, span, z of the first edge
+    uDrum: { value: new THREE.Vector4(671, 1, 0, 5) },          // floor radius, arches, hub radius (0: none), water thickness
+    uAbs: { value: new THREE.Vector3(0.26, 0.05, 0.012) }, uIor: { value: 1.33 }, uGlass: { value: 1.5 }, uGrid: { value: new THREE.Vector2(0.02, 0.002) },
+    uLit: { value: 1 }, uBackSkin: { value: 1 },
+    uFadeNear: fadeU.near, uFadeFar: fadeU.far,
+  };
+  const WATER_GLSL = `
+uniform vec3 uCam; uniform vec4 uArch, uDrum; uniform float uIor, uBackSkin;
+float archZc(float z) { return uArch.w + (floor(clamp((z - uArch.w) / uArch.z, 0.0, uDrum.y - 0.001)) + 0.5) * uArch.z; }
+// distance from the arch's centre line (a circle round the drum), and the direction away from it: the outward normal
+float archD(vec3 p) { return length(vec2(p.z - archZc(p.z), uDrum.x - length(p.xy) - uArch.y)); }
+vec3 archN(vec3 p) { float rho = length(p.xy); return normalize(vec3(-p.xy / rho * (uDrum.x - rho - uArch.y), p.z - archZc(p.z))); }
+`;
+  // The optics of one layer, the same text in the shader and (as layerT and slabT below) on the CPU:
+  // Fresnel reflection at each of the four surfaces (space or air, glass, water, glass, air), and
+  // Beer-Lambert absorption over the path the refracted ray has in the water. All numbers from "shield".
+  const WATER_OPTICS = `
+uniform vec3 uAbs; uniform float uGlass;
+float fresnel(float ci, float n1, float n2) {                  // unpolarised light, ci = cosine of the angle of incidence
+  float s2 = (n1 / n2) * (n1 / n2) * (1.0 - ci * ci);
+  if (s2 >= 1.0) return 1.0;
+  float ct = sqrt(1.0 - s2), rs = (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct), rp = (n1 * ct - n2 * ci) / (n1 * ct + n2 * ci);
+  return 0.5 * (rs * rs + rp * rp);
+}
+// what gets through one skin: outside (index 1) to glass to water, met at cosine co on the outside
+float skinT(float co) { float cg = sqrt(1.0 - (1.0 - co * co) / (uGlass * uGlass)); return (1.0 - fresnel(co, 1.0, uGlass)) * (1.0 - fresnel(cg, uGlass, uIor)); }
+// one layer: in at cosine ci (outside), out at cosine ce (outside), with path metres of water between
+vec3 layerT(float ci, float ce, float path) { return exp(-uAbs * path) * skinT(ci) * skinT(ce); }
+// the same where the two skins are taken as parallel (the far vault, the sunlight): W metres thick
+vec3 slabT(float ci, float W) { return layerT(ci, ci, W / sqrt(1.0 - (1.0 - ci * ci) / (uIor * uIor))); }
+`;
+  const fresnelJS = (ci, n1, n2) => { const s2 = (n1 / n2) ** 2 * (1 - ci * ci); if (s2 >= 1) return 1;
+    const ct = Math.sqrt(1 - s2), rs = (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct), rp = (n1 * ct - n2 * ci) / (n1 * ct + n2 * ci); return 0.5 * (rs * rs + rp * rp); };
+  const skinT = (co, ior, glass) => (1 - fresnelJS(co, 1, glass)) * (1 - fresnelJS(Math.sqrt(1 - (1 - co * co) / (glass * glass)), glass, ior));
+  const slabT = (ci, W, abs, ior, glass) => { const path = W / Math.sqrt(1 - (1 - ci * ci) / (ior * ior)), t = skinT(ci, ior, glass) ** 2; return abs.map(a => Math.exp(-a * path) * t); };
+  // the far skin (and its cables) as seen through the water: moved to the apparent depth, in the drum's own frame
+  const WATER_APPARENT = `
+  vec3 wN = archN(wP), wTo = uCam - wP;
+  float wSide = sign(dot(wTo, wN));
+  float wBack = step(0.0, -wSide * uSkin);                    // 1: this skin is the far one of its layer, seen through the water
+  float wHidden = wBack * step(0.5, abs(uSkin - uBackSkin));  // ...of a layer that is behind the one in front of the camera: not drawn
+  float wC = abs(dot(normalize(wTo), wN)), wCr = sqrt(1.0 - (1.0 - wC * wC) / (uIor * uIor));
+  wP += wN * wSide * min(uDrum.w * (1.0 - wC / (uIor * wCr)), uDrum.w - 0.6) * wBack;`;
+  function throughWater(m, skin) {              // a standard material on one skin (the cables); skin -1: town side, +1: axis side
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      Object.assign(sh.uniforms, { uCam: waterU.uCam, uArch: waterU.uArch, uDrum: waterU.uDrum, uIor: waterU.uIor, uBackSkin: waterU.uBackSkin, uSkin: { value: skin } });
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uSkin;' + WATER_GLSL)
+        .replace('#include <project_vertex>', `#ifdef USE_INSTANCING
+  vec3 wP = (instanceMatrix * vec4(transformed, 1.0)).xyz;${WATER_APPARENT}
+#else
+  vec3 wP = transformed;                                      // a single part in a tug's arm
+#endif
+  vec4 mvPosition = modelViewMatrix * vec4(wP, 1.0);
+  gl_Position = projectionMatrix * mvPosition;`);
+    };
+    m.customProgramCacheKey = () => key.call(m) + '+water' + skin;
+    return m;
+  }
+  function skinMat(skin) {                      // the glass of one skin: its frames, and (as the far skin) the view through the water
+    const m = new THREE.ShaderMaterial({
+      uniforms: { ...waterU, uSkin: { value: skin } },
+      transparent: true, depthWrite: true, side: THREE.DoubleSide, toneMapped: false, clipping: true,
+      vertexShader: `uniform float uSkin;${WATER_GLSL}
+varying vec3 vP; varying vec2 vUv; varying float vBack, vDist;
+#include <clipping_planes_pars_vertex>
+void main() {
+  vUv = uv;
+  vec3 wP = (instanceMatrix * vec4(position, 1.0)).xyz;${WATER_APPARENT}
+  vP = wP; vBack = wBack;
+  vec4 mvPosition = modelViewMatrix * vec4(wP, 1.0);
+  vDist = -mvPosition.z;
+  gl_Position = wHidden > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;
+  #include <clipping_planes_vertex>
+}`,
+      fragmentShader: `uniform mat4 projectionMatrix, modelViewMatrix;
+uniform sampler2D uGrab; uniform vec3 uSun, uSunCol, uTown, uFrame, uEarthCol; uniform vec4 uEarth; uniform vec2 uGrid; uniform float uSkin, uLit, uFadeNear, uFadeFar;${WATER_GLSL}
+float off0(float x) { return abs(x) < 0.04 ? (x < 0.0 ? -0.04 : 0.04) : x; }     // keeps a grazing ray from dividing by nothing
+varying vec3 vP; varying vec2 vUv; varying float vBack, vDist;
+${WATER_OPTICS}
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 toScreen(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+#include <clipping_planes_pars_fragment>
+void main() {
+  #include <clipping_planes_fragment>
+  // The grid at its true size: a 109 mm cable along each long edge of a pane (the panes are 2.5 m wide, so
+  // the cables hide 4.4 % of the view) and a 60 mm joint across every 16 m. How much of each pixel they
+  // cover is worked out exactly, so far away they are a faint even veil instead of a flickering pattern.
+  vec2 fw = min(fwidth(vUv), vec2(1.0)), hw = uGrid;
+  vec2 cv = clamp((hw - (vUv - 0.5 * fw)) / fw, 0.0, 1.0) + clamp(((vUv + 0.5 * fw) - (1.0 - hw)) / fw, 0.0, 1.0);
+  float line = min(1.0, cv.x + cv.y);
+  // lit by the town's own dim light on the town side, by sunlight (no colour of its own) on the side toward space
+  vec3 lineCol = vec3(0.16, 0.17, 0.19) * ((vBack > 0.5) == (uSkin > 0.0) ? uFrame : vec3(0.04 + 0.22 * uLit));
+  if (vBack < 0.5) {                                            // the near skin: only its frames, the glass is clear
+    if (line < 0.02) discard;
+    gl_FragColor = vec4(toScreen(lineCol), line);
+    return;
+  }
+  // the far skin: this pixel's ray through the water layer
+  vec3 V = normalize(vP - uCam);
+  float W = uDrum.w, inner = uArch.x, rNear = uSkin > 0.0 ? inner : inner + W, rFar = uSkin > 0.0 ? inner + W : inner;
+  vec3 Pf = vP;                                                 // where the ray meets the near skin
+  for (int i = 0; i < 2; i++) Pf -= V * ((archD(Pf) - rNear) / off0(dot(V, archN(Pf))));
+  vec3 N1 = archN(Pf); N1 *= -sign(dot(V, N1));
+  float ci = dot(-V, N1);
+  vec3 Wd = refract(V, N1, 1.0 / uIor);
+  vec3 P2 = Pf + Wd * (W / max(0.05, dot(Wd, -N1)));
+  P2 -= Wd * ((archD(P2) - rFar) / off0(dot(Wd, archN(P2))));
+  vec3 N2 = archN(P2); N2 *= -sign(dot(Wd, N2));
+  vec3 E = refract(Wd, N2, uIor);
+  bool held = dot(E, E) < 0.5;                                   // held in the water: nothing gets out here
+  if (held) E = reflect(Wd, N2);
+  float ce = held ? 0.0 : dot(-E, N2);                           // the cosine it leaves at, outside
+  vec3 T1 = held ? vec3(0.0) : layerT(ci, ce, length(P2 - Pf)), T = T1;
+  float thru = held ? 0.0 : skinT(ci) * skinT(ce);               // what is not let through is mirrored
+  // where the ray goes on to: the floor (the far side of the drum, or the town just below)
+  float a = dot(E.xy, E.xy), b = dot(P2.xy, E.xy), c = dot(P2.xy, P2.xy) - uDrum.x * uDrum.x, D = 1.0e5;
+  bool toSky = uSkin > 0.0;                                     // the ray leaves the drum: space, the Earth, the Sun
+  float farGlint = 0.0;
+  if (a > 1.0e-6) {
+    float s = (-b + sqrt(max(0.0, b * b - a * c))) / a, zf = P2.z + E.z * s;
+    if (uSkin < 0.0) D = s;                                     // seen from the axis side: the town under this vault
+    else if (zf > uArch.w && zf < uArch.w + uArch.z * uDrum.y) {   // seen from the town: across the drum, through the vault there
+      float ch = dot(P2.xy, P2.xy) - uDrum.z * uDrum.z, dh = b * b - a * ch;
+      toSky = false;
+      if (uDrum.z > 0.0 && dh > 0.0 && -b - sqrt(dh) > 0.0) D = (-b - sqrt(dh)) / a;      // the hub is in the way
+      else {
+        for (int i = 0; i < 3; i++) { vec3 q = P2 + E * s; s -= (archD(q) - inner - 0.5 * W) / off0(dot(E, archN(q))); }
+        vec3 q = P2 + E * s;
+        float c2 = abs(dot(E, archN(q))), t2 = skinT(c2);
+        T *= slabT(c2, W);
+        D = s;
+        vec3 nq = archN(q);                                       // the far vault's outer face mirrors the Sun toward us
+        farGlint = (1.0 - t2) * smoothstep(0.9990, 0.99988, dot(reflect(E, nq * -sign(dot(E, nq))), uSun));
+      }
+    }
+  }
+  vec4 clip = projectionMatrix * modelViewMatrix * vec4(P2 + E * D, 1.0);
+  vec2 uv = clip.w > 0.0 ? clamp(clip.xy / clip.w * 0.5 + 0.5, 0.001, 0.999) : gl_FragCoord.xy / vec2(textureSize(uGrab, 0));
+  vec3 col = toLinear(texture2D(uGrab, uv).rgb) * T;
+  // The Sun itself: the copied picture holds it only as full white, but it is some hundred thousand times
+  // brighter than that, so after the water it is still blinding: its disc (0.27 degrees across the radius)
+  // stays white with an aqua rim, and the glare round it takes the water's colour
+  col += uSunCol * T1 * (10.0 * uLit * farGlint);
+  if (toSky) { float sd = max(0.0, dot(E, uSun));
+    col += uSunCol * T * uLit * (400.0 * smoothstep(0.999975, 0.999992, sd) + 6.0 * pow(sd, 4000.0) + 1.2 * pow(sd, 400.0) + 0.3 * pow(sd, 40.0)); }
+  // reflected: the town (seen from inside), and the Sun's glint
+  float refl = 1.0 - thru;
+  vec3 Rd = reflect(V, N1);
+  col += refl * (uSkin > 0.0 ? uTown : (dot(Rd, uEarth.xyz) > uEarth.w ? uEarthCol : vec3(0.0)));   // from outside: the Earth, or black space
+  col += uSunCol * (fresnel(ci, 1.0, uGlass) * 14.0 * uLit * smoothstep(0.9990, 0.99988, dot(Rd, uSun)));
+  col = mix(col, lineCol * exp(-uAbs * (W / max(0.3, dot(Wd, -N1)))), line);    // its own frames, seen through the water
+  gl_FragColor = vec4(toScreen(col), 1.0);
+}`,
+    });
+    stationMats.push(m);                        // the cutaway clips it like every other part
+    return m;
+  }
+  // the colour and strength of the sunlight that gets through the vault: the mean over the arch
+  // and round the drum, weighted by how much light each part of the vault catches
+  const _sunTint = new THREE.Color();
+  function sunTint(alpha, abs, ior, glass, W, phiMax) {   // alpha: the Sun's angle from the drum's axis; phiMax: half the arch's angle
+    let r = 0, g = 0, b = 0, sum = 0;
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
+      const phi = ((i + 0.5) / 6 - 1) * phiMax, psi = (j + 0.5) / 12 * 2 * P;
+      const ci = Math.sin(phi) * Math.cos(alpha) + Math.cos(phi) * Math.sin(alpha) * Math.cos(psi);
+      if (ci <= 0.02) continue;
+      const t = slabT(ci, W, abs, ior, glass);
+      r += t[0] * ci; g += t[1] * ci; b += t[2] * ci; sum += ci;
+    }
+    return _sunTint.setRGB(r / sum, g / sum, b / sum);
+  }
+  // for the check (tools/test_page.py): the shader's own slabT for a few angles, read back, and the CPU's
+  function waterProbe(cosines) {
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: false });
+    const m = new THREE.ShaderMaterial({ uniforms: { uAbs: waterU.uAbs, uIor: waterU.uIor, uGlass: waterU.uGlass, uC: { value: 1 }, uW: { value: waterU.uDrum.value.w } },
+      vertexShader: 'void main() { gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
+      fragmentShader: `uniform float uIor, uC, uW;${WATER_OPTICS}\nvoid main() { gl_FragColor = vec4(slabT(uC, uW), 1.0); }` });
+    const sc = new THREE.Scene(), cam = new THREE.Camera(), buf = new Float32Array(4), out = [];
+    sc.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m));
+    for (const c of cosines) {
+      m.uniforms.uC.value = c;
+      renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.readRenderTargetPixels(rt, 0, 0, 1, 1, buf); renderer.setRenderTarget(null);
+      out.push({ cos: c, shader: [buf[0], buf[1], buf[2]], cpu: slabT(c, waterU.uDrum.value.w, waterU.uAbs.value.toArray(), waterU.uIor.value, waterU.uGlass.value) });
+    }
+    rt.dispose(); m.dispose();
+    return out;
+  }
+  // once a frame: where the camera and the Sun are in the drum's own turning frame, how full the
+  // shield is (during the construction it fills while the air goes in), and the light in the town
+  function waterFrame(built, lit) {
+    const d = built.drum, V = d.vault, SH = DR.shield, z0 = -d.len / 2;
+    const fill = build.on && build.drum && build.tl ? clamp01((build.t - build.tl.tPress) / PRESSURISE) : 1;
+    const abs = SH.absorption_per_m_rgb.map(a => a * fill), ior = 1 + (SH.refractive_index - 1) * fill;
+    waterU.uArch.value.set(V.r, V.rise - V.r, V.span, z0);
+    airU.value.set(2 * Math.sqrt(2 * d.R * V.rise), 1.5 * V.rise);   // the longest sight line under the vault; the air at the two ends of one across the drum
+    waterU.uDrum.value.set(d.R, V.arches, built.parts.hub ? DR.hub_radius_m : 0, SH.water_m);
+    waterU.uAbs.value.fromArray(abs); waterU.uIor.value = ior; waterU.uLit.value = lit; waterU.uGlass.value = SH.glass_index;
+    waterU.uGrid.value.set(DV.cable_diameter_m / 2 / DV.cable_spacing_m, SH.cross_joint_m / 2 / DV.pane_m[1]);
+    built.parts.vault.meshes[0].visible = build.on;      // the cables are part of the pane's own picture (4.4 % of it); as tubes only while being built
+    const c = waterU.uCam.value.copy(camera.position).applyAxisAngle(zAxis, -spinAngle);
+    waterU.uSun.value.copy(sunDir).applyAxisAngle(zAxis, -spinAngle);
+    waterU.uSunCol.value.copy(sun.color);
+    { const e = _v1.copy(earthPivot.position), dist = e.length(); e.divideScalar(dist);
+      const day = THREE.MathUtils.smoothstep(-e.dot(sunDir), -0.25, 0.35);      // how much of the Earth below is in daylight
+      waterU.uEarthCol.value.setRGB(0.10, 0.17, 0.30).multiplyScalar(0.03 + 0.97 * day);
+      e.applyAxisAngle(zAxis, -spinAngle);
+      waterU.uEarth.value.set(e.x, e.y, e.z, Math.sqrt(Math.max(0, 1 - (RE / dist) ** 2))); }
+    inTintU.value.copy(sunTint(Math.acos(Math.min(1, Math.abs(sunDir.z))), abs, ior, SH.glass_index, SH.water_m, V.phi));
+    waterU.uTown.value.setRGB(0.11, 0.13, 0.11).multiply(inTintU.value).multiplyScalar(0.15 + 0.85 * lit);   // what the vault mirrors from inside: the lit town
+    waterU.uFrame.value.copy(inTintU.value).multiplyScalar(0.06 + 0.34 * lit);                               // the frames, in the town's light
+    if (scene.fog) scene.fog.color.multiply(inTintU.value);                       // the haze is that same light, scattered
+    // the far skin of the layer in front of the camera is drawn first, its near skin's frames over it
+    const rho = Math.hypot(c.x, c.y), zc = z0 + (Math.floor(Math.min(V.arches - 0.001, Math.max(0, (c.z - z0) / V.span))) + 0.5) * V.span;
+    const inTown = rho < d.R && Math.hypot(c.z - zc, d.R - rho - (V.rise - V.r)) < V.r;
+    const m = built.parts.vault.meshes;
+    m[1].renderOrder = inTown ? 12 : 11; m[2].renderOrder = inTown ? 11 : 12;
+    waterU.uBackSkin.value = inTown ? 1 : -1;
+    // the rings that close the tanks at the drum's two ends: there once the floor is whole
+    const fl = built.parts.floor;
+    built.tankCaps.forEach(r => { r.visible = fl.meshes[0].count >= fl.place.length; });
+  }
+  // the copy of the picture the far skin reads: taken once a frame, just before the vault is drawn
+  // (one texture per picture size, the last few kept: walking draws a smaller picture, and making a
+  // new 5 million pixel texture each time Walk is left cost several slow frames)
+  const grabTexs = [];
+  const _grabSize = new THREE.Vector2();
+  function grabPicture() {
+    renderer.getDrawingBufferSize(_grabSize);
+    let k = grabTexs.findIndex(t => t.image.width === _grabSize.x && t.image.height === _grabSize.y);
+    if (k < 0) {
+      const t = new THREE.FramebufferTexture(_grabSize.x, _grabSize.y);
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      grabTexs.unshift(t); k = 0;
+      if (grabTexs.length > 3) grabTexs.pop().dispose();
+    } else if (k > 0) grabTexs.unshift(grabTexs.splice(k, 1)[0]);
+    waterU.uGrab.value = grabTexs[0];
+    renderer.copyFramebufferToTexture(grabTexs[0]);
   }
 
   // ---------- house facades: one texture atlas, chosen per house ----------
@@ -1400,9 +1692,20 @@
     // floor = outer hull, a bare deck inside until the city is laid on it
     const panelGeo = (r, arc) => new THREE.CylinderGeometry(r, r, sp.plen, 3, 1, true, -arc / 2, arc).rotateX(P / 2);
     const radialOut = m4 => { const p3 = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(m4).multiply(new THREE.Matrix4().makeTranslation(0, -1, 0))); p3.z = 0; return p3.normalize(); };
-    part('floor', [panelGeo(R, sp.dA), panelGeo(R - 0.03, sp.dA)],
-      [mat({ map: drumTexture('#9aa1aa', '#d9dce0', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.FrontSide }),
-       mat({ map: drumTexture('#8a8f96', '#b4b8bd', 1, 1), roughness: 0.9, metalness: 0.1, side: THREE.BackSide })],
+    // under the floor: the water shield. Each hull panel carries its own tank, 5 m deep (the shield's
+    // water, in cells, so a leak or a hit empties one cell): the panel's outer face is the tank's bottom
+    // (only that bottom is drawn per panel, facing out: tank walls under the whole floor would be
+    // drawn, hidden, under every walking frame; the open ends of the tanks are closed by two rings)
+    const SH = DR.shield, TD = SH.tank_depth_m, RO = R + TD;
+    const hullMat = mat({ map: drumTexture('#9aa1aa', '#d9dce0', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.FrontSide });
+    {
+      const capTex = drumTexture('#9aa1aa', '#d9dce0', sp.panelsAround, 1), capMat = mat({ map: capTex, roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
+      built0.tankCaps = [-1, 1].map(sd => { const ring = new THREE.Mesh(new THREE.CylinderGeometry(RO, R, 0.05, 256, 1, true).rotateX(P / 2), capMat);
+        ring.position.z = sd * d.len / 2; ring.castShadow = false; ring.receiveShadow = true; spin.add(ring); return ring; });
+    }
+    part('floor', [panelGeo(RO, sp.dA), panelGeo(R - 0.03, sp.dA)],
+      [hullMat,
+       inAir(mat({ map: drumTexture('#8a8f96', '#b4b8bd', 1, 1), roughness: 0.9, metalness: 0.1, side: THREE.BackSide }))],
       sp.T.floor.items.map(it => new THREE.Matrix4().makeRotationZ(it.a + P / 2).setPosition(0, 0, it.z)),
       { label: 'floor panel', approach: m4 => radialOut(m4), radius: 1, center: new THREE.Vector3(0, -R, 0) });
     if (sp.T.berth) {                            // rim catch berths: a cradle with damped catch arms under the floor, a ballast tank beside it
@@ -1411,8 +1714,9 @@
         ...[-1, 1].flatMap(sx => [-18, 0, 18].map(x => new THREE.BoxGeometry(1.0, 6, 1.0).translate(x, -4.0, sx * 5.2)))]);
       const tank = new THREE.CylinderGeometry(3, 3, 20, 16).rotateZ(P / 2).translate(0, -3.5, -12);
       part('berth', [cradle, tank], [mat({ color: 0x3d4248, roughness: 0.5, metalness: 0.6 }), mat({ color: 0xc9cdd2, roughness: 0.4, metalness: 0.7 })],
-        sp.T.berth.items.map(it => floorFrame(it.a, it.z, R)),
-        { label: 'catch berth', approach: m4 => radialOut(m4), radius: 6, center: new THREE.Vector3(0, -3, 0), shadow: () => true });
+        sp.T.berth.items.map(it => floorFrame(it.a, it.z, RO)),
+        { label: 'catch berth', approach: m4 => radialOut(m4), radius: 6, center: new THREE.Vector3(0, -3, 0), shadow: () => false });   // no shadow: the Sun skims the hull, and at 0.7 m a pixel the shadow map smeared a cradle's long shadow into streaks
+      parts.berth.meshes.forEach(im => { im.receiveShadow = false; });
     }
     // ground: tiles from the deck up to the terrain, tilted with its slope, coloured by land use
     const LAND = { park: 0x5b8a3a, lawn: 0x679a41, allot: 0x6e6a34, housing: 0x6c9446, centre: 0xcac3b5, utility: 0x9c9b96,
@@ -1440,7 +1744,7 @@
         colors: [sp.T.mound.items.map((m, k) => vary(LAND.park, k + 5, 0.5))] });
     // retaining walls (with a railing where the drop is 0.5 m or more), steps, ramps
     const wallMat = photoDetail(glow(mat({ color: 0xb9b4aa, roughness: 0.9, metalness: 0 })), { names: [['concrete', 1 / 2.5]] });
-    const railMat = mat({ color: 0x3a3f45, roughness: 0.5, metalness: 0.6 });
+    const railMat = inAir(mat({ color: 0x3a3f45, roughness: 0.5, metalness: 0.6 }));
     const wallM = (w, rail) => {
       const xm = (w.x0 + w.x1) / 2, zm = (w.z0 + w.z1) / 2, len = Math.hypot(w.x1 - w.x0, w.z1 - w.z0) + 0.3, alongX = Math.abs(w.x1 - w.x0) > Math.abs(w.z1 - w.z0);
       const m4 = at(xm, w.z0w, zm, w.base + (rail ? w.hi : w.lo - 0.2));
@@ -1505,21 +1809,34 @@
         colors: [wallCol, wallCol, roofCol, roofCol, roofCol, roofCol, roofCol],
         attrs: [{ name: 'aHouse', size: 3, values: houseAttr }, { name: 'aHouse', size: 3, values: houseAttr }] });
     // the vault: glass on a cable net, a cable along one long edge of each pane
-    const vaultFrame = it => {
-      const c = Math.cos(it.a), s = Math.sin(it.a);
+    // (gap: the second skin, that far out from the first, toward the axis; its panes are longer along the
+    // arch, which is wider there, and narrower round the drum, which is smaller there)
+    const VR = vaultOf(n).r, GAP = SH.skin_gap_m;
+    const vaultFrame = (it, gap = 0) => {
+      const c = Math.cos(it.a), s = Math.sin(it.a), rho = R - it.hm;
       const X = new THREE.Vector3(-s, c, 0), U = new THREE.Vector3(-c, -s, 0), Z = new THREE.Vector3(0, 0, 1);
       const Tp = U.clone().multiplyScalar(it.dh).addScaledVector(Z, it.dz), Y = U.clone().multiplyScalar(it.dz).addScaledVector(Z, -it.dh);
-      return new THREE.Matrix4().makeBasis(X, Y, Tp).setPosition(c * (R - it.hm), s * (R - it.hm), it.zm)
-        .multiply(new THREE.Matrix4().makeScale(it.w, 1, 1));
+      return new THREE.Matrix4().makeBasis(X, Y, Tp).setPosition(new THREE.Vector3(c * rho, s * rho, it.zm).addScaledVector(Y, gap))
+        .multiply(new THREE.Matrix4().makeScale(it.w * (rho - gap * it.dz) / rho, 1, (VR + gap) / VR));
     };
     const L0 = sp.T.vault.items[0].L;
     const glassGeo = new THREE.PlaneGeometry(1, L0).rotateX(-P / 2);
     const cableGeo = new THREE.CylinderGeometry(DV.cable_diameter_m / 2 / DV.cable_spacing_m, DV.cable_diameter_m / 2 / DV.cable_spacing_m, L0 + 0.05, 4, 1, true)
       .rotateX(P / 2).translate(-0.5, -0.12, 0);           // the main cable along the pane's long edge, just outside the glass (x is scaled by the bay width)
-    const glassMat = fadeFar(mat({ map: glassNetTex, color: 0xffffff, transparent: true, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false }));
-    part('vault', [cableGeo, glassGeo], [fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })), glassMat],
-      sp.T.vault.items.map(vaultFrame),
-      { label: 'vault panel', approach: up, radius: 2, center: new THREE.Vector3(), shadow: () => false });   // cast while walking (thin frames, too fine for the overview)
+    // two skins with the water between them: meshes 0 and 1 are the first skin (cables, glass), 2 and 3 the second
+    const cableMat = skin => throughWater(fadeFar(mat({ color: 0x17191c, roughness: 0.5, metalness: 0.3 })), skin);
+    const outerM = sp.T.vault.items.map(it => vaultFrame(it, GAP));
+    // (the second skin's cables are the dark lines along its panes' long edges, in the pane's own
+    // picture: as a tube each is 11 cm thick, 5 m further out and behind water, and 34,000 of them cost frames)
+    part('vault', [cableGeo, glassGeo, glassGeo], [cableMat(-1), skinMat(-1), skinMat(1)],
+      sp.T.vault.items.map(it => vaultFrame(it)),
+      { label: 'vault panel', approach: up, radius: 2, center: new THREE.Vector3(), shadow: () => false,     // cast while walking (thin frames, too fine for the overview)
+        places: [null, null, outerM] });
+    parts.vault.meshes.forEach((im, i) => { im.renderOrder = i ? 11 : 13; });        // after the copy of the picture (below); the cables last
+    // the picture so far is copied just before the vault is drawn: the far skin shows it through the water
+    const grabber = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false, depthTest: false }));
+    grabber.frustumCulled = false; grabber.renderOrder = 10; grabber.onBeforeRender = grabPicture;
+    group.add(grabber);
     parts.vault.meshes[1].customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: glassNetTex, alphaTest: 0.5 });  // only the frames cast
     parts.vault.meshes[1].receiveShadow = false;     // clear glass shows no shadow of its own (saves shading every pane)
     // the glass floor viewpoint: framed glass in place of one hull panel, the layers shown round its edge
@@ -1527,10 +1844,50 @@
     const pw = 2 * P * R / sp.panelsAround;
     const rimB = [[pw, 0.1, 0, -sp.plen / 2], [pw, 0.1, 0, sp.plen / 2], [0.1, sp.plen, -pw / 2, 0], [0.1, sp.plen, pw / 2, 0]]
       .map(([x, z, px, pz]) => new THREE.BoxGeometry(x, 0.33, z).translate(px, -R + 0.165, pz));
-    part('window', [mergeGeos(rimB), panelGeo(R - 0.03, sp.dA)], [mat({ map: layersTex, roughness: 0.9 }), wGlass],
+    // under the glass there is the shield's water too: a second pane at the bottom of the tank, and the
+    // water's colour over the 5 m between them (it multiplies whatever is seen through it, from either side)
+    const wTint = new THREE.MeshBasicMaterial({ blending: THREE.MultiplyBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    wTint.color.setRGB(...SH.absorption_per_m_rgb.map(a => Math.exp(-a * SH.water_m * 1.08)));
+    stationMats.push(wTint);
+    const cellGeo = (() => {                     // the walls of the water cell under the glass, floor to tank bottom
+      const pos = [], uv = [], z0 = -sp.plen / 2, z1 = sp.plen / 2, t0 = -sp.dA / 2, t1 = sp.dA / 2;
+      const pt = (r, th, z) => [r * Math.sin(th), -r * Math.cos(th), z];
+      const face = (p0, p1, p2, p3) => { pos.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3); uv.push(0, 0, 1, 0, 1, 0.3, 0, 0, 1, 0.3, 0, 0.3); };
+      face(pt(R, t0, z0), pt(R, t1, z0), pt(RO, t1, z0), pt(RO, t0, z0)); face(pt(R, t0, z1), pt(R, t1, z1), pt(RO, t1, z1), pt(RO, t0, z1));
+      for (const t of [t0, t1]) face(pt(R, t, z0), pt(R, t, z1), pt(RO, t, z1), pt(RO, t, z0));
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.computeVertexNormals();
+      return g;
+    })();
+    const cellMat = mat({ map: drumTexture('#9aa1aa', '#d9dce0', 1, 1), roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide });
+    part('window', [mergeGeos(rimB), panelGeo(R - 0.03, sp.dA), panelGeo(RO, sp.dA), panelGeo(RO - 0.15, sp.dA), cellGeo], [mat({ map: layersTex, roughness: 0.9 }), wGlass, wGlass, wTint, cellMat],
       sp.T.window.items.map(it => new THREE.Matrix4().makeRotationZ(it.a + P / 2).setPosition(0, 0, it.z)),
       { label: 'glass floor', approach: m4 => radialOut(m4), radius: 1, center: new THREE.Vector3(0, -R, 0),
         shadow: i => i === 0 });
+    parts.window.meshes[3].renderOrder = 2; parts.window.meshes[3].receiveShadow = false;
+    // solar panels: a flat band hanging out from the rim at the end that faces the Sun, across the axis, so
+    // it faces the Sun (8 to 32 degrees off square) the whole year and turns with the drum. No mirrors.
+    {
+      // (it flares 30 degrees toward the Sun instead of standing square to the axis: that costs about a
+      // seventh of the light and lets the band be seen from the side; its back is pale, with ribs)
+      const BW = SH.solar_band_m, zS = d.len / 2 + 0.6, pos = [], uv = [], seg = 2, FL = P / 6;
+      const pt = (r, th) => [r * Math.sin(th), -r * Math.cos(th), (r - RO) * Math.tan(FL)];
+      const RB = RO + BW * Math.cos(FL);
+      for (let i = 0; i < seg; i++) {
+        const t0 = -sp.dA / 2 + sp.dA * i / seg, t1 = -sp.dA / 2 + sp.dA * (i + 1) / seg;
+        pos.push(...pt(RO, t0), ...pt(RB, t0), ...pt(RB, t1), ...pt(RO, t0), ...pt(RB, t1), ...pt(RO, t1));
+        uv.push(i / seg, 0, i / seg, 1, (i + 1) / seg, 1, i / seg, 0, (i + 1) / seg, 1, (i + 1) / seg, 0);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.computeVertexNormals();
+      const tex = solarTex.clone(); tex.repeat.set(2, Math.round(BW / 4)); tex.needsUpdate = true;
+      const backTex = radiatorTex.clone(); backTex.repeat.set(1, 4); backTex.needsUpdate = true;
+      part('solar', [g, g], [mat({ map: tex, roughness: 0.22, metalness: 0.35, side: THREE.FrontSide }), mat({ map: backTex, roughness: 0.6, metalness: 0.1, side: THREE.BackSide })],
+        [...Array(sp.panelsAround).keys()].map(k => new THREE.Matrix4().makeRotationZ((k + 0.5) * sp.dA + P / 2).setPosition(0, 0, zS)),
+        { label: 'solar panel', approach: () => new THREE.Vector3(0, 0, 1), radius: 2, center: new THREE.Vector3(0, -RO, 0), shadow: () => false });
+    }
     parts.window.meshes[1].customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: floorNetTex, alphaTest: 0.5 });
     // trees: three kinds (round broadleaf, conifer, columnar), sizes and greens varied
     const TR = sp.T.tree.items;
@@ -1610,8 +1967,8 @@
       path: '#d9d2c3', plaza: '#e3ddcf', service: '#85868a', water: '#2f5f7f', view: '#5b8a3a' };
     const root = new THREE.Group(); spin.add(root);
     const groundMatL = mat({ roughness: 0.95, metalness: 0 });
-    const blockMat = mat({ vertexColors: true, roughness: 0.8, metalness: 0 });
-    const clumpMat = mat({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
+    const blockMat = inAir(mat({ vertexColors: true, roughness: 0.8, metalness: 0 }));
+    const clumpMat = inAir(mat({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true }));
     for (let sec = 0; sec < n; sec++) {
       const L = cityLayout(sec), S = L.S, z0w = -built.drum.len / 2 + sec * DR.section_length_m;
       // one texture per section: 1 px per metre, land use, houses as roofs, trees as dots
@@ -1626,7 +1983,7 @@
       g.fillStyle = '#3f6a2f';
       for (const tr of S.trees) { g.beginPath(); g.arc(tr.x, cv.height - tr.z, tr.r * 0.8, 0, 2 * P); g.fill(); }
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso;
-      const gm = groundMatL.clone(); gm.map = tex; stationMats.push(gm);
+      const gm = inAir(groundMatL.clone()); gm.map = tex; stationMats.push(gm);
       for (let nb = 0; nb < NB; nb++) {
         const xa = nb * CITY_NB, xb = (nb + 1) * CITY_NB, nx = Math.max(2, Math.round((xb - xa) / 6)), nz = 10;
         // ground strip following the terrain
@@ -2287,7 +2644,7 @@
   const btnDock = document.getElementById('btn-dock');
   const DOCK_T = { wait: 4, burn: 24, coast: 20, swing: 3, ride: 75, drift: 20, brake: 24 };
   function dockGeom() {
-    const B = DR.rim_berths, rc = DR.radius_m + 6, w = DR.spin_rpm * 2 * P / 60, v = w * rc;
+    const B = DR.rim_berths, rc = DR.radius_m + DR.shield.tank_depth_m + 6, w = DR.spin_rpm * 2 * P / 60, v = w * rc;   // 6 m outside the hull, which is the bottom of the water tanks
     const m0 = B.ship_arrival_t, ve = LAUNCH.starship.isp_vac_s * G0;
     const burnIn = m0 * (1 - Math.exp(-v / ve)), mOut = m0 - burnIn - 40, burnOut = mOut * (1 - Math.exp(-v / ve));
     return { rc, w, v, acc: v / DOCK_T.burn, gap1: v * v / (2 * rc), force: m0 * 1000 * w * w * rc, burnIn, burnOut, mOut };
@@ -2440,6 +2797,10 @@
     const d = builtCache[DKEY].drum, th = walk.x / d.R + spinAngle;
     const out = _v1.set(Math.cos(th), Math.sin(th), 0), tan = _v2.set(-Math.sin(th), Math.cos(th), 0);
     const eye = out.clone().multiplyScalar(d.R - 0.08 - walk.g - EYE - (walk.air ? walk.h : 0) - walk.bobY).setZ(-d.len / 2 + walk.sec * DR.section_length_m + walk.z);
+    if (walk.track) {                           // for checks: keep looking at the Sun or the Earth as the drum turns
+      const w = walk.track === 'sun' ? sunDir : _v3.copy(earthPivot.position).normalize();
+      walk.pitch = Math.asin(THREE.MathUtils.clamp(-w.dot(out), -1, 1)); walk.yaw = Math.atan2(w.z, w.dot(tan));
+    }
     const cp = Math.cos(walk.pitch);
     const dir = tan.clone().multiplyScalar(Math.cos(walk.yaw) * cp).addScaledVector(zAxis, Math.sin(walk.yaw) * cp).addScaledVector(out, -Math.sin(walk.pitch));
     eye.addScaledVector(tan.clone().multiplyScalar(-Math.sin(walk.yaw)).addScaledVector(zAxis, Math.cos(walk.yaw)), walk.bobX);   // sway sideways with the stride
@@ -2502,7 +2863,7 @@
     <dt>Panels per section</dt><dd>${d.panelsAround} around × ${d.panelRings}; ${fmt(d.vaultPanels / d.n, 0)} vault panels</dd>
     <dt>Mass (est.)</dt><dd>${fmt(d.mass, 0)} t <small>(structure ${fmt(d.structure, 0)} t, of it glass vault ${fmt(d.vaultMass, 0)} t; city ${fmt(d.city, 0)} t; soil ${fmt(d.soil, 0)} t; trees ${fmt(d.trees, 0)} t)</small></dd>
     <dt>Launches</dt><dd>${fmt(d.launches, 0)} <small>(${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')})</small></dd>
-    <dt>Radiation shielding</dt><dd class="warn">not included (about ${CT.vault.shield_target_t_m2} t/m² of water over the vault and under the floor, later)</dd>`;
+    <dt>Radiation shielding</dt><dd class="warn">${DR.shield.water_m} m of clear water between two glass skins over the vault and in tanks under the floor: shown in the picture (its colour and bending of light are worked out, not tuned); its mass, launches and cost are not counted yet. Solar panels: a ${DR.shield.solar_band_m} m band on the rim, facing the Sun (first estimate)</dd>`;
     } else {
       const rg = design.rg;
       const w = ringRpm * 2 * P / 60, gFloor = w * w * rg.floorR / 9.80665;
@@ -3789,6 +4150,12 @@
     const counts = {};
     for (const type of [...built.order, 'tree']) { counts[type] = count(tl.placed[type]); built.parts[type].meshes.forEach(im => { im.count = counts[type]; }); }
     for (const ty of ['furniture', 'green']) { const pt = built.parts[ty]; pt.meshes.forEach(im => { im.count = t >= tl.tPlant ? pt.place.length : 0; }); }
+    // the water shield (shown, not yet counted as launches): the tanks come with the hull panels; the vault's
+    // second skin follows a little behind the first; the water is pumped in while the air goes in (see
+    // waterFrame), and the solar panels are hung on the rim in those hours too
+    { const v = built.parts.vault, nV = v.place.length, outer = t >= tl.tPress ? nV : Math.max(0, counts.vault - Math.round(nV * 0.06));
+      v.meshes[2].count = outer;
+      const so = built.parts.solar; so.meshes.forEach(im => { im.count = Math.round(so.place.length * clamp01((t - tl.tPress) / PRESSURISE)); }); }
     built.person.visible = t >= tl.tPress;
     built.parts.soil.mat.userData.uGreen.value = clamp01((t - tl.tPlant) / (PLANT * 0.9));     // lawns sown with the trees
     { const w = DR.spin_rpm * 2 * P / 60, u = (t - tl.tSpin) / DSPINUP;
@@ -3871,7 +4238,7 @@
     if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, ${fmt(d.g, 2)} g at ${DR.spin_rpm} rpm`;
     else if (t >= tl.tPlant) phase = `planting trees and sowing lawns ${counts.tree}/${N('tree')}`;
     else if (t >= tl.tSpin) phase = `spinning up to ${DR.spin_rpm} rpm`;
-    else if (t >= tl.tPress) phase = `pressurising the vaults to ${DR.atmosphere_kpa} kPa`;
+    else if (t >= tl.tPress) phase = `pressurising the vaults to ${DR.atmosphere_kpa} kPa, filling the water shield, hanging the solar panels`;
     else {
       const LBL = { hub: 'hub', spoke: 'lift shafts', berth: 'catch berths under the rim', floor: 'floor panels', window: 'glass floor', paving: 'paving and terrain fill',
         soil: 'growing medium, laid dry', water: 'pond liners', mound: 'hills', wall: 'retaining walls', step: 'steps', ramp: 'ramps',
@@ -4067,6 +4434,16 @@
   perf.dock = () => dock;
   perf.parts = () => builtCache[DKEY] && builtCache[DKEY].parts;   // for checks: toggle drum parts to profile them
   perf.walk = () => walk;                                          // for checks: place the walker
+  perf.waterProbe = c => waterProbe(c);                            // for checks: the shader's optics against a reference
+  perf.sunSpot = () => {                                           // for checks: move the walker along to where nothing stands between them and the Sun's end of the drum
+    for (let k = 0; k < 200; k++) {
+      const x = (walk.x + k * 7) % CITY_L;
+      let clear = !walkBlocked(x, walk.z);
+      for (let s = 2; clear && s < 110; s += 1.5) if (walk.z + s < 2 * CITY_W - 2 && walkBlocked(x, walk.z + s)) clear = false;
+      if (clear) { walk.x = x; return true; }
+    }
+    return false;
+  };
   perf.view = () => view;                                          // for checks: point the camera
   perf.sun = () => sun;
   perf.spin = () => spinAngle;
@@ -4227,6 +4604,7 @@
       camera.lookAt(0, 0, 0);
     }
     if (design.drum && builtCache[DKEY] && !build.on) lodUpdate(builtCache[DKEY]);
+    if (design.drum && builtCache[DKEY]) waterFrame(builtCache[DKEY], lit);
     // near plane: as far out as the view allows, so the city 3 cm inside the drum hull never bleeds through it (depth precision)
     const near = walk.on || ride ? 0.05 : THREE.MathUtils.clamp(view.r * (design.drum ? 0.02 : 0.004), 0.05, design.drum ? 30 : 10);
     const far = view.r + (design.extent || 400);

@@ -85,5 +85,18 @@
     "cheap": 1,
     "realistic": 5
   },
-  "orbit": "sso"
+  "orbit": "sso",
+  "shield": {
+    "note": "Radiation shield, decided 2026-12-12: 5 m of clear water between two glass skins over the vault and in tanks under the floor. Geometry and optics for the 3D view only; mass, hull, launches, cost, dose, power and heat are not counted yet.",
+    "water_m": 5,
+    "skin_gap_m": 5,
+    "tank_depth_m": 5,
+    "refractive_index": 1.33,
+    "glass_index": 1.5,
+    "cross_joint_m": 0.06,
+    "absorption_per_m_rgb": [0.26, 0.05, 0.012],
+    "absorption_basis": "Pure water (Pope and Fry 1997): 0.62 per m at 700 nm, 0.22 at 600 nm, 0.057 at 550 nm, 0.011 at 475 nm, averaged over each screen colour for a 5 m path. Through 5 m at right angles: red 27 %, green 78 %, blue 94 %.",
+    "solar_band_m": 30,
+    "solar_band_basis": "A band of panels 30 m wide on the rim at the end that faces the Sun, flaring 30 degrees toward the Sun from the plane across the axis: it takes about a seventh less light than a flat band and can be seen from the side. First estimate: about 130,000 m2 for about 30 MW (design 5); not yet sized."
+  }
 }

@@ -111,6 +111,64 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
      (5 years) with Louisiana; about 2.7 hours to watch at 30000x (Florida) or
      34 minutes (Louisiana).
 
+**The water shield in the picture** (both drums, `shield` in `station/drum.json`
+and `drum5.json`; decided 2026-12-12): 5 m of clear water against radiation,
+between two glass skins over the vault and in tanks under the floor, and solar
+panels on the rim instead of reactors. So far only the 3D view has it; its
+mass, hull, launches, cost, dose, power and heat are not counted yet.
+
+- **Vault**: a second glass skin 5 m outside the first, with its own frames and
+  cables. The two grids move against each other as you walk. The grid is drawn
+  at its true size: 109 mm cables 2.5 m apart hide 4.4 % of the view, with a
+  60 mm joint every 16 m, worked out per pixel, so far away it is a faint even
+  veil. (The cables are tubes only during construction.)
+- **Colour**: pure water absorbs red. Per metre it takes 0.26 of the red, 0.05
+  of the green and 0.012 of the blue (pure-water absorption averaged over each
+  screen colour), over a path of 5 m / cos(angle in the water): square through
+  the layer 27 % of the red, 78 % of the green and 94 % of the blue are left.
+  Space, the Earth and the Sun are seen through one layer, the far side of the
+  town through two. The sunlight in the town has crossed the layer too, so the
+  town is dimmer and aqua (about a fifth of the red, two thirds of the green):
+  that is what the shield does, and the picture does not correct for it.
+- **Bending**: every pixel's ray is refracted into the water (index 1.33) at
+  the near skin and out again at the far one. The skins are curved, so the ray
+  leaves in a slightly different direction: about 0.5 degrees at 30 degrees
+  from square, 2 degrees at 60 and 7 degrees at 80, so the view is squeezed
+  toward the vault where you look along it. The far skin and its cables sit at
+  their apparent depth (3.8 m square on, less at a low angle). The path in the
+  water is never longer than about 7.6 m, because the ray inside the water is
+  at most 48.8 degrees from square. Reflection follows Fresnel's formulas at
+  all four surfaces of a layer (glass index 1.5) and grows steeply only in the
+  last 15 to 20 degrees; there the view fades into a mirror of the lit town
+  (from inside) or of space and the Earth (from outside), with a glint of the
+  Sun. The Sun itself stays blinding: a white disc with an aqua glare.
+- **Method**: the picture without the vault is copied once a frame, and the
+  far skin of the layer in front of the camera shows that copy read where the
+  bent ray lands; a second layer further on (the far side of the drum) is
+  added by following the same ray to it. One set of formulas (`WATER_OPTICS`
+  in `src/app.js`) is used by the view, by the light in the town (the mean of
+  what gets through the vault) and by the test, which compares the shader and
+  the CPU against a reference worked out in Python. There is no air haze
+  across the empty middle of the drum, only under each vault. Not done: this
+  is drawn on the vault's own panes, not as one pass over the whole picture
+  with the depth of every pixel, so a few cases are still handled separately
+  (the glass floor, which only takes the water's colour; reflections use a
+  mean colour, not a picture of the surroundings).
+- **Floor**: every hull panel carries a 5 m water tank, so the hull's outer
+  face is 5 m further out; the glass floor viewpoint looks down through the
+  water and a second pane.
+- **Solar panels**: a band 30 m wide on the rim at the end that faces the Sun,
+  flaring 30 degrees toward the Sun, so it takes the Sun all year and is seen
+  from the side too (about 130,000 m2 for about 30 MW on design 5, a first
+  estimate). No mirrors.
+- **From outside** the vault mirrors black space or the Earth, more the lower
+  the angle, and shows the town's colour only where you look steeply through
+  it; frames too fine to see are not drawn. The catch berths cast no shadow:
+  the Sun skims the hull and the shadow map smeared them into streaks.
+- **Construction**: tanks come with the hull panels; the second skin follows
+  the first; the water is pumped in while the air goes in, and the panels are
+  hung in those hours. These are not launches yet.
+
 **The procedural city** (`plan/make_city.py`, both drums): every section
 has its own town, generated from fixed seeds, so it is the same on every load:
 

@@ -1635,18 +1635,18 @@ vec4 slant(vec3 p, vec3 d, vec3 n, float tr) {
 // an arch, a ball round a point free of that arch's water (inside its inner skin, or outside its outer
 // one) holds none of it, so the line is followed in steps of that ball's radius (a long street under the
 // vault in about ten steps); if it gets near any water, the full trace decides.
-float archMargin(vec3 x) {                                       // distance to the nearest arch water, any arch
-  float m = 1.0e9, rx = length(x.xy);
+float archOne(vec4 A, float rx, float dz) { float q = length(vec2(rx - A.x, dz)); return max(A.z - q, q - A.z - A.w); }
+float archMargin(vec3 x) {                                       // distance to the nearest arch water: the arch the point is
+  float m = 1.0e9, rx = length(x.xy);                            // over and its two neighbours (the others lie beyond those)
   for (int i = 0; i < ${WATER_MAX_LAYERS}; i++) {
     if (i >= uNL) break;
-    vec4 A = uLA[i], C = uLC[i];
     if (uLB[i].x > 0.5) continue;
-    if (C.z > 8.0) return 0.0;
-    for (int k = 0; k < 8; k++) {
-      if (float(k) >= C.z) break;
-      float q = length(vec2(rx - A.x, x.z - C.x - float(k) * C.y));
-      m = min(m, max(A.z - q, q - A.z - A.w));
-    }
+    vec4 A = uLA[i], C = uLC[i];
+    float k = clamp(floor((x.z - C.x) / C.y + 0.5), 0.0, C.z - 1.0), dz = x.z - C.x - k * C.y;
+    m = min(m, archOne(A, rx, dz));
+    if (k > 0.5) m = min(m, archOne(A, rx, dz + C.y));
+    if (k < C.z - 1.5) m = min(m, archOne(A, rx, dz - C.y));
+    if (C.z > 2.5) m = min(m, max(0.0, 1.5 * C.y - A.z - A.w));   // no farther than the next arch but one can be
   }
   return m;
 }
@@ -1657,7 +1657,7 @@ bool segmentClear(vec3 o, vec3 d, float len) {
     if (uLB[i].x > 0.5 && max(ro, re) >= uLA[i].x - 0.01) return false;
   }
   float t = 0.0;
-  for (int s = 0; s < 24; s++) {
+  for (int s = 0; s < 16; s++) {
     float m = archMargin(o + d * t);
     if (m < 0.05) return false;
     t += m;
@@ -1812,17 +1812,6 @@ void waterAt(float z, out vec3 M, out vec3 Add, out vec2 uvR, out float traced) 
   // bending and the mirrored light, changes smoothly across the picture), then every pixel takes the result
   // of whichever of its four nearest traced pixels lies at its own depth, so edges stay sharp. The cables
   // on the skins are worked out for those traced pixels' size, a softer line than before, the same share.
-  const waterPassMat = new THREE.ShaderMaterial({
-    uniforms: waterU, depthTest: false, depthWrite: false,
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
-    fragmentShader: WATER_PASS_HEAD + `void main() {
-  pUv = vUv;
-  vec3 M, Add; vec2 uvR; float traced;
-  waterAt(texture2D(tDepth, vUv).x, M, Add, uvR, traced);
-  vec3 col = traced > 0.5 ? texture2D(tColor, uvR).rgb * M + Add : sceneAA(vUv);
-  gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(col)) : col, 1.0);
-}`,
-  });
   const waterHalfMat = new THREE.ShaderMaterial({
     uniforms: waterU, depthTest: false, depthWrite: false, glslVersion: THREE.GLSL3,
     vertexShader: 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
@@ -1840,11 +1829,11 @@ void main() {
 }`,
   });
   const waterJoinU = { tColor: waterU.tColor, tDepth: waterU.tDepth, tM: { value: null }, tAdd: { value: null }, tUv: { value: null },
-    uExposure: waterU.uExposure, uScreen: waterU.uScreen, uProjInv: waterU.uProjInv };
+    uExposure: waterU.uExposure, uScreen: waterU.uScreen, uProjInv: waterU.uProjInv, uNL: waterU.uNL };
   const waterJoinMat = new THREE.ShaderMaterial({
     uniforms: waterJoinU, depthTest: false, depthWrite: false,
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }',
-    fragmentShader: `uniform sampler2D tColor, tDepth, tM, tAdd, tUv; uniform float uExposure, uScreen; uniform mat4 uProjInv;
+    fragmentShader: `uniform sampler2D tColor, tDepth, tM, tAdd, tUv; uniform float uExposure, uScreen; uniform mat4 uProjInv; uniform int uNL;
 varying vec2 vUv;
 // how far the thing seen at uv is (the sky: as far as a half float holds), to match traced pixels by depth
 float viewDist(vec2 uv, float z) {
@@ -1854,6 +1843,7 @@ float viewDist(vec2 uv, float z) {
 }
 ${SCREEN_FNS}
 void main() {
+  if (uNL == 0) { vec3 c0 = sceneAA(vUv); gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(c0)) : c0, 1.0); return; }
   ivec2 fp = ivec2(gl_FragCoord.xy), hs = textureSize(tM, 0);
   float z = viewDist(vUv, texelFetch(tDepth, fp, 0).x);
   // the traced pixels round this one: the one at the nearest depth (relative, so far and near both work)
@@ -1870,12 +1860,16 @@ void main() {
   gl_FragColor = vec4(uScreen > 0.5 ? toScreen(aces(col)) : col, 1.0);
 }`,
   });
-  // the same pass for a face of the reflections' cube: linear light out, nothing mirrored (it is the mirror)
-  const waterEnvMat = waterPassMat.clone();
-  waterEnvMat.uniforms = { ...waterU, tColor: { value: null }, tDepth: { value: null }, uEnvOn: { value: 0 }, uScreen: { value: 0 }, uPixAng: { value: 0.03 },
+  // the same two steps for a face of the reflections' cube: linear light out, nothing mirrored (it is the
+  // mirror); clones, so the same two programs (the trace takes this laptop's driver many seconds to compile)
+  const envU = { ...waterU, tColor: { value: null }, tDepth: { value: null }, uEnvOn: { value: 0 }, uScreen: { value: 0 }, uPixAng: { value: 0.03 },
     uEnv: { value: null },                       // (never the cube it draws into: a texture read while drawn to draws nothing)
     uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uViewProj: { value: new THREE.Matrix4() } };
-  const waterQuad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), waterPassMat);
+  const waterEnvHalfMat = waterHalfMat.clone(); waterEnvHalfMat.uniforms = envU;
+  const waterEnvJoinMat = waterJoinMat.clone();
+  waterEnvJoinMat.uniforms = { tColor: envU.tColor, tDepth: envU.tDepth, tM: { value: null }, tAdd: { value: null }, tUv: { value: null },
+    uExposure: envU.uExposure, uScreen: envU.uScreen, uProjInv: envU.uProjInv, uNL: envU.uNL };
+  const waterQuad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), waterJoinMat);
   waterQuad.frustumCulled = false;
   const waterScene = new THREE.Scene(); waterScene.add(waterQuad);
   const waterCam = new THREE.Camera();
@@ -1914,22 +1908,20 @@ void main() {
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     waterU.tColor.value = rt.texture; waterU.tDepth.value = rt.depthTexture;
-    if (!waterU.uNL.value || feat.halfTrace === false) {       // no water anywhere (or, for checks, the trace for every pixel): one step
-      setPassCamera(waterU, camera, rt.height);
-      waterQuad.material = waterPassMat;
-      renderer.render(waterScene, waterCam);
-      return;
+    if (waterU.uNL.value) {                                    // (no water anywhere: the join only smooths edges and tone-maps)
+      const ht = halfTarget(rt.width, rt.height);
+      setPassCamera(waterU, camera, ht.height);                // (a traced pixel stands for four: the cables' share is for that size)
+      halfPass(waterHalfMat, ht, waterJoinU);
     }
-    const ht = halfTarget(rt.width, rt.height);
-    setPassCamera(waterU, camera, ht.height);                  // (a traced pixel stands for four: the cables' share is for that size)
-    waterQuad.material = waterHalfMat;
+    waterQuad.material = waterJoinMat;
+    renderer.render(waterScene, waterCam);
+  }
+  function halfPass(mat, ht, joinU) {             // the trace, for every other pixel each way
+    waterQuad.material = mat;
     renderer.setRenderTarget(ht);
     renderer.render(waterScene, waterCam);
     renderer.setRenderTarget(null);
-    waterJoinU.tM.value = ht.textures[0]; waterJoinU.tAdd.value = ht.textures[1]; waterJoinU.tUv.value = ht.textures[2];
-    waterQuad.material = waterJoinMat;
-    renderer.render(waterScene, waterCam);
-    waterQuad.material = waterPassMat;
+    joinU.tM.value = ht.textures[0]; joinU.tAdd.value = ht.textures[1]; joinU.tUv.value = ht.textures[2];
   }
   const halfRTs = [];                           // one per picture size, the last three kept (as the scene's targets)
   function halfTarget(w, h) {
@@ -1952,13 +1944,15 @@ void main() {
     renderer.render(bg, bgCam);
     renderer.clearDepth();
     renderer.render(scene, nearCam);
-    const u = waterEnvMat.uniforms;
-    u.tColor.value = envTmp.texture; u.tDepth.value = envTmp.depthTexture;
-    setPassCamera(u, nearCam, envTmp.height);
-    waterQuad.material = waterEnvMat;
+    envU.tColor.value = envTmp.texture; envU.tDepth.value = envTmp.depthTexture;
+    envU.uNL.value = waterU.uNL.value;
+    const ht = halfTarget(envTmp.width, envTmp.height);
+    setPassCamera(envU, nearCam, ht.height);
+    if (envU.uNL.value) halfPass(waterEnvHalfMat, ht, waterEnvJoinMat.uniforms);
+    waterQuad.material = waterEnvJoinMat;
     renderer.setRenderTarget(cube, face);
     renderer.render(waterScene, waterCam);
-    waterQuad.material = waterPassMat;
+    waterQuad.material = waterJoinMat;
   }
 
   // ---- the same optics on the CPU: the sunlight in the town, and the check against a reference ----
@@ -6156,7 +6150,11 @@ void main() {
   const earthCompiled = Promise.all([renderer.compileAsync(bg, bgCamera), surfaceBake.compile(), cloudBake.compile()]);
   routeFromHash();
   statusLine.textContent = 'Preparing Earth...';
-  Promise.all([renderer.compileAsync(scene, camera), earthCompiled])
+  // the water's programs too (the trace is large: compiled on the first walking frame, the one-step pass
+  // the reflections use froze the page for up to half a minute on this laptop's driver)
+  const waterWarm = new THREE.Scene();
+  [waterHalfMat, waterJoinMat].forEach(m => { const q = new THREE.Mesh(waterQuad.geometry, m); q.frustumCulled = false; waterWarm.add(q); });
+  Promise.all([renderer.compileAsync(scene, camera), earthCompiled, renderer.compileAsync(waterWarm, waterCam)])
     .catch(() => {})
     .then(() => { last = performance.now(); perf.firstFrameMs = Math.round(last); requestAnimationFrame(frame);
       if (walkBuilt()) warmWalk(walkBuilt()); });

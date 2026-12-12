@@ -185,6 +185,13 @@ class Run:
             self.phase("jog and look round", 5, drive="look")
             self.page.keyboard.up("ShiftLeft")
             self.page.keyboard.up("KeyW")
+            if design == "drum5":                           # the town in sunlight: the Sun 12 to 15 degrees over the floor, long shadows near and far
+                try:
+                    self.page.wait_for_function("() => window.__stationPerf.sunUp() > 0.2", timeout=70000)
+                    self.js("() => { const w = window.__stationPerf.walk(); w.pitch = 0.05; }")   # looking along the street
+                    self.phase("walk in sunlight", 3)
+                except Exception:
+                    self.errors.append(f"{design}: the walker's floor did not come into sunlight in 70 s")
             if design == "drum5":                           # through the water shield: the Sun, then the Earth, when each is high enough
                 self.js("() => window.__stationPerf.sunSpot()")   # a spot with a free view toward the Sun's end of the drum
                 for label, what, lo, hi in (("sun", "sun", 0.12, 2), ("earth", "earth", 0.45, 2), ("earth at a low angle", "earth", 0.07, 0.2)):

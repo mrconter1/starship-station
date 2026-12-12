@@ -113,6 +113,17 @@ def normal_out(G, p, d):
     return min(opts, key=lambda o: o[0])[1]
 
 
+def end_face(G, p, d):
+    """True where the ray crosses an arch layer at its cut (the floor under it), not at one of its skins."""
+    e = 1e-5
+    L = next(L for L in G["layers"] if in_layer(L, [p[i] - e * d[i] for i in range(3)]) != in_layer(L, [p[i] + e * d[i] for i in range(3)]))
+    if L["kind"] != "arch":
+        return False
+    rho = math.hypot(p[0], p[1])
+    q = math.hypot(rho - L["rc"], p[2] - L["zc"])
+    return min(abs(q - L["r"]), abs(q - L["r"] - L["w"])) > 0.02 and abs(rho - L["rho_max"]) < 0.02
+
+
 def fresnel(ci, n1, n2):
     s2 = (n1 / n2) ** 2 * (1 - ci * ci)
     if s2 >= 1:
@@ -162,6 +173,9 @@ def trace(G, o, d, t_end):
         p = [p[i] + t * d[i] for i in range(3)]
         tr += t
         nrm = normal_out(G, p, d)
+        if end_face(G, p, d) and not (not in_w and t_end - tr < 0.25):   # the water ends against its sill: opaque
+            T = [0.0, 0.0, 0.0]
+            break
         if not in_w:
             if t_end - tr < 0.25:                  # the solid thing seen is this surface: nothing crossed
                 break

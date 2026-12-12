@@ -73,7 +73,7 @@ def chromium_path():
 class Run:
     def __init__(self, pw, name, width, height, capped, shots):
         self.name, self.shots, self.rows, self.errors, self.loads = name, shots, [], [], {}
-        self.optics, self.optics_worst = [], None
+        self.optics, self.optics_worst, self.ray_rows, self.optics_worst_ray = [], None, [], None
         args = ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl"]
         if not capped:
             args += ["--disable-frame-rate-limit", "--disable-gpu-vsync"]
@@ -149,6 +149,27 @@ class Run:
         if worst > 0.003:
             self.errors.append(f"water optics: the page differs from the reference by {worst:.4f}")
         self.optics_worst = worst
+        # whole rays through the water layers (one layer, two, oblique, grazing, edge-on from outside, down
+        # through the tanks), the page's shader and its CPU twin against tools/water_ref.py
+        sys.path.insert(0, str(ROOT / "tools"))
+        import water_ref
+        G = water_ref.geometry("drum5")
+        rays = water_ref.test_rays(G)
+        got = self.js(f"() => window.__stationPerf.waterRays({json.dumps([dict(o=o, d=d, t=t) for _, o, d, t in rays])})")
+        worst_ray = 0.0
+        self.ray_rows = []
+        for (name, o, d, t), r in zip(rays, got):
+            want = water_ref.trace(G, o, d, t)
+            for side in ("shader", "cpu"):
+                g = r[side]
+                err = max(*(abs(x - y) for x, y in zip(g["T"], want["T"])), *(abs(x - y) for x, y in zip(g["Rk"], want["Rk"])))
+                if round(g["nIn"]) != want["nIn"]:
+                    err = max(err, 1.0)
+                worst_ray = max(worst_ray, err)
+            self.ray_rows.append((name, [round(float(x), 3) for x in want["T"]], [round(x, 3) for x in r["shader"]["T"]], [round(x, 3) for x in r["cpu"]["T"]]))
+        if worst_ray > 0.01:
+            self.errors.append(f"water rays: the page differs from tools/water_ref.py by {worst_ray:.4f}")
+        self.optics_worst_ray = worst_ray
 
     def construction(self):
         self.page.click("#btn-build")
@@ -262,6 +283,10 @@ def table(run, gated):
     if run.optics_worst is not None:
         print(f"water optics, shader and CPU against the reference: worst difference {run.optics_worst:.5f}  " +
               "; ".join(f"{a} deg: {' '.join(f'{x:.3f}' for x in sh)}" for a, _, sh in run.optics))
+    if getattr(run, "ray_rows", None):
+        print(f"water rays, shader and CPU against tools/water_ref.py: worst difference {run.optics_worst_ray:.5f}")
+        for name, want, sh, cpu in run.ray_rows:
+            print(f"  {name:30} reference T {want}  shader {sh}  cpu {cpu}")
     print("load: " + "; ".join(f"{d} first frame {i['firstFrameMs']} ms, Earth +{i['earthMs']} ms" for d, i in run.loads.items()))
     return bad
 

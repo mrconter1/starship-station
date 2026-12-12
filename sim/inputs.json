@@ -1,0 +1,47 @@
+{
+  "note": "Inputs for sim/structure.py that are not in station/drum5.json. Concept-level design values; every number has its reason in 'basis'. Geometry, spin, air pressure and city loads are read from station/drum5.json.",
+  "sections": 2,
+  "shield": {
+    "vault_water_m": 5,
+    "floor_water_m": 5,
+    "water_kg_m3": 1000,
+    "pad_pressure_pa": 10000,
+    "vapour_pressure_pa": 2340
+  },
+  "materials": {
+    "cfrp_hull": { "E_pa": 110e9, "nu": 0.3, "rho": 1600, "tension_allow_pa": 500e6, "compression_allow_pa": 350e6, "alpha_per_k": 2e-6 },
+    "cfrp_cable": { "E_pa": 150e9, "rho": 1600, "working_pa": 1.5e9, "ultimate_pa": 3.0e9, "fittings_factor": 1.25 },
+    "glass": { "E_pa": 70e9, "nu": 0.22, "rho": 2500, "tension_allow_pa": 100e6, "compression_allow_pa": 500e6, "alpha_per_k": 9e-6 },
+    "web_glass_m": 0.010,
+    "floor_web_cfrp_m": 0.005
+  },
+  "hull": {
+    "stiffener_factor": 1.5,
+    "deck_kg_m2": 20,
+    "web_spacing_axial_m": 16.67,
+    "web_spacing_around_m": 8.0
+  },
+  "vault": {
+    "pane_short_m": 2.5,
+    "pane_long_m": 16,
+    "glass_m": 0.050,
+    "frames_kg_m2": 4,
+    "cell_along_arc_max_m": 16
+  },
+  "solar": { "band_m": 30, "kg_m2": 15 },
+  "catch": { "force_MN": 1.9, "rise_s": 0.5, "cradle_len_m": 60, "ship_t": 260 },
+  "spin_up_s": 86400,
+  "thermal": { "dT_glass_frame_k": 30, "dT_through_floor_k": 40, "dT_through_vault_k": 20, "frame_restraint": 0.3 },
+  "debris": { "d_m": 0.01, "rho_kg_m3": 2700, "v_m_s": 10000 },
+  "safety": { "buckling_factor": 1.5 },
+  "basis": {
+    "pad_pressure": "Water in vacuum boils unless held above its vapour pressure (2.3 kPa at 20 C). Each water layer is topped with a gas pad at 10 kPa: four times the vapour pressure, low enough not to add much load.",
+    "cfrp_hull": "Hoop-tailored carbon laminate (most fibre round the drum): E about 110 GPa in hoop. 500 MPa tension allowable kept from station/drum5.json; compression allowable lower, as usual for carbon laminates (about 70 % of tension).",
+    "cfrp_cable": "Carbon fibre strand: working stress 1.5 GPa as in plan/drum5_numbers.py, ultimate about 3 GPa for a strand of T700-class fibre (fibre about 4.9 GPa, strand efficiency about 60 %).",
+    "glass": "Chemically strengthened laminated glass: 100 MPa design tension as in the vault basis text; compression is not limiting (above 500 MPa).",
+    "webs": "Water cells need walls between the two skins. Over the vault they are 10 mm glass so the water stays clear to look through; under the floor 5 mm carbon. Spacing comes from the pane check (vault) and the hull panels (floor).",
+    "thermal": "The drum turns once a minute and the water holds heat, so temperatures round the drum are nearly even; the gradients that matter are through the layers (outer skins face space) and glass against its carbon frames.",
+    "catch": "Peak cradle force from station/drum5.json; the damped arms ramp it up in about half a second.",
+    "debris": "A 1 cm aluminium sphere at 10 km/s, a typical design case for low-orbit debris."
+  }
+}

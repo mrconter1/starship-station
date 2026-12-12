@@ -1,0 +1,471 @@
+{
+ "verification": {
+  "V1 spinning pressurised ring: hoop N": {
+   "model": 39886984.283845045,
+   "exact": 39886478.0245115,
+   "error": 1.2692505295462966e-05
+  },
+  "V1b cylinder (beam on foundation): hoop N": {
+   "model": 39886478.024497084,
+   "exact": 39886478.0245115,
+   "error": 3.614476426368852e-13
+  },
+  "V2 pinched ring: moment at the load": {
+   "model": 213580511.86206055,
+   "exact": 213585933.62932354,
+   "error": 2.5384477202532782e-05
+  },
+  "V2 pinched ring: change of diameter": {
+   "model": 44944.89487065093,
+   "exact": 44947.69427386014,
+   "error": 6.22813529021925e-05
+  },
+  "V3 edge-loaded cylinder: edge displacement": {
+   "model": 9.7234913916362,
+   "exact": 9.723491412621451,
+   "error": 2.1582012036452032e-09
+  },
+  "V3 edge-loaded cylinder: largest moment": {
+   "model": 105842785.77929717,
+   "exact": 105843836.77117203,
+   "error": 9.929646419856432e-06
+  },
+  "V4 cable under pressure: tension vs p r": {
+   "model": 14959768.706446046,
+   "exact": 14956685.361752106,
+   "error": 0.00020615160507588115
+  },
+  "V4 cable under pressure: spread of radius (max-min)/mean": {
+   "model": 4.817992124173561e-06,
+   "exact": 0.0,
+   "error": 4.817992124173561e-06
+  }
+ },
+ "cells": {
+  "per_half": 18,
+  "allowed_kpa": 53.33333333333334,
+  "cells": [
+   {
+    "phi0_deg": 0.0,
+    "len_m": 5.635808117551244,
+    "inner_net_kpa": 44.43650793650794,
+    "outer_kpa": 53.33333333333334
+   },
+   {
+    "phi0_deg": 3.2290801928125563,
+    "len_m": 5.703465563354946,
+    "inner_net_kpa": 42.39093348890479,
+    "outer_kpa": 53.33333333333334
+   },
+   {
+    "phi0_deg": 6.496925246596985,
+    "len_m": 5.792215332946118,
+    "inner_net_kpa": 40.36375266938816,
+    "outer_kpa": 53.33333333333333
+   },
+   {
+    "phi0_deg": 9.81562017268474,
+    "len_m": 5.904384837910185,
+    "inner_net_kpa": 38.35546352429534,
+    "outer_kpa": 53.33333333333333
+   },
+   {
+    "phi0_deg": 13.198583491017622,
+    "len_m": 6.04325100404131,
+    "inner_net_kpa": 36.36658775650301,
+    "outer_kpa": 53.33333333333332
+   },
+   {
+    "phi0_deg": 16.661111261715263,
+    "len_m": 6.213367083670371,
+    "inner_net_kpa": 34.397672621180526,
+    "outer_kpa": 53.33333333333331
+   },
+   {
+    "phi0_deg": 20.22110836631347,
+    "len_m": 6.421080354680966,
+    "inner_net_kpa": 32.44929321662624,
+    "outer_kpa": 53.33333333333332
+   },
+   {
+    "phi0_deg": 23.90011640868932,
+    "len_m": 6.675372930805374,
+    "inner_net_kpa": 30.522055394967204,
+    "outer_kpa": 53.333333333333336
+   },
+   {
+    "phi0_deg": 27.724823364799548,
+    "len_m": 6.989281269486812,
+    "inner_net_kpa": 28.61659973714115,
+    "outer_kpa": 53.333333333333314
+   },
+   {
+    "phi0_deg": 31.729386550513873,
+    "len_m": 7.38242062852426,
+    "inner_net_kpa": 26.733607543290315,
+    "outer_kpa": 53.33333333333331
+   },
+   {
+    "phi0_deg": 35.95920199656143,
+    "len_m": 7.885788952151045,
+    "inner_net_kpa": 24.873811074529673,
+    "outer_kpa": 53.33333333333333
+   },
+   {
+    "phi0_deg": 40.4774262474529,
+    "len_m": 8.55175855187899,
+    "inner_net_kpa": 23.038013949692278,
+    "outer_kpa": 53.333333333333314
+   },
+   {
+    "phi0_deg": 45.377222971828644,
+    "len_m": 9.477532395015025,
+    "inner_net_kpa": 21.227139842978044,
+    "outer_kpa": 53.333333333333314
+   },
+   {
+    "phi0_deg": 50.8074490361574,
+    "len_m": 10.870784458883337,
+    "inner_net_kpa": 21.827462654736024,
+    "outer_kpa": 53.333333333333336
+   },
+   {
+    "phi0_deg": 57.03594973106161,
+    "len_m": 13.294270773658933,
+    "inner_net_kpa": 23.584040258657186,
+    "outer_kpa": 53.333333333333314
+   },
+   {
+    "phi0_deg": 64.65300580140938,
+    "len_m": 16.0,
+    "inner_net_kpa": 19.525183327626916,
+    "outer_kpa": 47.52463280799585
+   },
+   {
+    "phi0_deg": 73.82033052350253,
+    "len_m": 16.0,
+    "inner_net_kpa": 15.447812075068853,
+    "outer_kpa": 31.107939695070453
+   },
+   {
+    "phi0_deg": 82.9876552455957,
+    "len_m": 12.238850424930803,
+    "inner_net_kpa": 15.31797964875163,
+    "outer_kpa": 14.898156197303193
+   }
+  ],
+  "web_area_per_m2": 0.8854577951308232
+ },
+ "vault_ribs": {
+  "depth_m": 1.2,
+  "width_m": 0.3,
+  "wall_m": 0.0305,
+  "area_m2": 0.0915,
+  "kg_m2": 117.12,
+  "P_design_N": 23250926.205855604,
+  "P_cr_N": 23820072.634391636,
+  "buckling_length_m": 16.0,
+  "sky_hidden": 0.12,
+  "defl_m": 1.0165830196799033
+ },
+ "vault": {
+  "A_face_m2_per_m": 0.004889010644516056,
+  "mass_kg_m2": {
+   "glass_and_frames": 258.0,
+   "water": 5000,
+   "webs": 22.13644487827058,
+   "cables": 19.556042578064222,
+   "total": 5299.692487456335
+  },
+  "cases": {
+   "operating (air, spin, water)": {
+    "kind": "operating",
+    "N_max": 4104070.3765943386,
+    "N_min": -138920.5950469103,
+    "M_absmax": 33659536.99409549,
+    "F_in": [
+     -3229461.7055396363,
+     7316413.4610890895
+    ],
+    "F_out": [
+     -6200246.988228161,
+     7333532.082133975
+    ],
+    "defl_m": 5.482332963178034,
+    "foot_out_N_per_m": 158857.93067209257,
+    "foot_axial_N_per_m": 1741182.9662798287,
+    "case": {
+     "air": true,
+     "spin": true
+    },
+    "verdict": "a net goes slack: 6.20 MN/m of compression, glass panes can take 3.23 - FAILS"
+   },
+   "construction: air, no spin": {
+    "kind": "operating",
+    "N_max": 5898983.103917141,
+    "N_min": 4976947.225257883,
+    "M_absmax": 4536660.874726499,
+    "F_in": [
+     2326379.6654933793,
+     3552197.0797447925
+    ],
+    "F_out": [
+     1717837.5015039416,
+     3572603.438423762
+    ],
+    "defl_m": 0.7085030338831743,
+    "foot_out_N_per_m": -4971997.094799457,
+    "foot_axial_N_per_m": 220595.58901320476,
+    "case": {
+     "air": true,
+     "spin": false
+    },
+    "verdict": "ok"
+   },
+   "spinning, vault water not yet in": {
+    "kind": "operating",
+    "N_max": 5797482.524159287,
+    "N_min": 4687649.8450438045,
+    "M_absmax": 6182083.893175742,
+    "F_in": [
+     2012202.206264174,
+     3763046.7532135514
+    ],
+    "F_out": [
+     1270077.4772685969,
+     3785280.3178951135
+    ],
+    "defl_m": 0.8978661740767552,
+    "foot_out_N_per_m": -4681852.2026176,
+    "foot_axial_N_per_m": 306583.33539134584,
+    "case": {
+     "air": true,
+     "spin": true,
+     "water": 0.0
+    },
+    "verdict": "ok"
+   },
+   "air lost while spinning": {
+    "kind": "accident",
+    "N_max": -1794912.7273125593,
+    "N_min": -5115867.820301201,
+    "M_absmax": 29133377.96279919,
+    "F_in": [
+     -5555841.371036225,
+     3770438.138267722
+    ],
+    "F_out": [
+     -7918084.489748043,
+     3760928.6437236657
+    ],
+    "defl_m": 5.3542770655612015,
+    "foot_out_N_per_m": 5130855.025465498,
+    "foot_axial_N_per_m": 1520587.3772678517,
+    "case": {
+     "air": false,
+     "spin": true
+    },
+    "verdict": "a net goes slack: 7.92 MN/m of compression, glass panes can take 3.23 - FAILS"
+   },
+   "half the vault water drained": {
+    "kind": "accident",
+    "N_max": 5026436.544904369,
+    "N_min": 688457.2682458361,
+    "M_absmax": 35225494.022653095,
+    "F_in": [
+     -4020348.9607396824,
+     9094443.649266772
+    ],
+    "F_out": [
+     -4999537.850784626,
+     8884731.785227977
+    ],
+    "defl_m": 11.374477214703514,
+    "foot_out_N_per_m": -3885494.807590649,
+    "foot_axial_N_per_m": 1016301.4377382977,
+    "case": {
+     "air": true,
+     "spin": true,
+     "water": "left"
+    },
+    "verdict": "a net goes slack: 5.00 MN/m of compression, glass panes can take 3.23 - FAILS"
+   }
+  },
+  "pane_compression_cap_N_per_m": 6453433.357398114
+ },
+ "single_net_with_water": {
+  "crown_m": 13.167372697368265,
+  "tension_MN_per_m": [
+   6.793034777871223,
+   7.292495813188339
+  ],
+  "iterations": 5146
+ },
+ "floor": {
+  "t_face_m": 0.06872148625339136,
+  "q_pa": 97325.10309274145,
+  "foot_out": 158857.93067209257,
+  "foot_axial": 1741182.9662798287,
+  "cases": {
+   "operating (air, spin, water)": {
+    "foot_out": 158857.93067209257,
+    "N_end": 68721734.46517134,
+    "N_mid": 65143798.47242757,
+    "edge_stress": 500001805.925581,
+    "w_end": 3.050011016146044,
+    "ring_needed_m2": 0.0
+   },
+   "construction: air, no spin": {
+    "foot_out": -4971997.094799457,
+    "N_end": -69022260.28635478,
+    "N_mid": 42961368.236241885,
+    "edge_stress": -502188355.12269336,
+    "w_end": -3.0633489662484297,
+    "ring_needed_m2": 1.8584053302750978
+   },
+   "spinning, vault water not yet in": {
+    "foot_out": -4681852.2026176,
+    "N_end": -35388410.36386348,
+    "N_mid": 70060323.39828752,
+    "edge_stress": -257477044.61293638,
+    "w_end": -1.570609972138912,
+    "ring_needed_m2": 0.0
+   },
+   "air lost while spinning": {
+    "foot_out": 5130855.025465498,
+    "N_end": 137743994.7513959,
+    "N_mid": 22182430.236191925,
+    "edge_stress": 1002190161.0473269,
+    "w_end": 6.113359982388695,
+    "ring_needed_m2": 1.4361519407887697
+   },
+   "half the vault water drained": {
+    "foot_out": -3885494.807590649,
+    "N_end": -18260988.673859287,
+    "N_mid": 69251493.52111366,
+    "edge_stress": -132862294.38146152,
+    "w_end": -0.8104599957269153,
+    "ring_needed_m2": 0.0
+   }
+  },
+  "worst_case": "air lost while spinning",
+  "N_mid": 65143798.47242757,
+  "N_end_no_ring": 68721734.46517134,
+  "w_end_no_ring": 3.050011016146044,
+  "decay_m": 59.30426314525825,
+  "ring_area_m2": 1.4361519407887697,
+  "ring_force_N": 1078191064.6055088,
+  "ring_mass_t": 14531.619568428023,
+  "ring_buckling_N": 2804429912.514015,
+  "M_axial_max": 77280837.60187851,
+  "bend_stress_pa": 224910262.61256027,
+  "web_shear_pa": 1118672678.5117698,
+  "panel_buckling_pa": 29345052.884545606,
+  "panel_compression_pa": 257477044.61293638,
+  "masses": {
+   "hull_skins": 349.86313401627854,
+   "webs": 7.399520095980804,
+   "water": 5018.628912071535,
+   "city": 170,
+   "solar": 2.25
+  },
+  "M_operating": 14096689.753422381,
+  "web_shear_operating_pa": 204055516.2621388,
+  "web_needed_mm": 37.28908928372566,
+  "stringer_spacing_m": 2.205172398746298,
+  "webs_kg_m2": 13.079003351705161,
+  "ring_if_pressurised_first_m2": 1.8584053302750978
+ },
+ "masses_t": {
+  "today": {
+   "hull and deck": 180445.5421998291,
+   "vault glass, frames, cables": 163641.27841187493,
+   "end rings": 0.0,
+   "floor tank walls and webs": 0.0,
+   "vault cell walls": 0.0,
+   "solar band": 0.0,
+   "berths": 2460,
+   "water (shield)": 0.0,
+   "city, soil, terrain": 143344.58959799507
+  },
+  "sized": {
+   "hull and deck": 155934.93868526968,
+   "vault glass, frames, cables": 448529.33790929837,
+   "end rings": 29063.239136856046,
+   "floor tank walls and webs": 150099.13030786425,
+   "vault cell walls": 26468.450002442903,
+   "solar band": 1897.2078035028758,
+   "berths": 2460,
+   "water (shield)": 10210203.363530502,
+   "city, soil, terrain": 143344.58959799507
+  },
+  "structure_today": 346546.820611704,
+  "structure_sized": 814452.3038452342
+ },
+ "ring": {
+  "M_fem_no_tension": 301583338.6611328,
+  "M_series_no_tension": 303344150.89220405,
+  "M": 35580766.23134234,
+  "daf": 1.999833058253998,
+  "stress_pa": 1035419.8726884263,
+  "defl_m": 0.057848937517388115,
+  "modes": [
+   {
+    "n": 2,
+    "f_hz": 0.020148795994718933,
+    "f_lo_hz": 0.0068154626613855995,
+    "f_hi_hz": 0.033482129328052265
+   },
+   {
+    "n": 3,
+    "f_hz": 0.040825007116952604,
+    "f_lo_hz": 0.030825007116952605,
+    "f_hi_hz": 0.050825007116952606
+   },
+   {
+    "n": 4,
+    "f_hz": 0.059873682585153284,
+    "f_lo_hz": 0.05203054533025133,
+    "f_hi_hz": 0.06771681984005525
+   },
+   {
+    "n": 5,
+    "f_hz": 0.07877353516033436,
+    "f_lo_hz": 0.07236327875007796,
+    "f_hi_hz": 0.08518379157059078
+   },
+   {
+    "n": 6,
+    "f_hz": 0.09805496492615982,
+    "f_lo_hz": 0.09264955952075442,
+    "f_hi_hz": 0.10346037033156523
+   }
+  ],
+  "tide_hz": 0.03299585913939569,
+  "tide_mm": 1156.2455757412179,
+  "com_shift_m": 0.015621417978662783,
+  "m_per_m": 2648945.5221295482,
+  "T_total": 12198366900.17712,
+  "detune_EI_factor": 41.14477778925097
+ },
+ "spin_up": {
+  "Iz": 4503097890578185.0,
+  "torque": 5457908661.81949,
+  "shear_pa": 14037.145954431171,
+  "energy_J": 24690997088548.14
+ },
+ "thermal_pa": {
+  "glass_frame": 5670000.0,
+  "floor_gradient": 4400000.0,
+  "vault_gradient": 1890000.0
+ },
+ "failures": {
+  "one vault cable broken": "neighbours 2.25 GPa of 3.0 ultimate (margin +0.33); a pane left hanging on one edge: 400 MPa against 100 (FAILS unless the cell walls hold it)",
+  "one inner pane lost": "the cell's water, up to 200 t, falls into the town; air leaks into the cell",
+  "one outer pane lost": "the cell's water boils and freezes into the vacuum until the hole ices over; the inner pane is left holding the air alone: 106 MPa of 100 (marginal)",
+  "one hull panel joint failed": "the tank wall alone carries the hoop force there: 948 MPa, about 2370 MPa at the corners (SCF 2.5) against 500: FAILS, the joint needs to be stronger than the skin (crack-stopping straps)",
+  "1 cm debris hit": "71 kJ; crater about 4.9 cm deep in glass, so the 5 cm outer pane cracks through; the 5 m of water stops the fragments easily; the cell is lost as above. A thin bumper sheet about 1 m outside the vault would break the particle up first",
+  "air lost while spinning": "with cables: a net goes slack: 7.92 MN/m of compression, glass panes can take 3.23 - FAILS; with the compression ribs (sized for this case) the vault holds, and the floor's end rings take the vault feet",
+  "half the vault water drained": "with cables: a net goes slack: 5.00 MN/m of compression, glass panes can take 3.23 - FAILS; with the compression ribs (sized for this case) the vault holds, and the floor's end rings take the vault feet"
+ }
+}

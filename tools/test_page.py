@@ -73,6 +73,7 @@ def chromium_path():
 class Run:
     def __init__(self, pw, name, width, height, capped, shots):
         self.name, self.shots, self.rows, self.errors, self.loads = name, shots, [], [], {}
+        self.optics, self.optics_worst = [], None
         args = ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl"]
         if not capped:
             args += ["--disable-frame-rate-limit", "--disable-gpu-vsync"]
@@ -120,6 +121,35 @@ class Run:
         self.loads[design] = info
         time.sleep(2)
 
+    def check_optics(self):
+        """The water shield's optics in the page's shader, and the same on its CPU side, against a reference worked out here."""
+        import math
+        sh = json.loads((ROOT / "station" / "drum5.json").read_text(encoding="utf-8"))["shield"]
+        n, g, W, ab = sh["refractive_index"], sh["glass_index"], sh["water_m"], sh["absorption_per_m_rgb"]
+
+        def fres(ci, n1, n2):
+            s2 = (n1 / n2) ** 2 * (1 - ci * ci)
+            if s2 >= 1:
+                return 1.0
+            ct = math.sqrt(1 - s2)
+            return 0.5 * (((n1 * ci - n2 * ct) / (n1 * ci + n2 * ct)) ** 2 + ((n1 * ct - n2 * ci) / (n1 * ct + n2 * ci)) ** 2)
+
+        def ref(ci):                                        # space, glass, water, glass, air: four surfaces and the water between
+            cg, cw = math.sqrt(1 - (1 - ci * ci) / g ** 2), math.sqrt(1 - (1 - ci * ci) / n ** 2)
+            t = ((1 - fres(ci, 1, g)) * (1 - fres(cg, g, n))) ** 2
+            return [math.exp(-a * W / cw) * t for a in ab]
+
+        angles = [0, 30, 60, 75, 85]
+        rows = self.js(f"() => window.__stationPerf.waterProbe({[math.cos(math.radians(a)) for a in angles]})")
+        worst = 0.0
+        for a, r in zip(angles, rows):
+            want = ref(math.cos(math.radians(a)))
+            worst = max(worst, *(abs(x - y) for x, y in zip(r["shader"], want)), *(abs(x - y) for x, y in zip(r["cpu"], want)))
+            self.optics.append((a, want, r["shader"]))
+        if worst > 0.003:
+            self.errors.append(f"water optics: the page differs from the reference by {worst:.4f}")
+        self.optics_worst = worst
+
     def construction(self):
         self.page.click("#btn-build")
         time.sleep(1.5)
@@ -133,8 +163,14 @@ class Run:
 
     def design_run(self, design):
         self.load(design)
+        if design == "drum5" and not self.optics:
+            self.check_optics()
         self.phase("overview", 3)
         self.phase("orbit and zoom", 5, drive="orbit")
+        if design == "drum5":                               # nearly edge-on from outside: the vault's glass, the rim, the solar band
+            self.js("() => { const v = window.__stationPerf.view(); window.__v0 = { ...v }; v.az = 1.38; v.el = 0.06; v.r = 1500; }")
+            self.phase("edge-on outside", 2)
+            self.js("() => Object.assign(window.__stationPerf.view(), window.__v0)")
         if design.startswith("drum"):
             try:
                 self.page.wait_for_function("() => window.__stationPerf.walkWarm !== false", timeout=60000)
@@ -149,6 +185,19 @@ class Run:
             self.phase("jog and look round", 5, drive="look")
             self.page.keyboard.up("ShiftLeft")
             self.page.keyboard.up("KeyW")
+            if design == "drum5":                           # through the water shield: the Sun, then the Earth, when each is high enough
+                self.js("() => window.__stationPerf.sunSpot()")   # a spot with a free view toward the Sun's end of the drum
+                for label, what, lo, hi in (("sun", "sun", 0.12, 2), ("earth", "earth", 0.45, 2), ("earth at a low angle", "earth", 0.07, 0.2)):
+                    self.js(f"() => {{ window.__stationPerf.walk().track = '{what}'; }}")
+                    time.sleep(0.5)                           # a few frames, so the camera has turned to it
+                    try:
+                        self.page.wait_for_function(f"() => {{ const p = window.__stationPerf.walk().pitch; return p > {lo} && p < {hi}; }}", timeout=70000)
+                    except Exception:
+                        self.errors.append(f"{design}: the {label} did not come into view in 70 s")
+                    self.phase(f"walk look at {label}", 1.0)
+                self.js("() => { const w = window.__stationPerf.walk(); w.track = null; w.pitch = 1.3; w.yaw = 0; }")
+                self.phase("walk look up at the far town", 1.5)   # through two water layers and the empty middle of the drum
+                self.js("() => { const w = window.__stationPerf.walk(); w.pitch = 0.05; }")
             self.phase("leave walk", 2, before=lambda: self.page.click("#btn-walk"))
             if self.js("() => !document.getElementById('btn-dock').hidden"):
                 self.phase("ship visit", 8, before=lambda: self.page.click("#btn-dock"))
@@ -189,7 +238,7 @@ def retry_slow(pw, run, width, height, capped):
 
 def table(run, gated):
     print(f"\n{run.name}" + ("" if gated else "  (headroom only, not judged)"))
-    print(f"{'design':8}{'phase':22}{'fps':>7}{'1% low':>8}{'worst ms':>10}{'calls':>7}{'triangles':>11}{'px ratio':>9}  verdict")
+    print(f"{'design':8}{'phase':30}{'fps':>7}{'1% low':>8}{'worst ms':>10}{'calls':>7}{'triangles':>11}{'px ratio':>9}  verdict")
     bad = []
     for r in run.rows:
         if not r.get("frames"):
@@ -199,8 +248,13 @@ def table(run, gated):
         if r["low1"] < MIN_LOW: why.append(f"1 % low {r['low1']:.0f} fps")
         if r["phase"] == "enter walk" and r["worstMs"] > MAX_WALK_FREEZE_MS: why.append(f"Walk froze {r['worstMs']:.0f} ms")
         verdict = ("ok" if not why else "SLOW: " + ", ".join(why)) + (" (second run)" if r.get("retried") else "")
+        if r["phase"].startswith("walk look"):              # a picture to look at: the walker was just moved there, its frames say nothing
+            why, verdict = [], "picture only"
         if why and gated: bad.append(f"{r['design']} {r['phase']}: {', '.join(why)}")
-        print(f"{r['design']:8}{r['phase']:22}{r['fps']:7.0f}{r['low1']:8.0f}{r['worstMs']:10.0f}{r['calls']:7d}{r['triangles']:11d}{r['pixelRatio']:9.2f}  {verdict}")
+        print(f"{r['design']:8}{r['phase']:30}{r['fps']:7.0f}{r['low1']:8.0f}{r['worstMs']:10.0f}{r['calls']:7d}{r['triangles']:11d}{r['pixelRatio']:9.2f}  {verdict}")
+    if run.optics_worst is not None:
+        print(f"water optics, shader and CPU against the reference: worst difference {run.optics_worst:.5f}  " +
+              "; ".join(f"{a} deg: {' '.join(f'{x:.3f}' for x in sh)}" for a, _, sh in run.optics))
     print("load: " + "; ".join(f"{d} first frame {i['firstFrameMs']} ms, Earth +{i['earthMs']} ms" for d, i in run.loads.items()))
     return bad
 

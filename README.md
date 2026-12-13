@@ -244,6 +244,23 @@ near you, street lamps come on in Earth's shadow, and the trees sway in a
 light breeze. The screen reader says where you are ("Park 3, neighbourhood
 5, on steps").
 
+**Residents** (designs 4, 5 and 6, while walking): about a quarter of the
+population is out of doors, at the town's own density, in a window 220 m
+each way round the walker (shown within 200 m): about 45 people in design 4,
+92 in design 5 and up to 170 in design 6. They walk at 1.25-1.5 m/s on the
+same free ground the walker has, prefer paths, squares and centres, climb
+only what a person climbs, keep about 0.75 m from each other and from you,
+stop to stand, sit on benches (and at design 6's cafe tables, on stools),
+children play in the parks; on design 6 some stroll on the terraces' roof
+gardens, and in the eclipse season most go indoors. The figures are one
+instanced mesh whose stride is in the vertex shader; their places go to the
+graphics card as a small float texture each frame (updating instanced
+vertex buffers every frame cost about 6 ms a frame on ANGLE/Direct3D 11).
+**Ponds** ripple in the breeze and mirror the sky and the town; the larger
+ones have a fountain. Design 6's ponds are dug into its sloping floor: the
+water stands 0.45 m above the floor on the lower side, behind a stone kerb,
+and meets the rising bank.
+
 **Level of detail** per neighbourhood: near the camera (within about
 260-330 m) everything is drawn in full; farther away a neighbourhood is a
 ground strip following the terrain with a top-down texture of its land use,

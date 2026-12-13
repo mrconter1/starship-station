@@ -152,9 +152,10 @@
           "solar collar (square, sunward end)": 1044.44,
           "radiator fins": 0.0,
           "batteries (eclipse season)": 36.0832,
-          "pumped heat loops in the floor water": 210.801
+          "pumped heat loops in the floor water": 210.801,
+          "joints and seals": 15968.3
         },
-        "structure_t": 394580.0,
+        "structure_t": 410548.0,
         "water_t": 4811970.0,
         "water_floor_t": 1834770.0,
         "water_vault_t": 2977200.0,
@@ -163,42 +164,42 @@
         "r_vault_water_m": 639.543,
         "city_t": 71672.3,
         "air_t": 10944.2,
-        "total_t": 5289170.0,
+        "total_t": 5305140.0,
         "before_levers_t": 5794270.0,
         "area_floor_m2": 421602.0,
         "area_vault_m2": 630797.0,
-        "spin_up_t": 116782.0,
+        "spin_up_t": 117155.0,
         "spares_first_year_t": 325.491,
         "launches": {
-          "starship_v3": 135157,
-          "starship_18m": 27032
+          "starship_v3": 135566,
+          "starship_18m": 27114
         },
         "build_days": {
-          "v3_florida": 168946.0,
-          "v3_with_louisiana": 15358.7,
-          "starship_18m_10_a_day": 3379.0
+          "v3_florida": 169458.0,
+          "v3_with_louisiana": 15405.2,
+          "starship_18m_10_a_day": 3389.25
         },
         "costs_usd": {
           "goal": {
-            "hardware_usd": 126151000000.0,
+            "hardware_usd": 130941000000.0,
             "launch_usd_v3": 10000000,
             "launch_usd_18m": 25000000,
-            "total_usd_v3": 1477720000000.0,
-            "total_usd_18m": 801951000000.0
+            "total_usd_v3": 1486600000000.0,
+            "total_usd_18m": 808791000000.0
           },
           "cheap": {
-            "hardware_usd": 338375000000.0,
+            "hardware_usd": 351150000000.0,
             "launch_usd_v3": 20000000,
             "launch_usd_18m": 50000000,
-            "total_usd_v3": 3041520000000.0,
-            "total_usd_18m": 1689980000000.0
+            "total_usd_v3": 3062470000000.0,
+            "total_usd_18m": 1706850000000.0
           },
           "realistic": {
-            "hardware_usd": 2083420000000.0,
+            "hardware_usd": 2163260000000.0,
             "launch_usd_v3": 90000000,
             "launch_usd_18m": 250000000,
-            "total_usd_v3": 14247500000000.0,
-            "total_usd_18m": 8841420000000.0
+            "total_usd_v3": 14364200000000.0,
+            "total_usd_18m": 8941760000000.0
           }
         },
         "power": {
@@ -247,6 +248,47 @@
           "floor_merid_MPa": 0.0
         },
         "vault_hoop_cable_cm2_per_m": 165.065,
+        "joints": {
+          "mass_t": 15968.0,
+          "robot_h": 36186.0,
+          "hull": {
+            "panels": 3161.4,
+            "axial_m": 52700.0,
+            "circ_m": 25291.0,
+            "axial_kg_m": 129.46,
+            "circ_kg_m": 164.48,
+            "bolts_per_m_circ": 76.753,
+            "mass_t": 10982.0,
+            "join_s_per_panel": 16821.0,
+            "robot_h": 14772.0,
+            "line_load_MN_m": 106.1
+          },
+          "vault": {
+            "panes": 31540.0,
+            "sockets": 6745.6,
+            "cells": 15770.0,
+            "mass_t": 4112.1,
+            "parts_t": {
+              "gaskets": 1167.0,
+              "node clamps": 473.1,
+              "cable sockets": 1715.1,
+              "ETFE bladders": 756.96
+            },
+            "join_s_per_pane": 2250.0,
+            "robot_h": 21399.0
+          },
+          "floor_bladders_t": 843.2,
+          "edge": {
+            "joints": 0,
+            "mass_t": 0.0
+          },
+          "berths_t": 9.6,
+          "solar_t": 20.889,
+          "hub_spokes_t": 0.0,
+          "cable_force_MN": 7.0625,
+          "laminate_mm": 132.62,
+          "share_of_structure": 0.040469
+        },
         "dose_mSv_per_year": {
           "value": 5.91388,
           "range": [
@@ -269,9 +311,10 @@
           "solar collar (square, sunward end)": 2088.89,
           "radiator fins": 0.0,
           "batteries (eclipse season)": 72.1664,
-          "pumped heat loops in the floor water": 421.602
+          "pumped heat loops in the floor water": 421.602,
+          "joints and seals": 32041.6
         },
-        "structure_t": 720657.0,
+        "structure_t": 752699.0,
         "water_t": 9378140.0,
         "water_floor_t": 3720000.0,
         "water_vault_t": 5658140.0,
@@ -280,42 +323,42 @@
         "r_vault_water_m": 608.899,
         "city_t": 143345.0,
         "air_t": 42478.1,
-        "total_t": 10284600.0,
+        "total_t": 10316700.0,
         "before_levers_t": 11190000.0,
         "area_floor_m2": 843203.0,
         "area_vault_m2": 1198820.0,
-        "spin_up_t": 215367.0,
+        "spin_up_t": 216117.0,
         "spares_first_year_t": 618.592,
         "launches": {
-          "starship_v3": 262516,
-          "starship_18m": 52504
+          "starship_v3": 263335,
+          "starship_18m": 52667
         },
         "build_days": {
-          "v3_florida": 328145.0,
-          "v3_with_louisiana": 29831.4,
-          "starship_18m_10_a_day": 6563.0
+          "v3_florida": 329169.0,
+          "v3_with_louisiana": 29924.4,
+          "starship_18m_10_a_day": 6583.38
         },
         "costs_usd": {
           "goal": {
-            "hardware_usd": 231150000000.0,
+            "hardware_usd": 240763000000.0,
             "launch_usd_v3": 10000000,
             "launch_usd_18m": 25000000,
-            "total_usd_v3": 2856310000000.0,
-            "total_usd_18m": 1543750000000.0
+            "total_usd_v3": 2874110000000.0,
+            "total_usd_18m": 1557440000000.0
           },
           "cheap": {
-            "hardware_usd": 620748000000.0,
+            "hardware_usd": 646381000000.0,
             "launch_usd_v3": 20000000,
             "launch_usd_18m": 50000000,
-            "total_usd_v3": 5871070000000.0,
-            "total_usd_18m": 3245950000000.0
+            "total_usd_v3": 5913080000000.0,
+            "total_usd_18m": 3279730000000.0
           },
           "realistic": {
-            "hardware_usd": 3821320000000.0,
+            "hardware_usd": 3981530000000.0,
             "launch_usd_v3": 90000000,
             "launch_usd_18m": 250000000,
-            "total_usd_v3": 27447800000000.0,
-            "total_usd_18m": 16947300000000.0
+            "total_usd_v3": 27681700000000.0,
+            "total_usd_18m": 17148300000000.0
           }
         },
         "power": {
@@ -364,6 +407,48 @@
           "floor_merid_MPa": 0.0
         },
         "vault_hoop_cable_cm2_per_m": 173.851,
+        "joints": {
+          "mass_t": 32042.0,
+          "robot_h": 65151.0,
+          "hull": {
+            "panels": 6322.8,
+            "axial_m": 105400.0,
+            "circ_m": 50582.0,
+            "axial_kg_m": 105.32,
+            "circ_kg_m": 129.36,
+            "bolts_per_m_circ": 62.217,
+            "mass_t": 17644.0,
+            "join_s_per_panel": 14495.0,
+            "robot_h": 25458.0,
+            "line_load_MN_m": 86.003
+          },
+          "vault": {
+            "panes": 59941.0,
+            "sockets": 6745.6,
+            "cells": 29971.0,
+            "mass_t": 7985.7,
+            "parts_t": {
+              "gaskets": 2217.8,
+              "node clamps": 899.12,
+              "cable sockets": 3430.2,
+              "ETFE bladders": 1438.6
+            },
+            "join_s_per_pane": 2250.0,
+            "robot_h": 39150.0
+          },
+          "floor_bladders_t": 1686.4,
+          "edge": {
+            "joints": 527.0,
+            "mass_t": 4673.9,
+            "robot_h": 527.0
+          },
+          "berths_t": 9.6,
+          "solar_t": 41.778,
+          "hub_spokes_t": 0.0,
+          "cable_force_MN": 14.125,
+          "laminate_mm": 107.5,
+          "share_of_structure": 0.044462
+        },
         "dose_mSv_per_year": {
           "value": 5.91388,
           "range": [

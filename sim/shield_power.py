@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "sim"))
 import cradle as C  # noqa: E402  (the shell model, materials and load cases)
+import joints as J  # noqa: E402  (how the parts are joined, sim/joints.py)
 
 G0 = 9.80665
 SB = 5.670374e-8
@@ -271,6 +272,8 @@ def drum_block(key, d, city, sections, rise_of, beam_corner_of):
         m["pumped heat loops in the floor water"] = area_f * 0.5 / 1000      # 0.5 kg/m2 of loops, as design 6
         if key == "drum":
             m["hub and spokes"] = hub_spokes_t(d, n)
+        jt = J.drum_joints(d, m, area_f, area_v, n)       # pinned and bolted hull seams, glazing, bladders, sockets (sim/joints.py)
+        m["joints and seals"] = jt["mass_t"]
         structure = sum(m.values())
         water = s["water_t"] * scale
         city_t, air = s["city_t"] * scale, s["air_t"] * scale
@@ -301,6 +304,7 @@ def drum_block(key, d, city, sections, rise_of, beam_corner_of):
             "costs_usd": cst, "power": pw, "debris": deb,
             "compression_MN_m": {k: v / 1e6 for k, v in s["compression"].items()},
             "vault_hoop_cable_cm2_per_m": s["vault_hoop_cable_cm2_per_m"],
+            "joints": J.rnd(jt),
             "dose_mSv_per_year": {"value": dose("sso700", 5.0), "range": [dose("sso700", 5.0) / UNCERT["sso700"], dose("sso700", 5.0) * UNCERT["sso700"]]},
         }
         r = res[str(n)]

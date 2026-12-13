@@ -161,32 +161,33 @@
     "town and farms: valley": 25444,
     "town and farms: terraces": 48295,
     "town and farms: farms": 49700,
-    "air": 8400
+    "air": 8400,
+    "joints and seals": 6628
   },
-  "total_t": 2388040,
+  "total_t": 2394668,
   "launches": {
-    "starship_18m": 11941,
-    "starship_v3": 59702
+    "starship_18m": 11974,
+    "starship_v3": 59867
   },
   "build_days": {
-    "starship_18m": 1493,
-    "starship_v3": 7463
+    "starship_18m": 1497,
+    "starship_v3": 7483
   },
   "costs_usd": {
     "goal": {
-      "hardware": 40766000000.0,
-      "total_18m": 339000000000.0,
-      "total_v3": 638000000000.0
+      "hardware": 42754400000.0,
+      "total_18m": 341813400000.0,
+      "total_v3": 641638400000.0
     },
     "cheap": {
-      "hardware": 110318000000.0,
-      "total_18m": 707000000000.0,
-      "total_v3": 1304000000000.0
+      "hardware": 115620400000.0,
+      "total_18m": 713952400000.0,
+      "total_v3": 1312602400000.0
     },
     "realistic": {
-      "hardware": 630185000000.0,
-      "total_18m": 3615000000000.0,
-      "total_v3": 6003000000000.0
+      "hardware": 663325000000.0,
+      "total_18m": 3656390000000.0,
+      "total_v3": 6050990000000.0
     }
   },
   "people": 3056,
@@ -253,5 +254,15 @@
         11.8278
       ]
     }
+  },
+  "joints": {
+    "note": "Joints and seals added 2026-12-13 by sim/joints.py: masses, robot hours, method per connection in station/joints.json.",
+    "mass_t": 6628,
+    "robot_hours": 9359,
+    "hull_line_load_MN_m": 7.27,
+    "hull_panels": 1097,
+    "panes": 9888,
+    "join_s_per_hull_panel": 8328,
+    "join_s_per_pane": 2250
   }
 }

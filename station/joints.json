@@ -1,0 +1,446 @@
+{
+ "note": "Joining method per connection and per design (sim/joints.py). Concept-level; times are robot times in orbit.",
+ "catalogue": {
+  "module_port": {
+   "connection": "module to module and corner node (designs 1 to 3)",
+   "method": "IDSS docking port, berthed by the tug's arm: soft capture ring, then 12 hard-capture hooks pull the two seal faces together (two concentric elastomer seals), then a vestibule leak check by pressure decay",
+   "why": "The module already carries two IDSS ports (1.2 t, in station.json's mass budget); IDSS is the international standard used by Crew Dragon and Starliner, androgynous, robot-friendly and undoable.",
+   "mass": "already counted (the ports are in each module's budget)",
+   "time_s": {
+    "capture": 300,
+    "hard_capture": 900,
+    "leak_test": 7200
+   },
+   "repair": "Undock and re-mate; the seals are replaceable from inside the vestibule.",
+   "sources": [
+    "IDSS Interface Definition Document, rev. F (2022): https://www.internationaldockingstandard.com",
+    "NASA Docking System overview: https://www.nasa.gov/international-docking-system-standard/"
+   ]
+  },
+  "spoke_segment": {
+   "connection": "spoke segments (rings) and the drum's hub and lift-shaft segments (design 4)",
+   "method": "bolted flange ring with a double O-ring seal and a test port between the seals; 48 titanium bolts driven by a ring of nut-runners on the tug's end effector, the way the ISS's CBM drives its 16 bolts",
+   "why": "Short pressurised tubes: a flange is the lightest leak-tight joint for a closed tube and the CBM shows powered bolts work in orbit; the space between the two O-rings gives a quick leak check of the joint alone.",
+   "mass_share_of_segment": 0.015,
+   "time_s": {
+    "capture": 300,
+    "bolting": 900,
+    "leak_test": 3600
+   },
+   "repair": "Unbolt, replace the O-rings, re-bolt.",
+   "sources": [
+    "Common Berthing Mechanism, NASA/TM-2005-213840 (Foster et al.), 16 powered bolts per CBM"
+   ]
+  },
+  "hull_axial": {
+   "connection": "drum and torus hull panels, the seams that carry the hoop load (40 to 90 MN per metre in the drums)",
+   "method": "pin-loaded loop joint, a hinge: each panel edge ends in carbon-fibre loops (knuckles 50 mm wide) wrapped round a titanium bushing; the two edges interleave and a titanium pin is pushed through in 2 m lengths. The air side is sealed by a separate cover strip with two silicone gaskets, clamped by captive screws; it carries no load",
+   "why": "Bolted carbon joints reach only 40 to 60 % of the laminate's strength (Hart-Smith), so at 86 MN/m they would need ten rows of 36 mm bolts and double thickness over 0.8 m. Fibre wrapped round a pin keeps the load in the fibres (Empa's pin-loaded CFRP straps reach most of the strap's strength) and a robot only has to align the knuckles and push a pin; taking the pin out undoes it.",
+   "loop_extra_m": 0.25,
+   "knuckle_m": 0.05,
+   "seal_strip_kg_m": 2.0,
+   "rates": {
+    "pin_m_per_min": 1.0,
+    "seal_m_per_min": 2.0
+   },
+   "repair": "Pull the pin section, replace a cracked knuckle insert or the whole panel; gaskets are changed from inside.",
+   "sources": [
+    "Hart-Smith, Bolted joints in graphite-epoxy composites, NASA CR-144899 (1977)",
+    "Winistoerfer and Meier, pin-loaded CFRP straps (Empa), e.g. Composites Part A 31 (2000)",
+    "Lees, Winistoerfer, Meier: External prestressed CFRP straps, J. Composites for Construction (2002)"
+   ]
+  },
+  "hull_circ": {
+   "connection": "drum and torus hull panels, the seams across the hoop (the lighter axial load)",
+   "method": "bolted double-lap splice (two carbon splice plates, pad-up on both panels) with titanium bolts in pre-drilled matched holes, a nut-runner crawler setting 6 bolts a minute; the same sealed cover strip",
+   "why": "The load across these seams is about a quarter of the hoop load, low enough for bolts; matched holes drilled on the ground make it a placing-and-torquing job, as in automated aircraft assembly.",
+   "axial_share": 0.25,
+   "efficiency": 0.5,
+   "joint_width_m": 0.4,
+   "bolt_d_m": 0.02,
+   "seal_strip_kg_m": 2.0,
+   "rates": {
+    "bolts_per_min": 6.0,
+    "seal_m_per_min": 2.0
+   },
+   "repair": "Remove the cover strip and bolts, re-torque or replace the splice plate.",
+   "sources": [
+    "Hart-Smith, NASA CR-144899 (1977)",
+    "MIL-HDBK-17-3F, chapter 7, bolted joints in composites"
+   ]
+  },
+  "hull_leak": {
+   "connection": "every hull panel's seams",
+   "method": "local pressure-decay test: a clamp-on hood over the fresh seam is pressurised to 1.5 times the cabin pressure and watched for 30 minutes; then the whole drum or tube at a tenth of cabin pressure for 24 h after spin-up, before the air goes in",
+   "why": "Leaks are found seam by seam while the robot is still there, then once more as a whole at low pressure, which loads the structure only a tenth as much.",
+   "time_s": {
+    "panel": 1800,
+    "whole": 86400
+   },
+   "sources": [
+    "NASA-STD-7012, Leak test requirements (2019)"
+   ]
+  },
+  "edge_ring": {
+   "connection": "floor edge rings (design 5)",
+   "method": "segments joined by pin-loaded loop splices (several pins side by side), as the hull seams",
+   "why": "Each ring carries hundreds of meganewtons; only fibre loops on pins reach that without a heavy bolted splice.",
+   "loop_extra_m": 0.25,
+   "segment_m": 16.0,
+   "time_s": {
+    "pinning": 3600
+   },
+   "repair": "Pull the pins, replace the segment.",
+   "sources": [
+    "as hull_axial"
+   ]
+  },
+  "vault_pane": {
+   "connection": "glass panes on the cables (both skins of the vault, design 6's glass side)",
+   "method": "structural glazing: the pane sits on the cable saddles on a silicone gasket and is held by aluminium clamp plates screwed to the saddles (the frames already counted); a node clamp joins the cables where panes meet",
+   "why": "Clamp-plate glazing is how cable-net facades are built; silicone is used in space seals and keeps its grip from -60 to +200 C; a robot changes one pane by unscrewing four plates.",
+   "gasket_kg_m": 1.0,
+   "node_clamp_kg": 15.0,
+   "time_s": {
+    "clamping": 1200
+   },
+   "repair": "Unscrew the plates, lift the pane out, set a spare (the yearly spares are in the launch count).",
+   "sources": [
+    "Schlaich, Schober, Moschner: Prestressed cable-net facades, Structural Engineering International 15 (2005)",
+    "Dow Corning / NASA outgassing data for space-grade silicones (ASTM E595)"
+   ]
+  },
+  "vault_cable": {
+   "connection": "the vault's main cables at their ends, and the hoop cables' closing splices",
+   "method": "carbon-fibre strand cables ending in potted wedge sockets, pinned to the edge rings or the floor's end; hoop cables arrive as rings on spools and are closed by one swaged coupler each",
+   "why": "Potted wedge anchorages are the proven end of carbon cables (Empa, Storchenbruecke 1996); a pin is the simplest joint for a robot.",
+   "socket_kg_per_MN": 36.0,
+   "spacing_m": 2.5,
+   "time_s": {
+    "socket": 900
+   },
+   "repair": "A cable is replaced from spare length; the sockets are reused.",
+   "sources": [
+    "Meier, U.: Carbon fiber-reinforced polymers, modern materials in bridge engineering, SEI 2 (1992)",
+    "Bridon-Bekaert spelter socket data sheets (socket mass against rope strength)"
+   ]
+  },
+  "water_cell": {
+   "connection": "the water between the glass skins and in the floor tanks",
+   "method": "each cell holds a welded bladder made on the ground (clear ETFE film in the vault, polyethylene in the floor), unfolded in place and filled through a quick-disconnect coupling; a gas pad at 10 kPa keeps the water above its vapour pressure; humidity sensors between bladder and glass find a leak",
+   "why": "A bladder makes the water-tightness a ground-made product, so no joint in orbit has to hold water; ETFE is clear (the Eden Project's cushions), and the bladder can be drained and replaced cell by cell.",
+   "etfe_kg_m2": 1.2,
+   "pe_kg_m2": 2.0,
+   "cell_m2": 40.0,
+   "time_s": {
+    "fit_and_fill_test": 2100
+   },
+   "repair": "Drain the cell, pull the bladder through a service hatch, fit a new one.",
+   "sources": [
+    "ISS Contingency Water Container (bladder bags), NASA JSC",
+    "ETFE cushion roofs: LeCuyer, ETFE: Technology and Design (2008)"
+   ]
+  },
+  "berth": {
+   "connection": "catch berths, their trusses and the parking trusses",
+   "method": "motorised capture latch and bolt per attachment, as the ISS truss's Segment-to-Segment Attach System; four per truss attachment",
+   "why": "SSAS joined the ISS truss segments robotically with a motorised bolt; a truss carries the catch loads (2 MN) with four such bolts.",
+   "kg_each": 150.0,
+   "per_berth": 4,
+   "time_s": {
+    "bolting": 3600
+   },
+   "repair": "Unbolt and swap the attachment.",
+   "sources": [
+    "ISS Integrated Truss: Segment-to-Segment Attach System (SSAS), NASA ISS assembly documentation"
+   ]
+  },
+  "solar": {
+   "connection": "solar collar panels",
+   "method": "orbital replacement units on latching mounts: a robot sets each panel and turns one latch",
+   "why": "Panels age and get hit; ORU mounts let a robot swap them, as on the ISS.",
+   "share_of_mass": 0.02,
+   "panel_m2": 40.0,
+   "time_s": {
+    "latch": 600
+   },
+   "repair": "Unlatch and swap.",
+   "sources": [
+    "ISS ORU and its interfaces (SSP 30256 robotic compatibility)"
+   ]
+  },
+  "city": {
+   "connection": "houses, halls, paving, terrain fill, walls (on the deck)",
+   "method": "set on deck rails and pinned with spring clips; flat-packed houses bolted together inside, under air later",
+   "why": "Under spin gravity they rest on the deck; the clips only keep them in place while the drum is unspun.",
+   "share_of_mass": 0.005,
+   "time_s": {
+    "clips": 600
+   },
+   "repair": "Unclip.",
+   "sources": []
+  },
+  "polyethylene": {
+   "connection": "design 6's polyethylene shield blocks",
+   "method": "interlocking blocks in a strap net, tensioned once a ring of blocks is in",
+   "why": "Bulk shielding needs to stay put, not to be sealed.",
+   "share_of_mass": 0.003,
+   "sources": []
+  }
+ },
+ "designs": {
+  "drum": {
+   "1": {
+    "mass_t": 2628.0,
+    "robot_h": 8185.9,
+    "hull": {
+     "panels": 1055.4,
+     "axial_m": 17593.0,
+     "circ_m": 8442.9,
+     "axial_kg_m": 50.35,
+     "circ_kg_m": 56.965,
+     "bolts_per_m_circ": 29.115,
+     "mass_t": 1366.7,
+     "join_s_per_panel": 9198.9,
+     "robot_h": 2696.7,
+     "line_load_MN_m": 40.246
+    },
+    "vault": {
+     "panes": 7865.9,
+     "sockets": 2251.9,
+     "cells": 3933.0,
+     "mass_t": 941.34,
+     "parts_t": {
+      "gaskets": 291.04,
+      "node clamps": 117.99,
+      "cable sockets": 343.53,
+      "ETFE bladders": 188.78
+     },
+     "join_s_per_pane": 2250.0,
+     "robot_h": 5479.2
+    },
+    "floor_bladders_t": 281.49,
+    "edge": {
+     "joints": 0,
+     "mass_t": 0.0
+    },
+    "berths_t": 6.0,
+    "solar_t": 6.8838,
+    "hub_spokes_t": 25.543,
+    "cable_force_MN": 4.2375,
+    "laminate_mm": 50.307,
+    "share_of_structure": 0.035311
+   },
+   "2": {
+    "mass_t": 5248.2,
+    "robot_h": 16362.0,
+    "hull": {
+     "panels": 2110.7,
+     "axial_m": 35186.0,
+     "circ_m": 16886.0,
+     "axial_kg_m": 50.35,
+     "circ_kg_m": 56.965,
+     "bolts_per_m_circ": 29.115,
+     "mass_t": 2733.5,
+     "join_s_per_panel": 9198.9,
+     "robot_h": 5393.4,
+     "line_load_MN_m": 40.246
+    },
+    "vault": {
+     "panes": 15732.0,
+     "sockets": 4503.8,
+     "cells": 7865.9,
+     "mass_t": 1882.7,
+     "parts_t": {
+      "gaskets": 582.08,
+      "node clamps": 235.98,
+      "cable sockets": 687.05,
+      "ETFE bladders": 377.57
+     },
+     "join_s_per_pane": 2250.0,
+     "robot_h": 10958.0
+    },
+    "floor_bladders_t": 562.97,
+    "edge": {
+     "joints": 0,
+     "mass_t": 0.0
+    },
+    "berths_t": 6.0,
+    "solar_t": 13.768,
+    "hub_spokes_t": 49.286,
+    "cable_force_MN": 4.2375,
+    "laminate_mm": 50.307,
+    "share_of_structure": 0.035287
+   },
+   "4": {
+    "mass_t": 10487.0,
+    "robot_h": 32714.0,
+    "hull": {
+     "panels": 4221.5,
+     "axial_m": 70372.0,
+     "circ_m": 33772.0,
+     "axial_kg_m": 50.35,
+     "circ_kg_m": 56.965,
+     "bolts_per_m_circ": 29.115,
+     "mass_t": 5467.0,
+     "join_s_per_panel": 9198.9,
+     "robot_h": 10787.0,
+     "line_load_MN_m": 40.246
+    },
+    "vault": {
+     "panes": 31464.0,
+     "sockets": 9007.6,
+     "cells": 15732.0,
+     "mass_t": 3765.4,
+     "parts_t": {
+      "gaskets": 1164.2,
+      "node clamps": 471.96,
+      "cable sockets": 1374.1,
+      "ETFE bladders": 755.13
+     },
+     "join_s_per_pane": 2250.0,
+     "robot_h": 21917.0
+    },
+    "floor_bladders_t": 1125.9,
+    "edge": {
+     "joints": 0,
+     "mass_t": 0.0
+    },
+    "berths_t": 6.0,
+    "solar_t": 27.535,
+    "hub_spokes_t": 95.573,
+    "cable_force_MN": 4.2375,
+    "laminate_mm": 50.307,
+    "share_of_structure": 0.035281
+   }
+  },
+  "drum5": {
+   "1": {
+    "mass_t": 15968.0,
+    "robot_h": 36186.0,
+    "hull": {
+     "panels": 3161.4,
+     "axial_m": 52700.0,
+     "circ_m": 25291.0,
+     "axial_kg_m": 129.46,
+     "circ_kg_m": 164.48,
+     "bolts_per_m_circ": 76.753,
+     "mass_t": 10982.0,
+     "join_s_per_panel": 16821.0,
+     "robot_h": 14772.0,
+     "line_load_MN_m": 106.1
+    },
+    "vault": {
+     "panes": 31540.0,
+     "sockets": 6745.6,
+     "cells": 15770.0,
+     "mass_t": 4112.1,
+     "parts_t": {
+      "gaskets": 1167.0,
+      "node clamps": 473.1,
+      "cable sockets": 1715.1,
+      "ETFE bladders": 756.96
+     },
+     "join_s_per_pane": 2250.0,
+     "robot_h": 21399.0
+    },
+    "floor_bladders_t": 843.2,
+    "edge": {
+     "joints": 0,
+     "mass_t": 0.0
+    },
+    "berths_t": 9.6,
+    "solar_t": 20.889,
+    "hub_spokes_t": 0.0,
+    "cable_force_MN": 7.0625,
+    "laminate_mm": 132.62,
+    "share_of_structure": 0.040469
+   },
+   "2": {
+    "mass_t": 32042.0,
+    "robot_h": 65151.0,
+    "hull": {
+     "panels": 6322.8,
+     "axial_m": 105400.0,
+     "circ_m": 50582.0,
+     "axial_kg_m": 105.32,
+     "circ_kg_m": 129.36,
+     "bolts_per_m_circ": 62.217,
+     "mass_t": 17644.0,
+     "join_s_per_panel": 14495.0,
+     "robot_h": 25458.0,
+     "line_load_MN_m": 86.003
+    },
+    "vault": {
+     "panes": 59941.0,
+     "sockets": 6745.6,
+     "cells": 29971.0,
+     "mass_t": 7985.7,
+     "parts_t": {
+      "gaskets": 2217.8,
+      "node clamps": 899.12,
+      "cable sockets": 3430.2,
+      "ETFE bladders": 1438.6
+     },
+     "join_s_per_pane": 2250.0,
+     "robot_h": 39150.0
+    },
+    "floor_bladders_t": 1686.4,
+    "edge": {
+     "joints": 527.0,
+     "mass_t": 4673.9,
+     "robot_h": 527.0
+    },
+    "berths_t": 9.6,
+    "solar_t": 41.778,
+    "hub_spokes_t": 0.0,
+    "cable_force_MN": 14.125,
+    "laminate_mm": 107.5,
+    "share_of_structure": 0.044462
+   }
+  },
+  "drum6": {
+   "mass_t": 6627.6,
+   "robot_h": 9359.4,
+   "hull": {
+    "panels": 1096.6,
+    "axial_m": 32899.0,
+    "circ_m": 16449.0,
+    "axial_kg_m": 15.1,
+    "circ_kg_m": 16.644,
+    "bolts_per_m_circ": 5.261,
+    "mass_t": 770.56,
+    "join_s_per_panel": 8328.3,
+    "robot_h": 2536.9,
+    "line_load_MN_m": 7.2723
+   },
+   "vault": {
+    "panes": 9888.1,
+    "sockets": 2513.3,
+    "cells": 4944.1,
+    "mass_t": 1470.8,
+    "parts_t": {
+     "gaskets": 365.86,
+     "node clamps": 148.32,
+     "cable sockets": 719.3,
+     "ETFE bladders": 237.32
+    },
+    "join_s_per_pane": 2250.0,
+    "robot_h": 6808.4
+   },
+   "pe_straps_t": 3710.2,
+   "solar_t": 50.5,
+   "berths_t": 8.4,
+   "city_clips_t": 617.2,
+   "cable_force_MN": 7.95,
+   "laminate_mm": 14.545,
+   "panel_m": [
+    15.0,
+    30.0
+   ]
+  }
+ },
+ "modules": {
+  "note": "Designs 1 to 3: IDSS ports already in each module's 1.2 t of ports; no added mass. Berthing holds the tug 20 min (capture and hard capture), then a 2 h vestibule leak check."
+ }
+}

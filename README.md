@@ -1,17 +1,26 @@
 # starship-station
 
-A single space station module that launches whole inside one Starship V3
-(Block 3) payload bay and never expands in orbit: no inflatables, no
-deployable arrays. Power and heat rejection are body-mounted on the hull.
+Six designs for living in orbit, built from Starship launches, in one
+self-contained 3D page: from a single module that launches whole inside one
+Starship V3 bay (no inflatables, no deployable arrays) up to spinning drums
+and a torus with a town inside, a 5 m water-equivalent radiation shield, true
+water optics, construction playback, walking and residents. Every number comes
+from the data files and the simulations below, with sources.
 
-Current state: an **empty pressurised container** (bare walls, ring frames and
-stringers, two docking ports, six windows, RCS quads). No interior yet.
-
-- `docs/starship-v3-constraints.md` - bay envelope and mass limits, with sources
-- `station/station.json` - the station's dimensions, orbit and mass budget (single source of truth)
-- `station/ring.json` - design 2, the 24-module gravity ring (nodes, spokes, spin, launch packing)
-- `src/` - viewer page and 3D code (three.js, procedural Earth, sun, eclipses)
-- `vendor/three/` - three.js r170 (MIT), inlined at build time
+- `station/*.json` - each design's data (single source of truth): `station.json`
+  (module), `ring.json` (rings), `drum.json`, `drum5.json`, `drum6.json`,
+  cities `city*.json`, `launch.json` (sites, vehicles, orbits, build physics),
+  `costs.json`, `joints.json`
+- `sim/` - structural, shield, power, debris and joint models (Python), see `sim/README.md`
+- `plan/` - city generators and plan pages
+- `src/` - viewer page and 3D code (three.js, procedural Earth, sun, eclipses, water pass)
+- `tools/` - the hidden-window test and the check scripts (see "Testing")
+- `vendor/three/` - three.js r170 (MIT), `vendor/textures/` - CC0 photo textures, inlined at build time
+- `docs/` - the reasoning, newest first:
+  `joints-2026-12-13.md`, `shield-power-2026-12-13.md` (dose, debris, power, heat),
+  `design6-2026-12-12.md`, `cradle-2026-12-12.md` (flat floor kept; supersedes parts
+  of `structure-2026-12-12.md`), `structure-2026-12-12.md`, `investigation-2026-12-12.md`
+  (the day's starting notes), `starship-v3-constraints.md`
 
 ## Build and view
 
@@ -21,7 +30,7 @@ checks the station against the V3 limits (fails if it does not fit) and writes
 `dist/station.html`, one self-contained file that opens straight from disk.
 
 The page opens on a menu with one tile per design (add `#module` or `#ring`
-to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
+to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`, `#drum6`):
 
 1. **Single module** - one empty module, 17 m x 7.6 m, 1 launch, microgravity.
 2. **Gravity ring, corner nodes** - 24 modules as a 157 m ring with a hub and four spokes,
@@ -58,7 +67,8 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
      first section is glass on steel beams, the floor layers shown round its
      edge.
    - **Mass, launches, cost** (one section, with the shield): about 1.50 Mt
-     (water 1.39 Mt), 37,963 launches at 40 t, $3.8 T realistic; 130 years from
+     (water 1.39 Mt), 38,218 launches at 40 t with the build propellant, $3.82 T
+     realistic as the page shows it; 130 years from
      Florida alone, 11.8 with Louisiana, 2.6 with the assumed 18 m Starship at
      10 a day (`docs/shield-power-2026-12-13.md`). The parts drawn in 3D weigh
      about 64,600 t (1,901 launches).
@@ -110,11 +120,35 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
    - **Build**: with no hub, the drum is assembled before it spins, from
      Starships parked off the open ends as in design 4; once it turns, ships
      come to the rim cradles. Two sections, with the shield: about 10.32 Mt
-     (water 9.38 Mt), 263,335 launches at 40 t, $27.7 T realistic ($17.1 T
-     with the assumed 18 m Starship); 82 years with Louisiana, 901 from Florida
+     (water 9.38 Mt), 265,445 launches at 40 t with the build propellant, $27.6 T
+     realistic ($17.15 T with the assumed 18 m Starship); 82 years with Louisiana, 901 from Florida
      alone, 18 with 18 m ships at 10 a day. The parts drawn in 3D (about
      532,800 t, 16,383 launches) fly first; the shield follows as bulk cargo,
      played compressed in the construction view.
+6. **Torus, 600 m, valley town** (`station/drum6.json`, city `station/city6.json`,
+   plan `plan/city-plan6.html`, sizing `sim/design6.py`, `docs/design6-2026-12-12.md`) -
+   a ring 500 m across its tube's centre line (600 m outside) with a living tube
+   100 m across, **one open space all the way round, no bulkheads**, 1.5 rpm for
+   0.75 g on the valley floor (0.66 g on a tower's top, 0.5 g at the crown farms).
+   - **Light**: the Sun is 8 to 32 degrees off the axis, so it shines across the
+     tube from the side: the glass is on the sunward side and over the crown, the
+     town in the valley, terraces climb the far wall facing the light, stacked
+     farm decks hang under the crown. 290-340 W/m2 on the town.
+   - **Town**: 3,056 people in 16 districts of nine kinds round the ring: parks,
+     a forest, schools and clinics, shopping streets, row houses, courtyard blocks,
+     towers up to 36 m on the middle line, covered market halls and food
+     production (stacked farms, grown-meat plants, greenhouses); 45 m2 of home and
+     26 m2 of green each; the farms feed about 6,800.
+   - **Shield**: 5 m water-equivalent, clear water between glass skins on the
+     glazed side and polyethylene under the town (cheaper per unit of shielding
+     once launch is counted).
+   - **Mass and build**: about 2.39 Mt (shield 2.17 Mt, structure about 88 kt),
+     11,941 launches of the **assumed 18 m Starship** (200 t to this orbit; SpaceX
+     has published no figure) at 10 a day: about 4.1 years; $3.66 T realistic,
+     about $3.70 T with the build propellant ($6.0 T with V3). Power 49 MW from a 79 m solar collar; dose about 6 mSv a
+     year (3-12).
+   - **The open tube**: losing a pair of panes leaves about 13 minutes before the
+     air thins to the hypoxia limit, so every building is a sealable refuge.
 
 **The water shield** (both drums, `shield` and `sized` in `station/drum.json`
 and `drum5.json`; decided 2026-12-12): 5 m of water equivalent against
@@ -187,17 +221,19 @@ In the picture:
 - **Floor**: every hull panel carries a 5 m water tank, so the hull's outer
   face is 5 m further out; the glass floor viewpoint looks down through the
   water and a second pane.
-- **Solar panels**: a band 30 m wide on the rim at the end that faces the Sun,
-  flaring 30 degrees toward the Sun, so it takes the Sun all year and is seen
-  from the side too (about 130,000 m2 for about 30 MW on design 5, a first
-  estimate). No mirrors.
+- **Solar panels**: a flat collar square to the axis at the end that faces the
+  Sun, outside the floor's radius, so it takes the Sun (8 to 32 degrees off its
+  normal) all year: 16 m wide on design 4, 32 m on design 5, 79 m on design 6
+  (30 % cells, sized for June with a margin for ageing and storage). No mirrors.
 - **From outside** the vault mirrors black space or the Earth, more the lower
   the angle, and shows the lit town through the water where you look more
   steeply. The catch berths are painted like the hull and cast no shadow: the
   Sun skims the hull and the shadow map smeared them into streaks.
 - **Construction**: tanks come with the hull panels; the second skin follows
-  the first; the water is pumped in while the air goes in, and the panels are
-  hung in those hours. These are not launches yet.
+  the first; the water fills its bladders as it arrives, then the drum spins
+  up, is leak-tested and only then pressurised (see "joints" under
+  Construction). The water and the extra structure are counted as launches of
+  bulk cargo after the drawn parts.
 
 **The procedural city** (`plan/make_city.py`, both drums): every section
 has its own town, generated from fixed seeds, so it is the same on every load:
@@ -364,13 +400,14 @@ and played back with the same Speed control as the orbit (1x, 60x, 600x,
 - **build propellant for the drums and the torus** (`build_physics`, shown
   under Cost and in the label as it is spent, its launches in the launch
   count): spin-up of everything the finished station carries, air included
-  (I / R^2 x (exp(w R / ve) - 1), rim thrusters at Isp 310 s): about 960 t
-  (design 4), 12,700 t (design 5), 27,400 t (design 6); the assembly tugs,
+  (I / R^2 x (exp(w R / ve) - 1), rim thrusters at Isp 310 s), with the
+  shield's water on board: about 21,500 t (design 4), 217,700 t (design 5),
+  27,400 t (design 6); the assembly tugs,
   per part from its berth and back (start and stop, the Coriolis term of a
   straight line through the orbit's rotating frame, holding against the tide
   on the way and while berthing): about 150 t, 2,500 t and 2,100 t. That is
-  36, 387 and 150 more launches (2 %, 2.4 %, 1.3 %); design 6 about $48 B
-  more, realistic
+  550, 5,512 and 150 more launches (about 1.4 %, 2.1 % and 1.2 %), realistic
+  about $58 B, $564 B and $48 B
 - **berths on trusses**: a Starship parked beside an unspun station is in a
   slightly different orbit and would have to thrust against the tide all the
   time it is parked: 130-330 kg an hour for a loaded V3 off the drums, about
@@ -472,26 +509,31 @@ power and avionics at year 15 (40 % of hardware value), and the totals over
 | Single module (4 people) | $41 M | $82 M | $342 M |
 | Ring, corner nodes (96) | $90 M | $209 M | $931 M |
 | Ring, tilted ports (96) | $89 M | $204 M | $904 M |
-| Drum, 1 section (580) | $566 M | $1.67 B | $11.17 B |
-| Drum 1 rpm, 2 sections (3,520) | $4.05 B | $13.08 B | $95.60 B |
+| Drum, 1 section (580), with the shield | $796 M | $2.61 B | $19.14 B |
+| Drum 1 rpm, 2 sections (3,520), with the shield | $6.30 B | $22.36 B | $174.29 B |
 
-(These yearly figures for the drums predate the shield; with it, maintenance and insurance scale with a much larger
-hardware value, and the page shows them live.)
+For the shielded drums the spares are 0.5 % a year of the hardware's mass
+(not of the shield water or the air), plus the outer panes debris cracks each
+year (16 for design 4, 120 for design 5, 619 t), carried as supplies; and
+maintenance and insurance scale with the hardware value, the shield's extra
+structure included. Design 6 shows its build cost only; its yearly running
+cost is not modelled yet.
 
 Over 30 years (realistic): module $10.6 B, rings $37-39 B, a design 4 section
-$775 B, design 5 (two sections) $6.93 T; per person-year $89 M, $13-14 M,
-$45 M and $66 M. A drum's build cost counts the structure at $/kg, the city
+$4.55 T, design 5 (two sections) $34.3 T; per person-year $89 M, $13-14 M,
+$261 M and $325 M. A drum's build cost counts the structure at $/kg, the city
 (houses, halls, paving, walls, terrain fill) at its own $/kg, soil and trees
 as bulk goods, and its 20 assembly tugs:
 
 | Build (realistic / cheap / stated goals) | Mass | Launches | Cost | Built by (Florida / with Louisiana) |
 |---|---|---|---|---|
-| Design 4, 1 section, with the shield | 1.50 Mt | 37,963 | $3.84 T / $0.83 T / $0.41 T | 130 years / 11.8 years |
-| Design 5, 2 sections, with the shield | 10.32 Mt | 263,335 | $27.68 T / $5.91 T / $2.87 T | 901 years / 82 years |
+| Design 4, 1 section, with the shield | 1.50 Mt | 38,218 | $3.82 T / $0.83 T / $0.41 T | 130 years / 11.8 years |
+| Design 5, 2 sections, with the shield | 10.32 Mt | 265,445 | $27.62 T / $5.97 T / $2.94 T | 901 years / 82 years |
+| Design 6, torus, 18 m ships | 2.39 Mt | 12,124 | $3.70 T / $0.73 T / $0.35 T | 4.1 years at 10 a day |
 
-(Before the shield the drums were 64,600 t and 532,800 t; the table above is from
-`sim/shield_power.py` and counts spin-up, a year of spare panes and the joints, before the
-tug propellant and berth trusses the page adds.)
+(These are the page's figures, build propellant and joints included. Before
+the shield the drums were 64,600 t and 532,800 t. `sim/shield_power.py` prices
+spin-up its own way and gets $3.84 T and $27.68 T, within 0.5 %.)
 
 With the shield the water is 91 % of design 5's mass; of the parts drawn in 3D
 the garden city (growing medium at 150 kg/m2 plus terrain fill) is a fifth, the
@@ -500,3 +542,33 @@ glass vault almost a third and the hull floor most of the rest.
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.
 **Cutaway** opens the hull to show the empty interior, **Starship bay fit**
 overlays the 8 m payload envelope.
+
+## Testing
+
+    python build.py
+    python tools/test_page.py            every design; drums 5 and 6 also at 2880 x 1800 and uncapped
+    python tools/test_page.py --quick    designs 5 and 6 at 1920 x 1080 and 2880 x 1800
+    python tools/test_page.py --full     every design in all three set-ups
+
+`tools/test_page.py` drives `dist/station.html` in a hidden (headless)
+Chromium on the laptop's own graphics: for each design it orbits and zooms,
+plays construction at three points, and in the drums and the torus walks,
+jogs, looks round, looks up at the far side and views the vault edge-on from
+outside (design 5 also runs Ship visit). It fails when a phase averages under
+30 fps or its 1 % low is under 30 fps at 1920 x 1080 or 2880 x 1800 with the
+frame cap, when entering Walk has a frame over 100 ms, or when the page logs
+an error; the uncapped run is reported for headroom only. A slow phase is run
+once more, since other programs steal frames; measure on a quiet machine.
+It also compares the water pass with `tools/water_ref.py`. Screenshots and
+`results.json` go to `test-out/` (not in git). Needs `pip install playwright`
+and a Chromium from `playwright install chromium`.
+
+Check scripts, each against hand calculations:
+`python tools/check_build_physics.py` (drag, solar cycle, spin-up propellant),
+`python tools/check_shield_power.py` (shield, dose, power, heat),
+`python tools/water_ref.py` (the independent water-optics tracer).
+The models in `sim/` regenerate their numbers with `python sim/<name>.py`.
+
+Known limits: on a cold load the drums freeze once for about 4 s when the
+graphics driver finishes compiling the water program (the water fades in
+6-8 s after the first frame).

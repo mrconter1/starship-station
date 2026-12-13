@@ -2206,7 +2206,7 @@ void main() { vec3 d = normalize(uD), T, Rw, p, Rd, Rk; float nIn; vec4 cP[4], c
     waterU.uExposure.value = renderer.toneMappingExposure;
     if (!d || !DR.shield) { waterLayers.length = 0; waterU.uNL.value = 0; inTintU.value.setRGB(1, 1, 1); return; }
     const V = d.vault;
-    const fill = build.on && build.drum && build.tl ? clamp01((build.t - build.tl.tPress) / PRESSURISE) : 1;
+    const fill = build.on && build.drum && build.tl ? build.tl.waterFill(build.t) : 1;
     setWaterLayers(built, fill);
     if (feat.water === false) waterU.uNL.value = 0;           // for checks: the picture without the water's optics
     waterU.uClipZ.value = cutaway ? 0 : 1e9;
@@ -3722,7 +3722,7 @@ vec3 crowdPose(vec3 v, float dir) {
   // polyethylene; it is spun up before the air goes in (the shell model's rule), and the water is
   // pumped between the skins as it arrives. Each phase gets launches in proportion to its mass.
   const T6_PHASES = [
-    ['hull', 'hull segments joined into one open tube', ['hull carbon (x1.5 stiffeners)', 'deck', 'catch berths (4 cradles, ballast)']],
+    ['hull', 'hull segments joined into one open tube', ['hull carbon (x1.5 stiffeners)', 'deck', 'catch berths (4 cradles, ballast)', 'joints and seals']],
     ['glass', 'glass skins, cell walls and cables', ['glass skins and frames', 'glass cell walls', 'glass-side cables']],
     ['town', 'the valley town, the terraces and the farm decks', ['town and farms: valley', 'town and farms: terraces', 'town and farms: farms', 'pumped heat loops in the shield']],
     ['collar', 'the solar collar and the radiator fins', ['solar collar', 'radiator fins']],
@@ -3752,7 +3752,7 @@ vec3 crowdPose(vec3 v, float dir) {
       const ph = (a0 + (a1 - a0) * (k + 0.5) / 360) * deg, r = T6RC + rho * Math.cos(ph); num += r * r * r; den += r; } return num / den; };
     const ALL = [-180, 180], GL = Z.glass, NOTGL = [-180, Z.glass[0]];
     const parts = [
-      ['hull carbon (x1.5 stiffeners)', ALL, T6A], ['deck', Z.valley, T6A - 1], ['pumped heat loops in the shield', ALL, T6A + 2],
+      ['hull carbon (x1.5 stiffeners)', ALL, T6A], ['joints and seals', ALL, T6A], ['deck', Z.valley, T6A - 1], ['pumped heat loops in the shield', ALL, T6A + 2],
       ['glass skins and frames', GL, T6A + SH.skin_gap_m / 2], ['glass cell walls', GL, T6A + SH.skin_gap_m / 2], ['glass-side cables', GL, T6A + SH.skin_gap_m / 2],
       ['water over the glass', GL, T6A + SH.skin_gap_m / 2], ['polyethylene under the town', NOTGL, T6A + SH.polyethylene_m / 2],
       ['town and farms: valley', Z.valley, T6A - 8], ['town and farms: terraces', Z.terraces, T6A - 10], ['town and farms: farms', Z.farms, T6A - 15]];
@@ -3796,7 +3796,7 @@ vec3 crowdPose(vec3 v, float dir) {
     const P_ = Object.fromEntries(ph.map(p => [p.key, p]));
     const done = t => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= t) lo = m + 1; else hi = m; } return lo; };
     const frac = (key, t) => { const p = P_[key], n = done(t); return clamp01((n - p.L0) / Math.max(1, p.L1 - p.L0)); };
-    const tGlass = arr[Math.max(0, P_.glass.L1 - 1)], tSpin = arr[Math.max(0, P_.pe.L1 - 1)] + 3600, tPress = tSpin + DSPINUP + 3600;
+    const tGlass = arr[Math.max(0, P_.glass.L1 - 1)], tSpin = arr[Math.max(0, P_.pe.L1 - 1)] + 3600, tLeak = tSpin + DSPINUP, tPress = tLeak + LEAKTEST;
     const tLast = arr[N - 1], total = Math.max(tLast, tPress + PRESSURISE) + PLANT;
     const pr = sc => T6.costs_usd[sc].total_18m + budget.cost[sc];
     // drag on what is there: the hull goes round the ring first (side on, the ring's width by the tube's); each
@@ -3809,7 +3809,11 @@ vec3 crowdPose(vec3 v, float dir) {
       const b = alt.reboostIfLow(arr[k], (k + 1) * pay + 4 * SHIP.dry_t * 1000);
       if (b) reboostKg += b.kg;
     }
-    return { torus: true, N, arr, ph, P: P_, done, frac, tGlass, tSpin, tPress, tLast, total, cal: t => t, holds: [], costEv: [],
+    // the joining front: crawler robots pin and bolt each fresh hull segment and test it under a hood; the front
+    // trails the placing by the time one panel takes (sim/joints.py), as an angle round the ring
+    const hullS = Math.max(1, arr[Math.max(0, P_.hull.L1 - 1)] - arr[P_.hull.L0]);
+    const seamLag = Math.max(0.004, 2 * P * (T6.joints ? T6.joints.join_s_per_hull_panel : 7200) / hullS);
+    return { torus: true, N, arr, ph, P: P_, done, frac, tGlass, tSpin, tLeak, tPress, tLast, total, cal: t => t, holds: [], costEv: [], seamLag,
       alt, budget, reboostKg,
       waterFill: t => t < tPress ? 0 : frac('water', t),
       propAt: t => budget.tug * Math.min(1, done(t) / N) + budget.spin * clamp01((t - tSpin) / DSPINUP),
@@ -3822,6 +3826,14 @@ vec3 crowdPose(vec3 v, float dir) {
       built.ships = [...Array(T6_BERTHS).keys()].map(() => { const S1 = buildMergedShip(); root.add(S1.ship); return S1; });
       built.tugs = [...Array(T6_BERTHS).keys()].map(() => { const T = buildSimpleTug(); root.add(T.g); return T; });
       built.berths = torusBerths();             // on trusses beside the tube, alternately on its two sides
+      // the seam being joined: a ring round the tube's cross-section at the joining front (amber), and the one
+      // behind it under its leak test (green); crawler robots as points on the amber ring
+      const loop = col => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(3 * 65), 3));
+        const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: col, toneMapped: false, depthTest: false })); l.frustumCulled = false; l.renderOrder = 20; root.add(l); return l; };
+      const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(3 * 6), 3));
+      const bots = new THREE.Points(bg, new THREE.PointsMaterial({ color: 0xffc24a, size: 5, sizeAttenuation: false, toneMapped: false, depthTest: false }));
+      bots.frustumCulled = false; bots.renderOrder = 20; root.add(bots);
+      built.seamFx = { join: loop(0xffc24a), test: loop(0x3ad16a), bots };
       built.group.add(root);
       built.buildRoot = root;
       // what construction reveals: draw ranges of the meshes built round the ring, counts of the instanced kits
@@ -3879,14 +3891,30 @@ vec3 crowdPose(vec3 v, float dir) {
       T.g.position.copy(pos); T.g.up.set(0, 0, 1); T.g.lookAt(go > 0.5 ? tgt : B.bay); T.g.rotateX(-P / 2);
       T.nav.forEach(n2 => { n2.visible = (performance.now() % 1500) < 250; });
     });
+    // the joining front on the hull, while the hull goes round
+    { const F = built.seamFx, onHull = cur && cur.key === 'hull' && t < tl.tSpin, r = T6A + 0.6;
+      F.join.visible = F.test.visible = F.bots.visible = !!onHull;
+      if (onHull) {
+        const ring = (L, phi) => { const a = L.geometry.attributes.position.array;
+          for (let i = 0; i <= 64; i++) { const th = 2 * P * i / 64, rr = T6RC + r * Math.cos(th); a[3 * i] = Math.cos(phi) * rr; a[3 * i + 1] = Math.sin(phi) * rr; a[3 * i + 2] = r * Math.sin(th); }
+          L.geometry.attributes.position.needsUpdate = true; };
+        const phi = Math.max(0, front - tl.seamLag);
+        ring(F.join, phi); ring(F.test, Math.max(0, phi - tl.seamLag));
+        const b = F.bots.geometry.attributes.position.array, sweep = (t / 900) % 1;
+        for (let i = 0; i < 6; i++) { const th = 2 * P * ((i + sweep) / 6), rr = T6RC + r * Math.cos(th); b[3 * i] = Math.cos(phi) * rr; b[3 * i + 1] = Math.sin(phi) * rr; b[3 * i + 2] = r * Math.sin(th); }
+        F.bots.geometry.attributes.position.needsUpdate = true;
+      } }
     // label
     const launched = tl.done(t);
     let phase;
     if (t >= tl.total) phase = `complete: ${fmt(T6.people, 0)} people, ${T6.gravity_g} g at ${fmt(T6.spin_rpm, 2)} rpm, one open tube`;
     else if (t >= tl.tPress + PRESSURISE && t >= tl.tLast) phase = `planting trees and sowing lawns ${Math.round(plantU * 100)} %`;
     else if (t >= tl.tPress && t < tl.tPress + PRESSURISE) phase = `letting the air in to ${T6.atmosphere_kpa} kPa (spun up first, so the shell stays in tension)`;
+    else if (t >= tl.tLeak && t < tl.tPress) phase = `whole-tube leak test at a tenth of cabin pressure, 24 h`;
     else if (t >= tl.tSpin && t < tl.tPress) phase = `spinning up to ${fmt(T6.spin_rpm, 2)} rpm before the air goes in`;
-    else { const p = cur || tl.ph[tl.ph.length - 1]; phase = `${p.label} ${Math.round(100 * tl.frac(p.key, t))} %${p.key === 'water' && t >= tl.tPress ? ' (pumped in as it arrives)' : ''}`; }
+    else { const p = cur || tl.ph[tl.ph.length - 1]; phase = `${p.label} ${Math.round(100 * tl.frac(p.key, t))} %${p.key === 'water' && t >= tl.tPress ? ' (pumped in as it arrives)' : ''}`
+      + (p.key === 'hull' ? ' (each segment clamped, then pinned through fibre loops round the ring, bolted across and leak-tested under a hood by crawler robots: the amber ring is the seam being joined, the green one under test)'
+        : p.key === 'glass' ? ' (panes set on silicone gaskets under clamp plates; cables pinned in their sockets)' : ''); }
     const head = t < tl.tLast ? `Launch ${fmt(launched, 0)} of ${fmt(tl.N, 0)} · ${parked} Starship${parked === 1 ? '' : 's'} at the ring (18 m Starship, an assumed vehicle: ${T6.launch_payload_t} t a launch, ${T6.launches_per_day} a day)` : 'Torus, 600 m';
     build.fuel = null; build.shipProp = null;
     return `${head} · ${phase} · ${fmtUTC(t)} · ${fmt(tl.alt.at(t) / 1000, 2)} km${dragNote(tl.alt, t)} · ${propNote(tl.propAt(t))}`;
@@ -4766,6 +4794,7 @@ vec3 crowdPose(vec3 v, float dir) {
     <dt>Mass (est.)</dt><dd>${fmt(T.total_t / 1e6, 2)} Mt <small>(water ${kt(M['water over the glass'])}, polyethylene ${kt(M['polyethylene under the town'])}, town and farms ${kt(M['town and farms: valley'] + M['town and farms: terraces'] + M['town and farms: farms'])}, structure about ${kt(T.total_t - M['water over the glass'] - M['polyethylene under the town'] - M['town and farms: valley'] - M['town and farms: terraces'] - M['town and farms: farms'] - M.air)})</small></dd>
     <dt>Launches</dt><dd>${fmt(T.launches.starship_18m + torusBudget().launches, 0)} <small>18 m Starships (an assumed vehicle, ${T.launch_payload_t} t a launch; ${torusBudget().launches} of them build propellant and berth trusses); ${fmt(T.launches.starship_v3, 0)} with Starship V3</small></dd>
     <dt>Build time</dt><dd>${fmt(T.build_days.starship_18m / 365.25, 1)} years <small>at ${T.launches_per_day} a day with weather (V3: ${fmt(T.build_days.starship_v3 / 365.25, 1)} years)</small></dd>
+    ${T.joints ? `<dt>Joints</dt><dd>${fmt(T.joints.mass_t / 1000, 1)} kt <small>(no welding or curing in orbit: hull segments pinned through carbon-fibre loops at ${fmt(T.joints.hull_line_load_MN_m, 1)} MN/m and bolted across, ${fmt(T.joints.panes, 0)} panes clamped on silicone gaskets, the water in clear ETFE bladders, cables pinned in sockets; ${fmt(T.joints.robot_hours, 0)} robot hours, ${fmt(T.joints.join_s_per_hull_panel / 3600, 1)} h per hull segment with its leak test; a 24 h whole-tube leak test after spin-up)</small></dd>` : ''}
     <dt>Worst breach</dt><dd class="warn"><small>a whole pane pair lost: 13 minutes before the air thins to the limit, so every building is a sealable refuge</small></dd>`;
     } else if (design.drum) {
       const d = builtCache[DKEY].drum, ha = v => `${fmt(v / 10000, 1)} ha`;
@@ -4793,6 +4822,7 @@ vec3 crowdPose(vec3 v, float dir) {
     <dt>Shield</dt><dd><small>5 m of water equivalent, always on: ${fmt(z.water_floor_m, 2)} m of water in tanks under the floor and ${fmt(z.water_vault_m, 2)} m between the vault's two glass skins; the glass, hull, deck and town make up the rest. Hoop carbon at 800 MPa; edge rings where the vault meets the floor</small></dd>
     <dt>Launches</dt><dd>${fmt(d.launches + S.launches + bud.launches, 0)} <small>(parts ${fmt(d.launches, 0)}: ${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')}; shield and sizing ${fmt(S.launches, 0)}; build propellant and berth trusses ${fmt(bud.launches, 0)}); with the assumed 18 m Starship (200 t) about ${fmt(z.launches.starship_18m, 0)}</small></dd>
     <dt>Build time</dt><dd>about ${yr(z.build_days.v3_with_louisiana)} years <small>with Louisiana (${yr(z.build_days.v3_florida)} from Florida alone); ${yr(z.build_days.starship_18m_10_a_day)} with 18 m ships at 10 a day</small></dd>
+    ${z.joints ? `<dt>Joints</dt><dd>${kt(z.joints.mass_t)} <small>(${fmt(100 * z.joints.share_of_structure, 1)} % of the structure; no welding or curing in orbit: hull panels pinned through carbon-fibre loops along ${fmt(z.joints.hull.axial_m / 1000, 0)} km of seams carrying ${fmt(z.joints.hull.line_load_MN_m, 0)} MN/m, bolted across along ${fmt(z.joints.hull.circ_m / 1000, 0)} km; ${fmt(z.joints.vault.panes, 0)} panes clamped on silicone gaskets, the water in ETFE and polyethylene bladders, ${fmt(z.joints.vault.sockets, 0)} cable sockets; ${fmt(z.joints.robot_h, 0)} robot hours, ${fmt(z.joints.hull.join_s_per_panel / 3600, 1)} h per hull panel with its leak test. Spun up before the air goes in, then a 24 h leak test at a tenth of cabin pressure)</small></dd>` : ''}
     ${doseRow(DR.sized.dose)}
     ${debrisRow(z.debris, z.area_vault_m2)}
     <dt>Power</dt><dd>${fmt(z.power.electric_W / 1e6, 1)} MW <small>(${Object.values(z.power.kW_per_person).reduce((a, b) => a + b, 0).toFixed(1)} kW a person, the farm section's lamps included; solar collar ${fmt(z.power.collar_area_m2 / 1000, 0)} thousand m², ${fmt(z.power.collar_width_m, 0)} m wide, square to the axis at the sunward end; ${fmt(z.power.battery_MWh, 1)} MWh of batteries for the ${ORB.eclipse.max_min} min eclipses of May to August)</small></dd>
@@ -5498,7 +5528,8 @@ vec3 crowdPose(vec3 v, float dir) {
   const APP_ARC = 2400, APP_H1 = 600, APP_IN1 = 2200, APP_H2 = 300, APP_IN2 = 600;
   const ARRIVE = APP_ARC + APP_H1 + APP_IN1 + APP_H2 + APP_IN2;
   const LEAVE_BACK = 300, LEAVE_DRIFT = 1800, LEAVE = LEAVE_BACK + LEAVE_DRIFT;
-  const DOCK = 300, DOORS = 300, GRAPPLE = 300, REFUEL = 900, BERTH = 600, SPINUP = 5400;
+  const DOCK = 300, DOORS = 300, GRAPPLE = 300, REFUEL = 900, SPINUP = 5400;
+  const BERTH = JOINTS.catalogue.module_port.time_s.capture + JOINTS.catalogue.module_port.time_s.hard_capture;   // IDSS: soft, then hard capture (sim/joints.py)
   function shipPath(pose) {
     const pf = new THREE.Vector3().setFromMatrixPosition(pose);
     const out = new THREE.Vector3().setFromMatrixColumn(pose, 1).negate().normalize();   // nose is local +y; it comes in nose first
@@ -5990,7 +6021,7 @@ vec3 crowdPose(vec3 v, float dir) {
           r.bolts.forEach((b, k) => { b.position.x = 0.3 * (1 - ease(drive)); b.rotation.x = drive * 40 + k; });
           r.ringMat.emissive.setHex(sealed ? 0x1f8a3a : 0x000000);
         });
-        berthPhase = u < 0.35 ? 'capture latches closing' : u < 0.85 ? 'driving the structural bolts' : 'joint sealed, leak check';
+        berthPhase = u < 0.35 ? 'IDSS soft capture: the latches close on the mating ring' : u < 0.85 ? 'hard capture: 12 hooks pull the two seals together' : 'sealed; a 2 h vestibule leak check by pressure decay follows after the tug lets go';
       }
       const arc = tugS.active ? tugS.seg.arc : null;   // dashed line: the orbital arc of the current transfer
       T.arcLine.visible = !!arc;
@@ -6033,6 +6064,7 @@ vec3 crowdPose(vec3 v, float dir) {
   const DSHIPS = 10, DTUGS_PER = 2;
   const DDOORS = 300, DGRAB = 240, DFINAL = 200, DBERTH = 300;
   const PRESSURISE = 6 * 3600, DSPINUP = 24 * 3600, PLANT = DC.planting_days * 86400;
+  const LEAKTEST = JOINTS.catalogue.hull_leak.time_s.whole;   // the whole hull at a tenth of cabin pressure, after spin-up (sim/joints.py)
   const SHIELD_PLAY = 6 * 3600;                  // playback seconds for the whole shield delivery (decades of calendar)
   function buildSimpleTug() {
     const g = new THREE.Group();
@@ -6114,6 +6146,56 @@ vec3 crowdPose(vec3 v, float dir) {
       launches: Math.ceil(propKg / pack) + Math.ceil(truss / pack) };
     return built.budget;
   }
+  // how long the crawler robots take to join and test a part once the tug has clamped it (sim/joints.py,
+  // station/joints.json): hull panels are pinned through fibre loops and bolted, panes clamped, segments bolted
+  function drumJoinS(d) {
+    const J = d.shield && d.shield.sz && d.shield.sz.joints, C = JOINTS.catalogue;
+    const hull = J ? J.hull.join_s_per_panel : 2 * 3600, pane = J ? J.vault.join_s_per_pane : 2400;
+    const seg = C.spoke_segment.time_s.bolting + C.spoke_segment.time_s.leak_test;
+    return type => type === 'floor' || type === 'window' ? hull : type === 'vault' ? pane : type === 'berth' ? C.berth.time_s.bolting
+      : type === 'hub' || type === 'spoke' ? seg : C.city.time_s.clips;
+  }
+  const SEAM_TYPES = new Set(['floor', 'window', 'vault', 'berth', 'hub', 'spoke']);
+  // the joining shown at a part: the seam (a line along the part's long edge), drawn bright behind a crawler
+  // robot (a point a few pixels wide, so it reads at any distance), then green while its leak test runs
+  function makeSeamFx() {
+    const g = new THREE.Group();
+    const lineGeo = () => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3)); return gg; };
+    const done = new THREE.Line(lineGeo(), new THREE.LineBasicMaterial({ color: 0xffc24a, toneMapped: false, transparent: true, opacity: 0.95, depthTest: false }));
+    const todo = new THREE.Line(lineGeo(), new THREE.LineBasicMaterial({ color: 0x6d7580, toneMapped: false, transparent: true, opacity: 0.7, depthTest: false }));
+    const bot = new THREE.Points(lineGeo(), new THREE.PointsMaterial({ color: 0xffc24a, size: 5, sizeAttenuation: false, toneMapped: false, depthTest: false }));
+    [done, todo, bot].forEach(o => { o.frustumCulled = false; o.renderOrder = 20; g.add(o); });
+    g.visible = false;
+    return { g, done, todo, bot };
+  }
+  const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sc = new THREE.Vector3();
+  function seamEnds(it, pt) {                    // the part's long edge, in the drum's frame (cached on the item)
+    if (it.seam) return it.seam;
+    const geo = pt.geo;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox, c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3()).multiply(it.sc);
+    const ax = [0, 1, 2].sort((a, b) => sz.getComponent(b) - sz.getComponent(a));   // longest, then second
+    const half = bb.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    // of the four long edges, the one nearest the drum's axis: the air side, where the seal strip goes
+    let best = null, bestR = Infinity;
+    for (const s1 of [-1, 1]) for (const s2 of [-1, 1]) {
+      const a = c.clone(), b = c.clone();
+      a.setComponent(ax[0], c.getComponent(ax[0]) - half.getComponent(ax[0])); b.setComponent(ax[0], c.getComponent(ax[0]) + half.getComponent(ax[0]));
+      for (const v of [a, b]) { v.setComponent(ax[1], c.getComponent(ax[1]) + s1 * half.getComponent(ax[1])); v.setComponent(ax[2], c.getComponent(ax[2]) + s2 * half.getComponent(ax[2])); v.applyMatrix4(it.m4); }
+      const r = Math.hypot(a.x, a.y) + Math.hypot(b.x, b.y);
+      if (r < bestR) { bestR = r; best = [a, b]; }
+    }
+    it.seam = best;
+    return it.seam;
+  }
+  function seamFxAt(fx, A, B, u, testing) {     // u: 0..1 along the seam
+    const set = (o, p, q) => { const ar = o.geometry.attributes.position.array; ar[0] = p.x; ar[1] = p.y; ar[2] = p.z; ar[3] = q.x; ar[4] = q.y; ar[5] = q.z; o.geometry.attributes.position.needsUpdate = true; };
+    _sc.lerpVectors(A, B, testing ? 1 : u);
+    set(fx.done, A, _sc); set(fx.todo, _sc, B); set(fx.bot, _sc, _sc);
+    fx.done.material.color.setHex(testing ? 0x3ad16a : 0xffc24a);
+    fx.bot.visible = !testing; fx.todo.visible = !testing;
+    fx.g.visible = true;
+  }
   function makeDrumTimeline(built) {
     const d = built.drum, endZ = d.len / 2;
     const sp = drumSpecs(d.n), launches = [], items = [];
@@ -6162,7 +6244,8 @@ vec3 crowdPose(vec3 v, float dir) {
     };
     const playOf = c => { const a = bps[bps.length - 1]; return a.t + Math.max(0, c - a.c); };
     const berthFree = berths.map(() => 0), tugFree = tugs.map(() => 0);
-    let endAll = 0, delivered = 0;
+    let endAll = 0, delivered = 0, endJoin = 0;
+    const joins = [], joinS = drumJoinS(d);
     flights.forEach((f, n) => {
       const L = launches[n], cEnd = calOf(endAll);
       if (n > 0 && f.tArr - cEnd > 900) {             // nothing happening: jump the calendar ahead
@@ -6189,6 +6272,10 @@ vec3 crowdPose(vec3 v, float dir) {
         j.from = B.bay.clone(); j.approach = approach;
         j.home = B.tugHome[tk];
         it.placedAt = j.tPlaced;
+        j.tJoined = j.tPlaced + joinS(it.type);          // the crawler robots pin, bolt and test behind the tug
+        it.joinedAt = j.tJoined;
+        endJoin = Math.max(endJoin, j.tJoined);
+        joins.push(j);
         tug.jobs.push(j);
         tugFree[ti] = j.tFree;
         lastLeave = Math.max(lastLeave, j.tLeave);
@@ -6227,8 +6314,12 @@ vec3 crowdPose(vec3 v, float dir) {
       }
       delivered += S.cargo * 1000;
     }
-    const clock = tShield1;
-    const tPress = clock, tSpin = clock + PRESSURISE, tPlant = tSpin + DSPINUP, total = tPlant + PLANT;
+    // spun up before the air goes in (the shell model: pressurised first, the floor's ends are overloaded): the
+    // water is in its bladders already (held in place by them, unspun), then spin-up, a whole-hull leak test at a
+    // tenth of cabin pressure, then the air; the last seams' joining and tests finish before spin-up
+    const clock = Math.max(tShield1, endJoin);
+    const tSpin = clock, tLeak = tSpin + DSPINUP, tPress = tLeak + LEAKTEST, tPlant = tPress + PRESSURISE, total = tPlant + PLANT;
+    const waterFill = t => S && S.launches ? clamp01((t - tShield0) / (tShield1 - tShield0)) : clamp01((t - tSpin) / DSPINUP);
     const placed = {};
     for (const type of built.order) placed[type] = items.filter(it => it.type === type).map(it => it.placedAt).sort((a, b) => a - b);
     const nTree = built.parts.tree.place.length;      // planted evenly through the planting days
@@ -6237,7 +6328,8 @@ vec3 crowdPose(vec3 v, float dir) {
     const tugProp = items.filter(it => isFinite(it.placedAt)).map(it => [it.placedAt, budget.perItem.get(it.type + ':' + it.i) || 0]).sort((a, b) => a[0] - b[0]);
     for (let k = 1; k < tugProp.length; k++) tugProp[k][1] += tugProp[k - 1][1];
     const reboostKg = ships.reduce((s, sh) => s + (sh.reboost ? sh.reboost.kg : 0), 0);
-    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tPlant, total, placed, costEv: [], budget, tugProp, reboostKg,
+    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tLeak, tPlant, total, placed, costEv: [], budget, tugProp, reboostKg,
+      waterFill, tShieldEnd: tShield1, joins, endJoin,
       shield: S && S.launches ? { t0: tShield0, t1: tShield1, n: S.launches, per: shieldPer, cargo: S.cargo, water: S.water } : null };
   }
   function setupDrumBuild() {
@@ -6247,6 +6339,7 @@ vec3 crowdPose(vec3 v, float dir) {
       built.ships = [...Array(DSHIPS).keys()].map(() => { const S1 = buildMergedShip(); root.add(S1.ship); return S1; });
       built.tugs = [...Array(DSHIPS * DTUGS_PER).keys()].map(() => { const T = buildSimpleTug(); root.add(T.g); return T; });
       built.carried = built.tugs.map(() => { const m = new THREE.Mesh(built.parts.floor.geo, built.parts.floor.mat); m.matrixAutoUpdate = false; m.visible = false; root.add(m); return m; });
+      built.seamFx = built.tugs.map(() => { const fx = makeSeamFx(); root.add(fx.g); return fx; });
       built.group.add(root);
       built.buildRoot = root;
     }
@@ -6275,13 +6368,13 @@ vec3 crowdPose(vec3 v, float dir) {
     // the water shield (shown, not yet counted as launches): the tanks come with the hull panels; the vault's
     // second skin follows a little behind the first; the water is pumped in while the air goes in (see
     // waterFrame), and the solar panels are hung on the rim in those hours too
-    { const v = built.parts.vault, nV = v.place.length, outer = t >= tl.tPress ? nV : Math.max(0, counts.vault - Math.round(nV * 0.06));
+    { const v = built.parts.vault, nV = v.place.length, outer = t >= tl.tShieldEnd ? nV : Math.max(0, counts.vault - Math.round(nV * 0.06));
       v.meshes[2].count = outer;
-      const so = built.parts.solar; so.meshes.forEach(im => { im.count = Math.round(so.place.length * clamp01((t - tl.tPress) / PRESSURISE)); }); }
+      const so = built.parts.solar; so.meshes.forEach(im => { im.count = Math.round(so.place.length * tl.waterFill(t)); }); }   // the collar comes with the shield cargo
     built.person.visible = t >= tl.tPress;
     built.parts.soil.mat.userData.uGreen.value = clamp01((t - tl.tPlant) / (PLANT * 0.9));     // lawns sown with the trees
     { const w = DR.spin_rpm * 2 * P / 60, u = (t - tl.tSpin) / DSPINUP;
-      ringSpin.rotation.z = spinAngle = t < tl.tSpin ? 0 : u < 1 ? w * DSPINUP * u * u / 2 : w * DSPINUP / 2 + w * (t - tl.tPlant); }
+      ringSpin.rotation.z = spinAngle = t < tl.tSpin ? 0 : u < 1 ? w * DSPINUP * u * u / 2 : w * DSPINUP / 2 + w * (t - tl.tSpin - DSPINUP); }
     // Starships: each arrives alone from its own launch window
     built.ships.forEach(S1 => { S1.ship.visible = false; });
     let shipsActive = 0, shipLabel = '', shipProp = null, newest = null;
@@ -6309,8 +6402,23 @@ vec3 crowdPose(vec3 v, float dir) {
     // tugs and the parts they carry
     let busy = 0;
     const blink = (performance.now() % 1500) < 250;
+    let joining = 0;
+    for (const j of tl.joins) if (t >= j.tPlaced && t < j.tJoined) joining++;
     tl.tugs.forEach((tug, k) => {
-      const T = built.tugs[k], C = built.carried[k];
+      const T = built.tugs[k], C = built.carried[k], FX = built.seamFx[k];
+      FX.g.visible = false;
+      { // the newest part this tug clamped, still being joined: crawler along the seam, then its leak test
+        const js = tug.jobs;
+        let lo = 0, hi = js.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (js[m].tPlaced <= t) lo = m + 1; else hi = m; }
+        const jj = lo ? js[lo - 1] : null;
+        if (jj && t < jj.tJoined && SEAM_TYPES.has(jj.it.type)) {
+          const [A, B] = seamEnds(jj.it, built.parts[jj.it.type]), span = jj.tJoined - jj.tPlaced;
+          const test = jj.it.type === 'floor' || jj.it.type === 'window' ? JOINTS.catalogue.hull_leak.time_s.panel : jj.it.type === 'vault' ? 1200 : 0;
+          const u = (t - jj.tPlaced) / Math.max(1, span - test);
+          seamFxAt(FX, A, B, clamp01(u), u >= 1);
+        }
+      }
       T.nav.forEach(n2 => { n2.visible = blink; });
       C.visible = false;
       const jobs = tug.jobs;
@@ -6361,14 +6469,18 @@ vec3 crowdPose(vec3 v, float dir) {
     if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, ${fmt(d.g, 2)} g at ${DR.spin_rpm} rpm`;
     else if (inShield) phase = `the 5 m water-equivalent shield: ${fmt(SHd.water / 1e6, 2)} Mt of water for the vault cells and the floor tanks, the sized hull's extra carbon and cables, the solar collar, batteries and a year of spare panes, ${fmt(SHd.cargo / 1e6, 2)} Mt in all; about ${fmt(86400 / SHd.per, 1)} launches a day, ${fmt(SHd.n * SHd.per / 86400 / 365.25, 1)} years`;
     else if (t >= tl.tPlant) phase = `planting trees and sowing lawns ${counts.tree}/${N('tree')}`;
-    else if (t >= tl.tSpin) phase = `spinning up to ${DR.spin_rpm} rpm`;
-    else if (t >= tl.tPress) phase = `pressurising the vaults to ${DR.atmosphere_kpa} kPa, filling the water shield, hanging the solar panels`;
+    else if (t >= tl.tPress) phase = `letting the air in to ${DR.atmosphere_kpa} kPa (spun up first, so the floor's ends stay in tension)`;
+    else if (t >= tl.tLeak) phase = `whole-hull leak test at a tenth of cabin pressure, 24 h`;
+    else if (t >= tl.tSpin) phase = `spinning up to ${DR.spin_rpm} rpm with no air yet (the vault hangs on its hoop cables, the water is in its bladders)`;
     else {
       const LBL = { hub: 'hub', spoke: 'lift shafts', berth: 'catch berths under the rim', floor: 'floor panels', window: 'glass floor', paving: 'paving and terrain fill',
         soil: 'growing medium, laid dry', water: 'pond liners', mound: 'hills', wall: 'retaining walls', step: 'steps', ramp: 'ramps',
         hall: 'centres and utility halls', house: 'houses', vault: 'glass vault panels' };
       const ty = built.order.find(k => counts[k] < N(k));
-      phase = ty ? `${LBL[ty] || ty} ${counts[ty]}/${N(ty)}` : built.parts.hub ? 'tree crates into the hub' : 'tree crates in through the floor hatches';
+      phase = ty ? `${LBL[ty] || ty} ${counts[ty]}/${N(ty)}` : joining ? 'the last seams being pinned, bolted and leak-tested'
+        : built.parts.hub ? 'tree crates into the hub' : 'tree crates in through the floor hatches';
+      if (ty === 'floor' || ty === 'window') phase += ' (clamped by the tug, then pinned through fibre loops, bolted across and leak-tested under a hood by crawler robots)';
+      else if (ty === 'vault') phase += ' (set on gaskets and clamp plates, the water bladder fitted and pressure-tested)';
     }
     const hold = tl.holds.find(h => t >= h.t0 && t < h.t1);
     const c = tl.cal(t);
@@ -6376,11 +6488,11 @@ vec3 crowdPose(vec3 v, float dir) {
     for (const f of tl.flights) if (f.tL <= c) launched++;
     const head = inShield ? `Shield launch ${fmt(Math.min(SHd.n, Math.floor(SHd.n * (t - SHd.t0) / (SHd.t1 - SHd.t0)) + 1), 0)} of ${fmt(SHd.n, 0)} (after ${fmt(tl.flights.length, 0)} for the parts)`
       : hold ? `Waiting ${fmtH(hold.days * 86400 * (hold.t1 - t) / (hold.t1 - hold.t0))} · ${launchLine(hold.f, hold.n, c)}`
-      : t < tl.tPress ? `Launch ${launched} of ${tl.flights.length} · ${shipsActive} Starship${shipsActive === 1 ? '' : 's'} at the drum · ${busy} of ${tl.tugs.length} tugs working` : 'Gravity drum';
+      : t < tl.tSpin ? `Launch ${launched} of ${tl.flights.length} · ${shipsActive} Starship${shipsActive === 1 ? '' : 's'} at the drum · ${busy} of ${tl.tugs.length} tugs working · ${joining} seam${joining === 1 ? '' : 's'} being pinned, bolted or leak-tested` : 'Gravity drum';
     if (inShield) { /* bulk cargo: no single ship to follow */ }
-    else if (shipLabel && !hold && t < tl.tPress) phase = `${shipLabel}; ${phase}`;
-    else if (!hold && t < tl.tPress && tl.ships.some(sh => sh.crates && t >= sh.tOpen && t < sh.tClose)) phase = `unloading tree crates into the hub airlock; ${phase}`;
-    else if (!hold && t < tl.tPress) { const tk = tl.ships.find(sh => sh.tanker && t >= sh.tOpen && t < sh.tClose);
+    else if (shipLabel && !hold && t < tl.tSpin) phase = `${shipLabel}; ${phase}`;
+    else if (!hold && t < tl.tSpin && tl.ships.some(sh => sh.crates && t >= sh.tOpen && t < sh.tClose)) phase = `unloading tree crates into the hub airlock; ${phase}`;
+    else if (!hold && t < tl.tSpin) { const tk = tl.ships.find(sh => sh.tanker && t >= sh.tOpen && t < sh.tClose);
       if (tk) phase = `${tk.tanker === 'berth trusses' ? 'mounting a berth truss on the end ring' : `pumping ${tk.tanker} into the tugs' and thrusters' tanks`}; ${phase}`; }
     else if (newest && !hold && t < newest.tDocked) phase += ` (${launchLine(newest.f, newest.n, tl.cal(newest.t0))})`;
     build.fuel = null;

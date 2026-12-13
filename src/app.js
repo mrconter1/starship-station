@@ -2422,7 +2422,7 @@ void main() {
       { label: 'growing medium and fill', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
         attrs: [{ name: 'aKind', size: 1, values: sp.T.soil.items.map(t => [t.type === 'allot' ? 1 : 0]) }],
         colors: [sp.T.soil.items.map((t, k) => vary(LAND[t.type], k, 0.6))] });
-    part('water', [unitBox], [aoG(glow(mat({ color: 0xffffff, roughness: 0.08, metalness: 0.1 })))], sp.T.water.items.map(t => tileM(t, 0.25)),
+    part('water', [unitBox], [aoG(pondMat())], sp.T.water.items.map(t => tileM(t, 0.25)),
       { label: 'pond liner and water', approach: up, radius: 1, center: new THREE.Vector3(0, 0.5, 0), shadow: () => false, lod: true,
         colors: [sp.T.water.items.map((t, k) => vary(LAND.water, k, 0.15))] });
     part('mound', [moundGeo], [aoG(groundMat(true))], sp.T.mound.items.map(m => scaled(at(m.x, m.z0w, m.z, m.base - 0.3), m.r, m.h + 0.3, m.r)),
@@ -2623,6 +2623,8 @@ void main() {
     holder.add(person);
     spin.add(holder);
     const built = Object.assign(built0, { group, spin, drum: d, parts, order: sp.order, person: holder });
+    built.fountains = fountainsFor(built);
+    built.crowd = crowdBuild(built);
     built.lod = buildLod(built, n, spin, floorFrame, DECK);
     return built;
   }
@@ -3041,9 +3043,19 @@ void main() {
       else add(mesh(strip(pth.x0, pth.x1, x => 2 + pth.wiggle * Math.sin(x / 13) + 0.5 * pth.wiggle * Math.sin(x / 5.3), 1.6, 0.03, 120), dirtMat, false), 'town', 'range');
     }
     // ponds and fish ponds: still water, level, in a hollow
-    { const items = C6.water.map(w => { const zn = Math.max(Math.abs(w.z) - w.dd / 2, 0) * Math.sign(w.z), lvl = t6Floor(zn) + 0.05;
-        return { x: w.x, m4: t6Box(w.x, w.z, lvl - 0.6, w.w, 0.6, w.dd), col: C(w.kind === 'pond' ? 0x2c5266 : 0x3a5a52) }; });
-      inst(unitBox(), mat({ color: 0xffffff, roughness: 0.06, metalness: 0.1 }), items, { cast: false }); }
+    // (the floor rises across a pond's planned area, 1.4 to 3.4 m at the glass side, and still water is
+    // level: each pond is dug into the slope, its water 0.45 m above the floor on its lower side behind a
+    // stone kerb, meeting the rising bank where the floor reaches that height; the rest is a grass bank)
+    { const geom = w => { const sg = Math.sign(w.z) || 1, zl = Math.max(Math.abs(w.z) - w.dd / 2, 0), lvl = t6Floor(zl) + 0.45;
+        const zh = Math.min(Math.abs(w.z) + w.dd / 2, Math.sqrt(Math.max(0, T6A * T6A - (T6A - lvl) ** 2)));
+        return { sg, zl, zh, lvl, zc: sg * (zl + zh) / 2, dz: zh - zl }; };
+      const rims = [], items = C6.water.map(w => { const g = geom(w), lo = t6Floor(g.zl) - 0.4;
+        for (const [dx, zz, ww, dd] of [[0, g.sg * (g.zl - 0.2), w.w + 0.8, 0.4], [-w.w / 2 - 0.2, g.zc, 0.4, g.dz], [w.w / 2 + 0.2, g.zc, 0.4, g.dz]])
+          rims.push({ x: w.x + dx, m4: t6Box(w.x + dx, zz, lo, ww, g.lvl + 0.12 - lo, dd), col: C(0xbdb6a8) });
+        return { x: w.x, m4: t6Box(w.x, g.zc + g.sg * 0.3, lo, w.w, g.lvl - lo, g.dz + 0.6), col: C(w.kind === 'pond' ? 0x2c5266 : 0x3a5a52) }; });
+      inst(unitBox(), pondMat(), items, { cast: false });
+      inst(unitBox(), glow(mat({ color: 0xffffff, roughness: 0.9 })), rims);
+      built.pondAt = w => { const g = geom(w); return [g.zc, g.lvl]; }; }
 
     // ---- buildings of the valley
     const walls = [], flat = [], gable = [], shed = [], glassB = [], glassRoof = [], tanks = [], pads = [], tables = [], crops = [], awnings = [];
@@ -3080,7 +3092,7 @@ void main() {
       } else if (b.kind === 'cafe tables') {
         for (let i = 0; i < Math.max(1, Math.floor(b.w / 3)); i++) for (let j = 0; j < Math.max(1, Math.floor(b.dd / 3)); j++) {
           const x = b.x - b.w / 2 + 1.5 + i * 3, z = b.z - b.dd / 2 + 1.5 + j * 3;
-          tables.push({ x, m4: t6Frame(x, z, t6Floor(z)), col: C([0xd0413a, 0xf2efe6, 0x2f6e8c, 0xe6b422][(i + j + k) % 4]) });
+          tables.push({ x, z, m4: t6Frame(x, z, t6Floor(z)), col: C([0xd0413a, 0xf2efe6, 0x2f6e8c, 0xe6b422][(i + j + k) % 4]) });
         }
       } else {                                         // play area, sports field: surfaces
         pads.push({ x: b.x, m4: t6Box(b.x, b.z, b.base - 0.25, b.w, 0.3, b.dd), col: C(b.kind === 'sports field' ? 0x3f8a3a : 0xb5523b) });
@@ -3090,7 +3102,8 @@ void main() {
     // ---- the terraces up the anti-sunward wall: four levels of two storeys, each on a fill with a
     // retaining wall, a garden terrace on the roof in front of the level above; greenhouses above the
     // food districts, orchards above the forests
-    const gardens = [], bushes = [], orchard = [], balcony = [], rails = [];
+    const gardens = [], bushes = [], orchard = [], balcony = [], rails = [], t6Gardens = [];
+    built.t6Gardens = t6Gardens;
     const LV = C6.terrace_levels;
     // Each district's terraces have their own look: a palette of render colours, a cladding, a window
     // rhythm; along a level the blocks come in lengths of 8 to 16 m, some one storey with a bigger roof
@@ -3127,6 +3140,7 @@ void main() {
             walls.push({ x: x - sl / 2 + 1.2, m4: t6Box(x - sl / 2 + 1.2, zf - 0.6 - sp * 0.35, top + sp * 1.0, 1.6, 1.0, 0.4), col: vary(0xcac4b8, ki + sp, 0.2), aWin: [0, 3, 0, -1], aPick: [3] });
         }
         const gz = kind === 'full' || kind === 'greenhouse' ? gz0 : zb;
+        if (zf - gz > 2.4 && kind !== 'greenhouse' && t.use !== 'orchard') t6Gardens.push({ x0: x - sl / 2, x1: x + sl / 2, z0: gz + 0.7, z1: zf - 1.2, h: top + 0.35 });   // people on the roof gardens
         if (zf - gz > 1) {
           gardens.push({ x, m4: t6Box(x, (gz + zf) / 2, top, sl + 0.02, 0.35, zf - gz), col: vary(t.use === 'orchard' ? 0x5c7f38 : 0x64913f, ki, 0.5) });
           for (let j = 0; j < Math.round(sl / 2.6); j++) {
@@ -3251,6 +3265,9 @@ void main() {
     holder.add(person);
     spin.add(holder);
     built.person = holder;
+    built.t6Tables = tables.map(t => ({ x: t.x, z: t.z }));
+    built.fountains = fountainsFor(built);
+    built.crowd = crowdBuild(built);
     return built;
   }
   // indexed geometries merged into one (position, normal, uv, colour if all have it)
@@ -3294,6 +3311,364 @@ void main() {
     const d = C6.districts.find(dd => dd.kind === 'street') || C6.districts[0], pz = (C6.paths.find(p => p.kind === 'promenade') || { z: 6 }).z;
     for (let x = d.x0 + 12; x < d.x1; x += 1) if (!t6Blocked(x, pz)) return [x, pz];
     return [d.x0 + 12, pz];
+  }
+
+
+  // ---------- life in the towns: residents walking, standing and sitting; ponds that move ----------
+  // People are one instanced mesh per town: a low figure (about 600 triangles) whose legs and arms
+  // swing in the vertex shader, so a walk costs nothing on the CPU but the figure's place. They live
+  // round the walker only (a window of 220 m each way along the ring), at the density the town's
+  // population gives: about a quarter of the residents outdoors, more of them where the plan puts
+  // paths, squares and centres, children in the parks and play areas, some on benches and at cafe
+  // tables, on design 6 also on the terraces' roof gardens. Walkers keep to free ground (the same
+  // grid that stops the visitor), prefer paths and squares, step round each other and the visitor,
+  // and climb only what a person climbs. Design 6 has night in the eclipse season: then most are
+  // indoors. Spin gravity is in the floor they stand on (0.75 g); at 1.4 m/s Coriolis is a few
+  // per cent of a step's sideways sway and is not drawn.
+  const crowdU = { value: 0 };                   // seconds, real time
+  const CROWD_WIN = 220, CROWD_SHOW = 200, CROWD_MAX = 170;
+  function personGeo() {
+    const parts = [], add = (g, part, m) => { const ng = g.index ? g.toNonIndexed() : g; parts.push([ng, part, m]); };
+    const cap = (r, len, x, y, z, part, m, sx = 1, sz = 1) => add(new THREE.CapsuleGeometry(r, len, 2, 6).scale(sx, 1, sz).translate(x, y, z), part, m);
+    // feet at y = 0, 1.75 m tall; hip at 0.92, knee 0.50, shoulder 1.42; it faces +z
+    cap(0.17, 0.34, 0, 1.19, 0, 0, 1, 1.15, 0.7);                                   // torso (shirt)
+    cap(0.15, 0.10, 0, 0.95, 0, 0, 2, 1.15, 0.78);                                  // hips (trousers)
+    add(new THREE.SphereGeometry(0.105, 9, 7).scale(0.9, 1.1, 1).translate(0, 1.62, 0.01), 0, 0);      // head
+    add(new THREE.SphereGeometry(0.112, 9, 5, 0, 2 * P, 0, P * 0.55).scale(0.92, 1.1, 1.02).translate(0, 1.635, 0), 0, 3);   // hair
+    add(new THREE.CylinderGeometry(0.05, 0.055, 0.1, 6).translate(0, 1.5, 0.01), 0, 0);                // neck
+    for (const sx of [-1, 1]) {
+      const L = sx < 0 ? 0 : 1;
+      cap(0.074, 0.30, sx * 0.095, 0.71, 0, 1 + L, 2);                              // thigh
+      cap(0.058, 0.34, sx * 0.095, 0.29, 0, 3 + L, 2);                              // shin
+      add(new THREE.BoxGeometry(0.1, 0.07, 0.25).translate(sx * 0.095, 0.035, 0.045), 3 + L, 4);       // shoe
+      cap(0.048, 0.46, sx * 0.235, 1.16, 0, 5 + L, 1);                              // arm (sleeve)
+      add(new THREE.SphereGeometry(0.043, 6, 5).scale(0.7, 1.2, 1).translate(sx * 0.24, 0.87, 0.01), 5 + L, 0);   // hand
+    }
+    add(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 10).translate(0, 0.44, -0.05), 7, 5);        // a cafe stool (only when sitting at a table)
+    add(new THREE.CylinderGeometry(0.03, 0.04, 0.42, 5).translate(0, 0.21, -0.05), 7, 5);
+    const out = new THREE.BufferGeometry(), n = parts.reduce((s, [g]) => s + g.attributes.position.count, 0);
+    const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), pa = new Float32Array(n), ma = new Float32Array(n);
+    let o = 0;
+    for (const [g, part, m] of parts) {
+      const c = g.attributes.position.count;
+      pos.set(g.attributes.position.array, o * 3); nrm.set(g.attributes.normal.array, o * 3);
+      pa.fill(part, o, o + c); ma.fill(m, o, o + c); o += c;
+    }
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    out.setAttribute('aPart', new THREE.BufferAttribute(pa, 1)); out.setAttribute('aMat', new THREE.BufferAttribute(ma, 1));
+    return out;
+  }
+  // the pose, in the figure's own frame: walking swings legs and arms (the knee bends as the leg
+  // comes forward), standing sways a little, sitting folds the thighs forward onto a seat 0.45 m high
+  const CROWD_GLSL = `
+attribute float aPart; attribute float aMat;
+uniform float uCrowdT; uniform highp sampler2D uCrowdTex;
+mat4 crM; vec4 aAnim; vec3 aShirt, aPants, aSkin;
+void crowdFetch() {                                  // this person's place, pose and colours: one row of the crowd's texture
+  int id = gl_InstanceID;
+  crM = mat4(texelFetch(uCrowdTex, ivec2(0, id), 0), texelFetch(uCrowdTex, ivec2(1, id), 0), texelFetch(uCrowdTex, ivec2(2, id), 0), texelFetch(uCrowdTex, ivec2(3, id), 0));
+  aAnim = texelFetch(uCrowdTex, ivec2(4, id), 0);
+  aShirt = texelFetch(uCrowdTex, ivec2(5, id), 0).rgb; aPants = texelFetch(uCrowdTex, ivec2(6, id), 0).rgb; aSkin = texelFetch(uCrowdTex, ivec2(7, id), 0).rgb;
+}
+vec3 crRotX(vec3 v, vec3 piv, float a, float dir) { vec3 q = v - piv * (1.0 - dir); float c = cos(a), s = sin(a);
+  return vec3(q.x, q.y * c - q.z * s, q.y * s + q.z * c) + piv * (1.0 - dir); }
+vec3 crowdPose(vec3 v, float dir) {
+  int part = int(aPart + 0.5);
+  float pose = aAnim.z, ph = 6.2832 * (uCrowdT * aAnim.y + aAnim.x);
+  float left = (part == 1 || part == 3 || part == 5) ? 1.0 : -1.0;
+  if (part == 7) return (pose > 1.5 && aAnim.w > 0.5) ? v : vec3(0.0);
+  if (pose < 0.5) {                                   // walking
+    float sw = 0.42 * sin(ph) * left;
+    if (part == 3 || part == 4) v = crRotX(v, vec3(0.0, 0.50, 0.0), 0.75 * max(0.0, sin(ph * 1.0 + (left > 0.0 ? 0.0 : 3.1416) + 1.4)), dir);
+    if (part >= 1 && part <= 4) v = crRotX(v, vec3(0.0, 0.92, 0.0), sw, dir);
+    if (part == 5 || part == 6) v = crRotX(v, vec3(0.0, 1.42, 0.0), -0.55 * sw, dir);
+    if (dir < 0.5) v.y += 0.028 * abs(cos(ph));
+  } else if (pose < 1.5) {                           // standing
+    if (part == 5 || part == 6) v = crRotX(v, vec3(0.0, 1.42, 0.0), 0.06 * sin(uCrowdT * 0.7 + aAnim.x * 6.0), dir);
+  } else {                                           // sitting
+    if (part == 1 || part == 2) v = crRotX(v, vec3(0.0, 0.92, 0.0), -1.5708, dir);
+    if ((part == 3 || part == 4) && dir < 0.5) v += vec3(0.0, 0.42, 0.42);
+    if (part == 5 || part == 6) v = crRotX(v, vec3(0.0, 1.42, 0.0), -0.5, dir);
+    if (dir < 0.5) v.y -= 0.47;
+  }
+  return v;
+}`;
+  function crowdShader(sh, withColour) {
+    sh.uniforms.uCrowdT = crowdU; sh.uniforms.uCrowdTex = crowdTexU;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + CROWD_GLSL + (withColour ? '\nvarying vec3 vCrowdCol;' : ''));
+    if (sh.vertexShader.includes('#include <beginnormal_vertex>'))
+      sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  crowdFetch(); objectNormal = mat3(crM) * crowdPose(objectNormal, 1.0);');
+    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  crowdFetch(); transformed = (crM * vec4(crowdPose(transformed, 0.0), 1.0)).xyz;` + (withColour ? `
+  int cm = int(aMat + 0.5);
+  vCrowdCol = cm == 0 ? aSkin : cm == 1 ? aShirt : cm == 2 ? aPants : cm == 3 ? aSkin * vec3(0.32, 0.25, 0.2) : cm == 4 ? vec3(0.09) : vec3(0.36, 0.27, 0.19);` : ''));
+    if (withColour) sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCrowdCol;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= vCrowdCol;');
+  }
+  // Where everyone is, how they move and their colours go to the graphics card each frame as one small
+  // float texture (8 texels a person), read in the vertex shader. Updating instanced vertex buffers
+  // every frame instead cost about 6 ms a frame on this driver (ANGLE on Direct3D 11), even with
+  // three copies used in turn.
+  const crowdTexU = { value: null }, crowdMatCache = {};
+  const CROWD_ID = new THREE.Matrix4();
+  function crowdMesh(parent) {
+    const geo = personGeo();
+    const m = crowdMatCache.m || (crowdMatCache.m = mat({ color: 0xffffff, roughness: 0.82, metalness: 0 }));
+    if (crowdMatCache.done) return crowdInst(parent, geo, m, crowdMatCache.dm);
+    m.onBeforeCompile = sh => crowdShader(sh, true);
+    m.customProgramCacheKey = () => 'crowd';
+    glow(m);
+    const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    dm.onBeforeCompile = sh => crowdShader(sh, false); dm.customProgramCacheKey = () => 'crowd-depth';
+    crowdMatCache.dm = dm; crowdMatCache.done = true;
+    return crowdInst(parent, geo, m, dm);
+  }
+  function crowdInst(parent, geo, m, dm) {
+    const im = new THREE.InstancedMesh(geo, m, CROWD_MAX);
+    for (let i = 0; i < CROWD_MAX; i++) im.setMatrixAt(i, CROWD_ID);   // the real place is in the texture
+    im.customDepthMaterial = dm;
+    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    im.count = 1;                                // drawn from the start (one person at scale 0), so the walk's warm-up compiles it
+    parent.add(im);
+    return im;
+  }
+  const SHIRTS = [0x2f5d8a, 0xb23a3a, 0xe0d6c2, 0x3f6e46, 0xd9a43a, 0x6b4f8a, 0x1f2a36, 0xe8e8e8, 0xc65f86, 0x4a8fb0, 0x8a5a3c, 0x93a67a];
+  const PANTS = [0x2b3442, 0x3a3a3a, 0x5a4a3a, 0x203050, 0x6b6b60, 0xc8bba0, 0x4a2f2a, 0x1c1c22];
+  const SKINS = [0xf1c9a5, 0xe0ac86, 0xc68c64, 0x9c6a48, 0x6e4a32, 0xf5d6be, 0xd5a07a];
+  function crowdLook(k, child) {
+    const r = seeded(k * 9301 + 49297);
+    return { shirt: new THREE.Color(SHIRTS[Math.floor(r() * SHIRTS.length)]).offsetHSL(0, 0, (r() - 0.5) * 0.08),
+      pants: new THREE.Color(PANTS[Math.floor(r() * PANTS.length)]), skin: new THREE.Color(SKINS[Math.floor(r() * SKINS.length)]),
+      scale: child ? 0.55 + r() * 0.15 : 0.9 + r() * 0.13, phase: r(), rate: child ? 2.3 : 1.75 + r() * 0.25 };
+  }
+  // one town's crowd: the kit for its geometry (drum or torus), the residents, the mesh
+  function crowdKit(built) {
+    if (design.torus) {
+      const pz = (C6.paths.find(q => q.kind === 'promenade') || { z: 6 }).z, woods = C6.paths.filter(q => q.kind !== 'promenade');
+      const plays = C6.buildings.filter(b => b.kind === 'play area' || b.kind === 'sports field');
+      return { L: T6L, torus: true, pop: C6.population.total,
+        blocked: (x, z) => t6Blocked(x, z), ground: (x, z) => t6Floor(z),
+        weight: (x, z) => { if (Math.abs(z - pz) < 2.6) return 3; for (const w of woods) if (x > w.x0 && x < w.x1 && Math.abs(z - (2 + w.wiggle * Math.sin(x / 13) + 0.5 * w.wiggle * Math.sin(x / 5.3))) < 1.2) return 3;
+          const d = C6.districts.find(dd => x >= dd.x0 && x < dd.x1); return d && (d.kind === 'street' || d.kind === 'mall' || d.kind === 'towers') ? 2 : 1; },
+        zRange: [C6.terrace_levels[0].z_front + 0.6, G6.valley_half_width_m - 1.2],
+        frame: (a, m4) => t6Frame(a.x, a.z, a.h),
+        kids: () => { const b = plays[Math.floor(Math.random() * plays.length)]; return b ? [b.x + (Math.random() - 0.5) * b.w * 0.8, b.z + (Math.random() - 0.5) * b.dd * 0.8] : null; },
+        seats: (built.t6Tables || []).flatMap(t => [[t.x, t.z + 0.72, P, true], [t.x, t.z - 0.72, 0, true], [t.x + 0.72, t.z, -P / 2, true]].map(([x, z, yaw, stool]) =>
+          ({ x, z, yaw, stool, m4: t6Frame(x, z, t6Floor(z)).multiply(new THREE.Matrix4().makeRotationY(yaw)) }))),
+        gardens: built.t6Gardens || [] };
+    }
+    const d = built.drum, R = d.R, DECK = R - 0.08, n = d.n, z0 = s => -d.len / 2 + s * DR.section_length_m;
+    const W = { path: 3, plaza: 3, centre: 2.2, lawn: 1.4, park: 1.2, housing: 0.5, allot: 0.4 };
+    const benches = [];
+    for (const it of (drumSpecs(n).T.furniture || { items: [] }).items) if (it.kind === 'bench')
+      for (const ox of [-0.45, 0.45]) benches.push({ x: wrapX(it.x + Math.cos(it.rot || 0) * ox), z: it.z, sec: it.sec, yaw: it.rot || 0, stool: false,
+        m4: lifeFrame(R, it.x / R, it.z0w + it.z, DECK).multiply(new THREE.Matrix4().makeTranslation(0, it.base, 0)).multiply(new THREE.Matrix4().makeRotationY(it.rot || 0))
+          .multiply(new THREE.Matrix4().makeTranslation(ox, 0, 0.06)) });
+    return { L: CITY_L, torus: false, pop: CT.population * n, n,
+      blocked: (x, z, sec) => walkBlocked(x, z, sec), ground: (x, z, sec) => walkGround(x, z, sec),
+      weight: (x, z, sec) => { if (z < 0 || z > CITY_W) return 0.5; const C = cityLayout(sec); return W[CITY_TYPES[C.grid[C.cellAt(wrapX(x), z)]]] || 0.2; },
+      park: (x, z, sec) => { if (z < 0 || z > CITY_W) return false; const C = cityLayout(sec); const t = CITY_TYPES[C.grid[C.cellAt(wrapX(x), z)]]; return t === 'park' || t === 'lawn'; },
+      zRange: [1.2, CITY_W - 1.2],
+      frame: a => lifeFrame(R, a.x / R, z0(a.sec) + a.z, DECK - a.h),
+      seats: benches, gardens: [] };
+  }
+  function lifeFrame(R, ang, zw, r) {
+    const c = Math.cos(ang), s = Math.sin(ang);
+    return new THREE.Matrix4().makeBasis(_t6x.set(-s, c, 0), _t6y.set(-c, -s, 0), _t6z).setPosition(c * r, s * r, zw);
+  }
+  const wrapD = (dx, L) => ((dx % L) + 1.5 * L) % L - L / 2;     // shortest signed distance round the ring
+  function crowdSpawn(cr, a, edge) {
+    const K = cr.kit, wx = walk.x;
+    for (let tries = 0; tries < 40; tries++) {
+      const off = edge ? (Math.random() < 0.5 ? -1 : 1) * (0.72 + 0.26 * Math.random()) * CROWD_WIN : (Math.random() * 2 - 1) * CROWD_WIN;
+      let x = ((wx + off) % K.L + K.L) % K.L, z, sec = K.torus ? 0 : Math.floor(Math.random() * K.n);
+      if (a.child && K.kids) { const p = K.kids(); if (!p) continue; [x, z] = p; if (Math.abs(wrapD(x - wx, K.L)) > CROWD_WIN) continue; }
+      else z = K.zRange[0] + Math.random() * (K.zRange[1] - K.zRange[0]);
+      if (K.blocked(x, z, sec)) continue;
+      if (a.child && !K.torus && !K.park(x, z, sec)) continue;
+      if (Math.random() * 3 > K.weight(x, z, sec)) continue;      // more people where paths and squares are
+      Object.assign(a, { x, z, sec, h: K.ground(x, z, sec), yaw: Math.random() * 2 * P, v: 0, turnAt: 0, seat: null, garden: null });
+      return true;
+    }
+    return false;
+  }
+  function crowdBuild(built) {
+    const kit = crowdKit(built), im = crowdMesh(built.spin);
+    const data = new Float32Array(8 * 4 * CROWD_MAX), tex = new THREE.DataTexture(data, 8, CROWD_MAX, THREE.RGBAFormat, THREE.FloatType);
+    tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
+    crowdTexU.value = tex;
+    const cr = { kit, mesh: im, data, tex, agents: [], seatsTaken: new Set(), t: 0 };
+    const perM = kit.pop * 0.25 / kit.L, n = Math.min(CROWD_MAX, Math.round(perM * 2 * CROWD_WIN));
+    for (let k = 0; k < n; k++) {
+      const r = (k * 0.6180339) % 1, child = r < 0.12;
+      const a = { k, child, look: crowdLook(k, child), mode: child ? 'walk' : r < 0.62 ? 'walk' : r < 0.8 ? 'stand' : r < 0.92 ? 'sit' : 'garden', hidden: true };
+      if (a.mode === 'garden' && !kit.gardens.length) a.mode = 'stand';
+      cr.agents.push(a);
+    }
+    cr.placed = false;                           // placed round the walker on the first walking frame
+    return cr;
+  }
+  function crowdPlace(cr, a, edge) {
+    const K = cr.kit;
+    if (a.seat) cr.seatsTaken.delete(a.seat);
+    a.seat = null; a.garden = null; a.hidden = false;
+    if (a.mode === 'sit') {
+      const free = K.seats.filter(s => !cr.seatsTaken.has(s) && Math.abs(wrapD(s.x - walk.x, K.L)) < CROWD_WIN * (edge ? 1 : 0.95) && (!edge || Math.abs(wrapD(s.x - walk.x, K.L)) > CROWD_WIN * 0.6));
+      if (free.length) { const s = free[Math.floor(Math.random() * free.length)]; cr.seatsTaken.add(s); Object.assign(a, { seat: s, x: s.x, z: s.z, sec: s.sec || 0 }); return; }
+    }
+    if (a.mode === 'garden') {
+      const free = K.gardens.filter(g => Math.abs(wrapD((g.x0 + g.x1) / 2 - walk.x, K.L)) < CROWD_WIN);
+      if (free.length) { const g = free[Math.floor(Math.random() * free.length)];
+        Object.assign(a, { garden: g, x: g.x0 + 0.6 + Math.random() * (g.x1 - g.x0 - 1.2), z: g.z0 + Math.random() * (g.z1 - g.z0), sec: 0, h: g.h, yaw: Math.random() * 2 * P, v: 0 }); return; }
+    }
+    if (!crowdSpawn(cr, a, edge)) a.hidden = true;
+  }
+  const _cm = new THREE.Matrix4(), _cr = new THREE.Matrix4(), _cs = new THREE.Matrix4();
+  // one step of everyone near the walker, then their places into the mesh (only within 200 m)
+  function crowdFrame(built, dt, light) {
+    if (!built.crowd) built.crowd = crowdBuild(built);
+    const cr = built.crowd, K = cr.kit, A = cr.agents;
+    if (!cr.placed || cr.hidden || Math.abs(wrapD(walk.x - cr.lastX, K.L)) > 30) {   // first time, back after a while, or moved far: a fresh street
+      const t0 = performance.now(); A.forEach(a => crowdPlace(cr, a, false)); cr.placed = true; perf.crowdPlaceMs = Math.round(performance.now() - t0); }
+    cr.lastX = walk.x; cr.hidden = false;
+    const im = cr.mesh, D = cr.data;
+    im.visible = true; crowdTexU.value = cr.tex;
+    crowdU.value += dt;
+    const active = K.torus ? Math.round(A.length * (0.3 + 0.7 * light)) : A.length;    // design 6: most go indoors in the eclipse
+    const cells = new Map(), cellOf = (x, sec) => (sec || 0) * 4096 + (Math.floor(x / 2) % 4096 + 4096) % 4096;   // who is near whom: 2 m cells along the ring
+    for (let i = 0; i < Math.min(active, A.length); i++) { const b = A[i]; if (b.hidden || b.garden || b.seat) continue;
+      const k = cellOf(b.x, b.sec); (cells.get(k) || cells.set(k, []).get(k)).push(b); }
+    for (let i = 0; i < A.length; i++) {
+      const a = A[i];
+      a.off = i >= active;
+      if (a.off || a.hidden) { if (a.hidden && Math.random() < 0.02) crowdPlace(cr, a, true); continue; }
+      if (Math.abs(wrapD(a.x - walk.x, K.L)) > CROWD_WIN) { crowdPlace(cr, a, true); continue; }   // left the window: someone new at its far edge
+      if (a.seat || a.mode === 'stand') { if (a.mode === 'stand' && Math.random() < dt / 40) { a.mode = 'walk'; } continue; }
+      if (a.mode === 'walk' && !a.child && Math.random() < dt / 90) { a.mode = 'stand'; continue; }
+      const sp = a.child ? 1.6 : 1.25 + 0.25 * a.look.phase, g = a.garden;
+      if (g) {                                       // a stroll along a roof garden
+        a.v = 0.6; const nx = a.x + Math.cos(a.yaw) * a.v * dt;
+        if (Math.random() < dt / 8 || nx < g.x0 + 0.5 || nx > g.x1 - 0.5) a.yaw = nx < g.x0 + 0.5 ? 0 : nx > g.x1 - 0.5 ? P : Math.random() < 0.5 ? 0 : P;
+        else a.x = nx;
+        continue;
+      }
+      a.turnAt -= dt;
+      if (a.turnAt <= 0) {                           // look ahead: the freest, most path-like way, without turning back
+        let best = a.yaw, bs = -1e9;
+        for (let q = -3; q <= 3; q++) {
+          const yw = a.yaw + q * (a.child ? 0.5 : 0.32), cx = Math.cos(yw), cz = Math.sin(yw);
+          let s = Math.cos(yw - a.yaw) * 1.2 + Math.random() * 0.6;
+          for (const dd of [2, 5]) { const x = a.x + cx * dd, z = a.z + cz * dd;
+            if (K.blocked(x, z, a.sec)) { s -= dd === 2 ? 100 : 3; break; } s += K.weight(x, z, a.sec) * (dd === 2 ? 1 : 0.6); }
+          if (s > bs) { bs = s; best = yw; }
+        }
+        if (bs < -50) best = a.yaw + P * (0.6 + 0.8 * Math.random());     // boxed in: turn round
+        a.yaw = best; a.turnAt = 1.2 + Math.random() * 2.5;
+      }
+      // keep apart from the others and from the visitor
+      let px = 0, pz = 0;
+      const push = (ox, oz, r) => { const dx = wrapD(a.x - ox, K.L), dz = a.z - oz, d2 = dx * dx + dz * dz; if (d2 < r * r && d2 > 1e-6) { const d = Math.sqrt(d2), f = (r - d) / d; px += dx * f; pz += dz * f; } };
+      for (const dk of [-1, 0, 1]) for (const b of cells.get(cellOf(a.x + dk * 2, a.sec)) || []) if (b !== a) push(b.x, b.z, 0.75);
+      if ((walk.sec || 0) === (a.sec || 0)) push(walk.x, walk.z, 1.1);
+      a.v += (sp - a.v) * Math.min(1, dt * 1.5);
+      const dx = Math.cos(a.yaw) * a.v * dt + px * dt * 2, dz = Math.sin(a.yaw) * a.v * dt + pz * dt * 2;
+      const x1 = ((a.x + dx) % K.L + K.L) % K.L, z1 = a.z + dz;
+      const ahead = K.blocked(a.x + Math.cos(a.yaw) * 0.6, a.z + Math.sin(a.yaw) * 0.6, a.sec);
+      const g1 = ahead || K.blocked(x1, z1, a.sec) ? null : K.ground(x1, z1, a.sec);
+      if (g1 === null || Math.abs(g1 - a.h) > 0.36) { a.turnAt = 0; a.v *= 0.3; a.yaw += (Math.random() < 0.5 ? 1 : -1) * 0.9; continue; }
+      a.x = x1; a.z = z1; a.h = g1;
+      if (!K.torus) { if (a.z < 0 && a.sec > 0) { a.sec--; a.z += CITY_W; } else if (a.z > CITY_W && a.sec < K.n - 1) { a.sec++; a.z -= CITY_W; } }
+    }
+    // into the mesh: nearest first, those within 200 m of the eye
+    let c = 0;
+    for (const a of A) {
+      if (a.off || a.hidden || c >= CROWD_MAX) continue;
+      const dxw = wrapD(a.x - walk.x, K.L), dzw = K.torus ? a.z - walk.z : (a.sec - walk.sec) * CITY_W + a.z - walk.z;
+      if (dxw * dxw + dzw * dzw > CROWD_SHOW * CROWD_SHOW) continue;
+      if (a.seat) _cm.copy(a.seat.m4);
+      else { _cm.copy(K.frame(a)); _cm.multiply(_cr.makeRotationY(P / 2 - a.yaw)); }    // the figure faces +z; its heading is along x (yaw 0) or z
+      _cm.multiply(_cs.makeScale(a.look.scale, a.look.scale, a.look.scale));
+      const o = c * 32, L = a.look, pose = a.seat ? 2 : a.mode === 'stand' || a.v < 0.25 ? 1 : 0;
+      D.set(_cm.elements, o);
+      D[o + 16] = L.phase; D[o + 17] = L.rate * Math.max(0.6, a.v / 1.35); D[o + 18] = pose; D[o + 19] = a.seat && a.seat.stool ? 1 : 0;
+      D[o + 20] = L.shirt.r; D[o + 21] = L.shirt.g; D[o + 22] = L.shirt.b;
+      D[o + 24] = L.pants.r; D[o + 25] = L.pants.g; D[o + 26] = L.pants.b;
+      D[o + 28] = L.skin.r; D[o + 29] = L.skin.g; D[o + 30] = L.skin.b;
+      c++;
+    }
+    im.count = c;
+    cr.tex.needsUpdate = true;
+  }
+  function crowdHide(built) { if (built && built.crowd) { built.crowd.hidden = true; built.crowd.mesh.visible = false; } }
+
+  // Ponds: still water moves a little in the ventilation's breeze: small ripples bend the reflection
+  // of the sky and the town (the reflections' cube picture) and the sun's glint; deep and dark where
+  // you look straight down, a mirror at a low angle (Fresnel, from the standard material).
+  function pondMat() {
+    const m = mat({ color: 0xffffff, roughness: 0.04, metalness: 0 });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uRipT = crowdU;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRipW;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+#ifdef USE_INSTANCING
+  vRipW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+#else
+  vRipW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+#endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRipW;\nuniform float uRipT;')
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  {
+    vec3 g = vec3(0.0), p = vRipW;
+    vec3 k1 = vec3(0.83, 0.41, 0.38) * 2.3, k2 = vec3(-0.35, 0.72, 0.6) * 3.7, k3 = vec3(0.5, -0.6, 0.62) * 6.1, k4 = vec3(-0.7, -0.2, 0.68) * 9.3;
+    g += k1 * cos(dot(p, k1) + uRipT * 1.3); g += k2 * cos(dot(p, k2) - uRipT * 1.9) * 0.7;
+    g += k3 * cos(dot(p, k3) + uRipT * 2.6) * 0.45; g += k4 * cos(dot(p, k4) - uRipT * 3.4) * 0.3;
+    vec3 gv = (viewMatrix * vec4(g * 0.0065, 0.0)).xyz;
+    normal = normalize(normal - (gv - dot(gv, normal) * normal));
+  }`);
+    };
+    m.customProgramCacheKey = () => 'pond';
+    return reflective(glow(m));
+  }
+  // a fountain in the larger ponds: a jet and its falling sheet of spray, drawn with streaks that
+  // run down the sheet
+  const fountainMat = (() => {
+    const m = new THREE.MeshStandardMaterial({ color: 0xe8f2f6, roughness: 0.2, metalness: 0, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uRipT = crowdU;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uRipT;')
+        .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+#ifdef USE_UV
+  float st = fract(vUv.y * 6.0 + uRipT * 2.2 + sin(vUv.x * 50.0) * 0.15);
+  gl_FragColor.a *= 0.35 + 0.65 * smoothstep(0.2, 0.9, st);
+#endif`);
+    };
+    m.customProgramCacheKey = () => 'fountain';
+    m.map = null; m.defines = { USE_UV: '' };
+    return glow(m);
+  })();
+  function fountainGeo() {
+    const jet = new THREE.CylinderGeometry(0.04, 0.07, 2.4, 8, 1, true).translate(0, 1.2, 0);
+    const pts = []; for (let i = 0; i <= 10; i++) { const u = i / 10; pts.push(new THREE.Vector2(0.06 + 0.95 * u, 2.4 - 2.55 * u * u)); }
+    const sheet = new THREE.LatheGeometry(pts, 20);
+    return mergeGeos([jet, sheet]);
+  }
+  function fountainsFor(built) {
+    const m4s = [];
+    if (design.torus) {
+      for (const w of C6.water) if (w.kind === 'pond') { const [zc, lvl] = built.pondAt(w); m4s.push(t6Frame(w.x, zc, lvl - 0.1)); }
+    } else {
+      const d = built.drum, R = d.R;
+      for (let sec = 0; sec < d.n; sec++) for (const op of strip(sec).ops) if (op.t === 'water' && op.k === 'e' && Math.min(op.rx, op.rz) > 3) {
+        const lvl = groundAt(sec, op.x, op.z);
+        m4s.push(lifeFrame(R, op.x / R, -d.len / 2 + sec * DR.section_length_m + op.z, R - 0.08 - lvl + 0.15));
+      }
+    }
+    if (!m4s.length) return null;
+    const im = new THREE.InstancedMesh(fountainGeo(), fountainMat, m4s.length);
+    m4s.forEach((m4, i) => im.setMatrixAt(i, m4));
+    im.castShadow = false; im.receiveShadow = false; im.computeBoundingSphere();
+    built.spin.add(im);
+    return im;
   }
 
   // ---- the water shield of design 6 in the optics: one layer, the glass side of the tube
@@ -4085,6 +4460,7 @@ void main() {
   function setWalk(on) {
     if (on === walk.on) return;
     if (on && !walkBuilt()) return;
+    if (!on) crowdHide(walkBuilt());
     if (on) {
       if (build.on) setBuild(false);
       setRide(false);
@@ -6220,6 +6596,7 @@ void main() {
   perf.build = () => build;
   perf.rhoAt = rhoAt; perf.dragK = dragK;
   perf.feat = feat;
+  perf.crowd = () => { const b = walkBuilt(); return b && b.crowd; };   // for checks: the crowd and its mesh
   perf.sunUp = () => {                           // how high the Sun stands over the walker's floor (sine of its elevation; below 0: the floor is in its own shade)
     if (!walk.eye) return null;
     const up = _v1.set(-walk.eye.x, -walk.eye.y, 0).normalize();
@@ -6366,6 +6743,7 @@ void main() {
     if (walk.on && walkBuilt()) {
       stepWalk(Math.min(0.1, rawMs / 1000));
       walkCamera();
+      if (feat.crowd !== false) { const tc = performance.now(); crowdFrame(walkBuilt(), paused ? 0 : Math.min(0.1, rawMs / 1000), lit); perf.crowdMs = 0.95 * (perf.crowdMs || 0) + 0.05 * (performance.now() - tc); } else crowdHide(walkBuilt());
     } else if (dock.on && dock.pos) {                    // follow the ship from outside the rim, a little off to the side
       const out = _v1.copy(dock.pos).setZ(0).normalize();
       camera.position.copy(dock.pos).addScaledVector(out, 170 * view.r / 2300).add(_v2.set(0, 0, 150 * view.r / 2300));

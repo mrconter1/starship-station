@@ -30,7 +30,7 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
 3. **Gravity ring, tilted ports** - no corner nodes: each module's end ports
    are tilted 7.5 degrees so modules dock straight to each other, and the
    spokes end at side ports on four modules. 137 m, 0.30 g at 2 rpm,
-   28 launches, ~1,111 t, about 67 hours of assembly. (Design 2 is kept as
+   28 launches, ~1,111 t, about 102 hours of assembly. (Design 2 is kept as
    the earlier version; git tag `v2-ring-with-nodes`.)
 4. **Gravity drum** (`station/drum.json`, city in `station/city.json`) - the
    long-term, larger shape: a 448 m drum spinning at 2 rpm for 1.0 g, built
@@ -57,8 +57,8 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
    - **Glass floor viewpoint**: one 8 x 16.7 m hull panel in a park of the
      first section is glass on steel beams, the floor layers shown round its
      edge.
-   - **Mass, launches, cost** (one section, with the shield): about 1.49 Mt
-     (water 1.39 Mt), 37,896 launches at 40 t, $3.8 T realistic; 130 years from
+   - **Mass, launches, cost** (one section, with the shield): about 1.50 Mt
+     (water 1.39 Mt), 37,963 launches at 40 t, $3.8 T realistic; 130 years from
      Florida alone, 11.8 with Louisiana, 2.6 with the assumed 18 m Starship at
      10 a day (`docs/shield-power-2026-12-13.md`). The parts drawn in 3D weigh
      about 64,600 t (1,901 launches).
@@ -109,9 +109,9 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
      six kinds of centre and plant room shift from section to section.
    - **Build**: with no hub, the drum is assembled before it spins, from
      Starships parked off the open ends as in design 4; once it turns, ships
-     come to the rim cradles. Two sections, with the shield: about 10.28 Mt
-     (water 9.38 Mt), 262,516 launches at 40 t, $27.4 T realistic ($17.0 T
-     with the assumed 18 m Starship); 82 years with Louisiana, 898 from Florida
+     come to the rim cradles. Two sections, with the shield: about 10.32 Mt
+     (water 9.38 Mt), 263,335 launches at 40 t, $27.7 T realistic ($17.1 T
+     with the assumed 18 m Starship); 82 years with Louisiana, 901 from Florida
      alone, 18 with 18 m ships at 10 a day. The parts drawn in 3D (about
      532,800 t, 16,383 launches) fly first; the shield follows as bulk cargo,
      played compressed in the construction view.
@@ -125,8 +125,8 @@ power and heat are counted (`sim/shield_power.py`, `docs/shield-power-2026-12-13
 
 - **Sizing**: the shell model of `sim/cradle.py` with the glass, hull and town
   counted toward the 5 m (4.4-4.6 m of water under the floor, 4.7 m in the
-  vault) and hoop carbon at 800 MPa. Design 5 (two sections): 10.28 Mt, of it
-  9.38 Mt of water and 721 kt of structure.
+  vault) and hoop carbon at 800 MPa. Design 5 (two sections): 10.32 Mt, of it
+  9.38 Mt of water and 753 kt of structure (joints included).
 - **Dose**: about 6 mSv a year (3-12) behind 5 m in the dawn-dusk orbit, two to
   three times Earth's natural 2.4; an Earth-like dose there would need about
   6.4 m. An equatorial orbit near 500 km would need about 2.9 m for the same.
@@ -379,6 +379,40 @@ and played back with the same Speed control as the orbit (1x, 60x, 600x,
   nothing, so the drums' ten berths are on short trusses from the floor's end
   ring and the torus's beside the tube's flank. A ship waiting 2 km behind
   (same orbit, other phase) needs no thrust
+- **joints** (`sim/joints.py`, `station/joints.json`, `docs/joints-2026-12-13.md`):
+  no welding or curing in orbit, every joint one a robot can make, test and
+  undo.
+  - **Modules** berth with their IDSS ports: soft capture, then 12
+    hard-capture hooks, 20 minutes with the tug holding, then a 2-hour
+    vestibule leak check.
+  - **Hull panels of the drums and the torus**: the seams that carry the hoop
+    load (40 MN/m in design 4, 86 MN/m in design 5) are pin-loaded fibre
+    loops. Each edge is a hinge of carbon knuckles and a titanium pin is
+    pushed through, because bolts would reach only about half the laminate's
+    strength. The seams across are bolted, and a gasketed cover strip seals
+    the air side.
+  - **Glass panes** sit on silicone gaskets under clamp plates. The **water**
+    is in bladders made on the ground (clear ETFE in the vault, polyethylene
+    in the floor). The **cables** end in potted sockets on pins; trusses and
+    berths use motorised latch bolts.
+  - **What it adds**:
+
+    | Design | Joint mass | Share of structure | Launches added |
+    |---|---|---|---|
+    | 4 | 2.6 kt | 3.5 % | 67 |
+    | 5 | 32 kt | 4.4 % | 819 |
+    | 6 | 6.6 kt | 7 % | 33 |
+
+  - **In the playback** the tug clamps a part and leaves. A crawler robot (an
+    amber point) runs along the seam, pinning and bolting, and the seam turns
+    green for its 30-minute leak test under a hood. Design 6 shows an amber
+    joining ring and a green test ring round the tube behind the placing
+    front.
+  - **Build order**: the drums and the torus are **spun up before the air
+    goes in**, because pressurised unspun, the floor's ends are overloaded
+    (structural simulation). The water fills its bladders as it arrives;
+    then comes spin-up, a 24-hour whole-hull leak test at a tenth of cabin
+    pressure, then the air
 - each Starship docks at the hub's lower port; the first one parks and the
   hub flies itself out
 - a free-flying assembly tug (6 t dry, 600 kg propellant, Isp 310 s, 1.8 kN)
@@ -397,7 +431,7 @@ and played back with the same Speed control as the orbit (1x, 60x, 600x,
   from Florida (day 19 with Louisiana), design 2 on about day 45 (day 25);
   each wait plays as a short hold and the calendar jumps ahead
 
-About 105 hours of active work (design 2). The slider scrubs
+About 150 hours of active work (design 2), 102 (design 3), with the IDSS berthing times. The slider scrubs
 both ways; the label shows launch, phase, mission time and tug propellant.
 
 **Costs** (`station/costs.json`, sources and reasoning inside): the data
@@ -452,11 +486,11 @@ as bulk goods, and its 20 assembly tugs:
 
 | Build (realistic / cheap / stated goals) | Mass | Launches | Cost | Built by (Florida / with Louisiana) |
 |---|---|---|---|---|
-| Design 4, 1 section, with the shield | 1.49 Mt | 37,896 | $3.82 T / $0.83 T / $0.40 T | 130 years / 11.8 years |
-| Design 5, 2 sections, with the shield | 10.28 Mt | 262,516 | $27.45 T / $5.87 T / $2.86 T | 898 years / 82 years |
+| Design 4, 1 section, with the shield | 1.50 Mt | 37,963 | $3.84 T / $0.83 T / $0.41 T | 130 years / 11.8 years |
+| Design 5, 2 sections, with the shield | 10.32 Mt | 263,335 | $27.68 T / $5.91 T / $2.87 T | 901 years / 82 years |
 
 (Before the shield the drums were 64,600 t and 532,800 t; the table above is from
-`sim/shield_power.py` and counts spin-up and a year of spare panes, before the
+`sim/shield_power.py` and counts spin-up, a year of spare panes and the joints, before the
 tug propellant and berth trusses the page adds.)
 
 With the shield the water is 91 % of design 5's mass; of the parts drawn in 3D

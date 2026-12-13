@@ -3343,8 +3343,64 @@ void main() {
     ['pe', 'the polyethylene shield under the town', ['polyethylene under the town']],
     ['water', 'water between the glass skins', ['water over the glass', 'air']],
   ];
+  // design 6's build budget beyond its parts (build_physics): spin-up of everything aboard, tug trips from
+  // the nearest berth, berth trusses, and what free-floating berths would have cost instead
+  const T6_BERTHS = 10;                         // one parking spot per launch of the day: the ten arrive within minutes
+  function torusBerths() {                      // on short trusses beside the tube's flank, nose away from the ring
+    return [...Array(T6_BERTHS).keys()].map(b => {
+      const a = (b + 0.5) * 2 * P / T6_BERTHS, zs = b % 2 ? 1 : -1, rad = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+      const y = new THREE.Vector3(0, 0, zs), zd = rad.clone().negate(), x = new THREE.Vector3().crossVectors(y, zd);
+      const at = rad.clone().multiplyScalar(T6RC).setZ(zs * (T6OUT + 12));      // the 18 m ship (drawn at twice V3's size) starts 12 m off the shield
+      return { a, zs, rad, pose: new THREE.Matrix4().makeBasis(x, y, zd).setPosition(at).multiply(new THREE.Matrix4().makeScale(2, 2, 2)), at,
+        bay: at.clone().addScaledVector(rad, -18).setZ(zs * (T6OUT + 12 + 2 * BAY_Y)),
+        freeAt: rad.clone().multiplyScalar(T6R + 140).setZ(zs * 70) };          // where a free-floating berth would be, for the comparison
+    });
+  }
+  let t6Budget = null;
+  function torusBudget() {
+    if (t6Budget) return t6Budget;
+    const M = T6.masses_t, Z = T6.zones_deg, SH = T6.shield, deg = P / 180;
+    // mean r^2 of a shell at distance rho from the tube's centre line, over the angles [a0, a1] (0 at the valley
+    // floor, outermost), weighted by its area element (RC + rho cos phi)
+    const shellR2 = (a0, a1, rho) => { let num = 0, den = 0; for (let k = 0; k < 360; k++) {
+      const ph = (a0 + (a1 - a0) * (k + 0.5) / 360) * deg, r = T6RC + rho * Math.cos(ph); num += r * r * r; den += r; } return num / den; };
+    const ALL = [-180, 180], GL = Z.glass, NOTGL = [-180, Z.glass[0]];
+    const parts = [
+      ['hull carbon (x1.5 stiffeners)', ALL, T6A], ['deck', Z.valley, T6A - 1], ['pumped heat loops in the shield', ALL, T6A + 2],
+      ['glass skins and frames', GL, T6A + SH.skin_gap_m / 2], ['glass cell walls', GL, T6A + SH.skin_gap_m / 2], ['glass-side cables', GL, T6A + SH.skin_gap_m / 2],
+      ['water over the glass', GL, T6A + SH.skin_gap_m / 2], ['polyethylene under the town', NOTGL, T6A + SH.polyethylene_m / 2],
+      ['town and farms: valley', Z.valley, T6A - 8], ['town and farms: terraces', Z.terraces, T6A - 10], ['town and farms: farms', Z.farms, T6A - 15]];
+    let I = 0, counted = 0;
+    for (const [k, [a0, a1], rho] of parts) { I += M[k] * 1000 * shellR2(a0, a1, rho); counted += M[k]; }
+    const cr = T6.solar_collar.inner_radius_m + T6.solar_collar.width_m / 2;      // the collar and the fins: a flat ring at the ends
+    I += (M['solar collar'] + M['radiator fins']) * 1000 * cr * cr;
+    I += M['catch berths (4 cradles, ballast)'] * 1000 * T6.rim_berths.cradle_radius_m ** 2;
+    I += M.air * 1000 * (T6RC * T6RC + T6A * T6A / 4);                          // a full disc of air
+    counted += M['solar collar'] + M['radiator fins'] + M['catch berths (4 cradles, ballast)'] + M.air;
+    const spin = spinUpKg(I, T6R, T6W);
+    // tugs: every tonne carried in 25 t trips from the nearest berth to a point on the tube, and back empty
+    const berths = torusBerths(), trip = BP.tug_trip_t * 1000, B0 = berths[0], half = P / T6_BERTHS;
+    let perTrip = 0, n = 0;
+    for (let i = 0; i < 24; i++) for (let j = 0; j < 24; j++) {
+      const a = B0.a - half + 2 * half * (i + 0.5) / 24, ph = (-180 + 360 * (j + 0.5) / 24) * deg, rr = T6RC + T6OUT * Math.cos(ph);
+      const tgt = new THREE.Vector3(Math.cos(a) * rr, Math.sin(a) * rr, T6OUT * Math.sin(ph) * B0.zs * -1);
+      perTrip += rocket(TUG.dry + trip, legDv(B0.bay, tgt, 0.45, DFINAL + DBERTH), TUG.isp) + rocket(TUG.dry, legDv(tgt, B0.bay, 0.9), TUG.isp); n++;
+    }
+    perTrip /= n;
+    const trips = Math.ceil((T6.total_t - M.air) * 1000 / trip), tug = trips * perTrip;
+    const truss = T6_BERTHS * BP.berth_truss_t * 1000, propKg = spin + tug, pack = T6.launch_payload_t * 1000;
+    const shipKg = (4 * SHIP.dry_t + T6.launch_payload_t) * 1000;                // the 18 m ship assumed at four times V3's dry mass, loaded
+    const freePerHour = berths.reduce((s, B) => s + rocket(shipKg, tideAcc(B.freeAt) * 3600, BP.starship_rcs_isp_s), 0) / berths.length;
+    const launches = Math.ceil(propKg / pack) + Math.ceil(truss / pack);
+    const V18 = LAUNCH.vehicles.starship_18m, cost = {};
+    for (const sc of Object.keys(COSTS.scenarios)) cost[sc] = launches * V18.launch_usd[sc] + propKg * COSTS.scenarios[sc].propellant_ground_usd_per_kg
+      + truss * T6.structure_usd_per_kg[sc];
+    t6Budget = { I, counted, spin, tug, trips, perTrip, truss, freePerHour, propKg, launches, cost };
+    return t6Budget;
+  }
   function makeTorusTimeline() {
-    const N = T6.launches.starship_18m, per = T6.launches_per_day, ARR = 5 * 3600;   // insertion and phasing: about 5 h from liftoff to the ring
+    const budget = torusBudget();
+    const N = T6.launches.starship_18m + budget.launches, per = T6.launches_per_day, ARR = 5 * 3600;   // insertion and phasing: about 5 h from liftoff to the ring
     const arr = new Float64Array(N);
     for (let k = 0, day = 0; k < N; day++) for (let j = 0; j < per && k < N; j++) if (hash01(day + 6006, j) >= 0.2) arr[k++] = day * 86400 + 6 * 3600 + j * 60 + ARR;
     const total_t = T6_PHASES.reduce((s, [, , ks]) => s + ks.reduce((a, k) => a + (T6.masses_t[k] || 0), 0), 0);
@@ -3356,27 +3412,30 @@ void main() {
     const frac = (key, t) => { const p = P_[key], n = done(t); return clamp01((n - p.L0) / Math.max(1, p.L1 - p.L0)); };
     const tGlass = arr[Math.max(0, P_.glass.L1 - 1)], tSpin = arr[Math.max(0, P_.pe.L1 - 1)] + 3600, tPress = tSpin + DSPINUP + 3600;
     const tLast = arr[N - 1], total = Math.max(tLast, tPress + PRESSURISE) + PLANT;
-    const pr = sc => T6.costs_usd[sc];
-    const dr = dragOfDesign('drum6');
+    const pr = sc => T6.costs_usd[sc].total_18m + budget.cost[sc];
+    // drag on what is there: the hull goes round the ring first (side on, the ring's width by the tube's); each
+    // arrival adds its payload; the arriving ships reboost the ring when it has sunk too far
+    const dr = dragOfDesign('drum6'), alt = makeAltitude(0, 0), pay = T6.launch_payload_t * 1000;
+    let reboostKg = 0;
+    for (let k = 0; k < N; k++) {
+      const hullF = clamp01((k + 1 - P_.hull.L0) / Math.max(1, P_.hull.L1 - P_.hull.L0));
+      alt.setBody(arr[k], dr.area * hullF, (k + 1) * pay);
+      const b = alt.reboostIfLow(arr[k], (k + 1) * pay + 4 * SHIP.dry_t * 1000);
+      if (b) reboostKg += b.kg;
+    }
     return { torus: true, N, arr, ph, P: P_, done, frac, tGlass, tSpin, tPress, tLast, total, cal: t => t, holds: [], costEv: [],
-      alt: makeAltitude(dragRate(dr.area, dr.mass)),
+      alt, budget, reboostKg,
       waterFill: t => t < tPress ? 0 : frac('water', t),
-      cost: (t, sc) => pr(sc).total_18m * Math.min(1, done(t) / N) };
+      propAt: t => budget.tug * Math.min(1, done(t) / N) + budget.spin * clamp01((t - tSpin) / DSPINUP),
+      cost: (t, sc) => pr(sc) * Math.min(1, done(t) / N) };
   }
-  const T6_BERTHS = 10;                         // one parking spot per launch of the day: the ten arrive within minutes
   function setupTorusBuild() {
     const built = builtCache.drum6;
     if (!built.buildRoot) {
       const root = new THREE.Group();
       built.ships = [...Array(T6_BERTHS).keys()].map(() => { const S1 = buildMergedShip(); root.add(S1.ship); return S1; });
       built.tugs = [...Array(T6_BERTHS).keys()].map(() => { const T = buildSimpleTug(); root.add(T.g); return T; });
-      built.berths = [...Array(T6_BERTHS).keys()].map(b => {         // parking spots off the ring, alternately on its two sides
-        const a = (b + 0.5) * 2 * P / T6_BERTHS, zs = b % 2 ? 1 : -1, rad = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
-        const y = new THREE.Vector3(0, 0, zs), zd = rad.clone().negate(), x = new THREE.Vector3().crossVectors(y, zd);
-        const at = rad.clone().multiplyScalar(T6R + 140).setZ(zs * 70);
-        return { a, zs, rad, pose: new THREE.Matrix4().makeBasis(x, y, zd).setPosition(at).multiply(new THREE.Matrix4().makeScale(2, 2, 2)), at,
-          bay: at.clone().addScaledVector(rad, -18) };
-      });
+      built.berths = torusBerths();             // on trusses beside the tube, alternately on its two sides
       built.group.add(root);
       built.buildRoot = root;
       // what construction reveals: draw ranges of the meshes built round the ring, counts of the instanced kits
@@ -3444,7 +3503,7 @@ void main() {
     else { const p = cur || tl.ph[tl.ph.length - 1]; phase = `${p.label} ${Math.round(100 * tl.frac(p.key, t))} %${p.key === 'water' && t >= tl.tPress ? ' (pumped in as it arrives)' : ''}`; }
     const head = t < tl.tLast ? `Launch ${fmt(launched, 0)} of ${fmt(tl.N, 0)} · ${parked} Starship${parked === 1 ? '' : 's'} at the ring (18 m Starship, an assumed vehicle: ${T6.launch_payload_t} t a launch, ${T6.launches_per_day} a day)` : 'Torus, 600 m';
     build.fuel = null; build.shipProp = null;
-    return `${head} · ${phase} · ${fmtUTC(t)} · ${fmt(tl.alt.at(t) / 1000, 2)} km`;
+    return `${head} · ${phase} · ${fmtUTC(t)} · ${fmt(tl.alt.at(t) / 1000, 2)} km${dragNote(tl.alt, t)} · ${propNote(tl.propAt(t))}`;
   }
 
   // ---------- lights ----------
@@ -4317,7 +4376,7 @@ void main() {
     <dt>Shield</dt><dd><small>5 m of water equivalent all round: ${fmt(T.glass_side.water_m, 1)} m of clear water between two glass skins, ${fmt(T.shield.polyethylene_m, 1)} m of polyethylene under the town</small></dd>
     <dt>Air</dt><dd>${fmt(T.air_volume_m3 / 1e6, 1)} million m³ at ${T.atmosphere_kpa} kPa, 34 % O₂</dd>
     <dt>Mass (est.)</dt><dd>${fmt(T.total_t / 1e6, 2)} Mt <small>(water ${kt(M['water over the glass'])}, polyethylene ${kt(M['polyethylene under the town'])}, town and farms ${kt(M['town and farms: valley'] + M['town and farms: terraces'] + M['town and farms: farms'])}, structure about ${kt(T.total_t - M['water over the glass'] - M['polyethylene under the town'] - M['town and farms: valley'] - M['town and farms: terraces'] - M['town and farms: farms'] - M.air)})</small></dd>
-    <dt>Launches</dt><dd>${fmt(T.launches.starship_18m, 0)} <small>18 m Starships (an assumed vehicle, ${T.launch_payload_t} t a launch); ${fmt(T.launches.starship_v3, 0)} with Starship V3</small></dd>
+    <dt>Launches</dt><dd>${fmt(T.launches.starship_18m + torusBudget().launches, 0)} <small>18 m Starships (an assumed vehicle, ${T.launch_payload_t} t a launch; ${torusBudget().launches} of them build propellant and berth trusses); ${fmt(T.launches.starship_v3, 0)} with Starship V3</small></dd>
     <dt>Build time</dt><dd>${fmt(T.build_days.starship_18m / 365.25, 1)} years <small>at ${T.launches_per_day} a day with weather (V3: ${fmt(T.build_days.starship_v3 / 365.25, 1)} years)</small></dd>
     <dt>Worst breach</dt><dd class="warn"><small>a whole pane pair lost: 13 minutes before the air thins to the limit, so every building is a sealable refuge</small></dd>`;
     } else if (design.drum) {
@@ -4341,7 +4400,7 @@ void main() {
     <dt>Hull panel</dt><dd>${DR.panel_width_m} × ${DR.panel_length_m} m</dd>
     <dt>Panels per section</dt><dd>${d.panelsAround} around × ${d.panelRings}; ${fmt(d.vaultPanels / d.n, 0)} vault panels</dd>
     <dt>Mass (est.)</dt><dd>${fmt(d.mass, 0)} t <small>(structure ${fmt(d.structure, 0)} t, of it glass vault ${fmt(d.vaultMass, 0)} t; city ${fmt(d.city, 0)} t; soil ${fmt(d.soil, 0)} t; trees ${fmt(d.trees, 0)} t)</small></dd>
-    <dt>Launches</dt><dd>${fmt(d.launches, 0)} <small>(${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')})</small></dd>
+    <dt>Launches</dt><dd>${fmt(d.launches + drumBudget(builtCache[DKEY]).launches, 0)} <small>(${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')} · ${drumBudget(builtCache[DKEY]).launches} build propellant and berth trusses)</small></dd>
     <dt>Radiation shielding</dt><dd class="warn">${DR.shield.water_m} m of clear water between two glass skins over the vault and in tanks under the floor: shown in the picture (its colour and bending of light are worked out, not tuned); its mass, launches and cost are not counted yet. Solar panels: a ${DR.shield.solar_band_m} m band on the rim, facing the Sun (first estimate)</dd>`;
     } else {
       const rg = design.rg;
@@ -4367,20 +4426,22 @@ void main() {
     const rg = design.rg;
     let opsHtml = '';
     if (design.torus) {                         // design 6: the totals worked out in drum6.json (sim/design6.py)
-      const c = DRUM6.costs_usd[costScenario];
+      const c = DRUM6.costs_usd[costScenario], b6 = torusBudget();
       rows += `
     <div class="sep"></div>
     <dt>Cost</dt><dd class="cost-switch" role="group" aria-label="Cost scenario">${Object.entries(COSTS.scenarios).map(([k, v]) =>
       `<button data-cost="${k}" aria-pressed="${k === costScenario}">${v.label}</button>`).join('')}</dd>
     <dt>Hardware</dt><dd>${money(c.hardware)} <small>(structure, glass, collar at $/kg; town; polyethylene and water as bulk; 20 tugs)</small></dd>
     <dt>Launches, 18 m ships</dt><dd>${money(c.total_18m - c.hardware)}</dd>
-    <dt><strong>Total (est.)</strong></dt><dd><strong>${money(c.total_18m)}</strong> <small>(with V3: ${money(c.total_v3)})</small></dd>
-    <dt>Per resident</dt><dd>${money(c.total_18m / DRUM6.people)}</dd>`;
+    <dt>Build propellant</dt><dd>${money(b6.cost[costScenario])} <small>(${buildPropText(b6, DRUM6.launch_payload_t)})</small></dd>
+    <dt><strong>Total (est.)</strong></dt><dd><strong>${money(c.total_18m + b6.cost[costScenario])}</strong> <small>(with V3: about ${money(c.total_v3 + b6.cost[costScenario])})</small></dd>
+    <dt>Per resident</dt><dd>${money((c.total_18m + b6.cost[costScenario]) / DRUM6.people)}</dd>`;
     } else if (design.drum) {                          // the drum: launches plus structure priced per kg
       const d = builtCache[DKEY].drum, perKg = DR.structure_usd_per_kg[costScenario], cityKg = DR.city_usd_per_kg[costScenario], soilKg = DR.soil_usd_per_kg[costScenario];
-      const nTugs = DSHIPS * DTUGS_PER;
-      const hw = d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug;
-      const tot = d.launches * pr.launch + hw + (d.soil + d.trees) * 1000 * soilKg;
+      const nTugs = DSHIPS * DTUGS_PER, bud = drumBudget(builtCache[DKEY]);
+      const propUsd = bud.launches * pr.launch + bud.propKg * COSTS.scenarios[costScenario].propellant_ground_usd_per_kg + bud.truss * perKg;
+      const hw = d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug + bud.truss * perKg;
+      const tot = d.launches * pr.launch + d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug + (d.soil + d.trees) * 1000 * soilKg + propUsd;
       opsHtml = opsRows(DKEY, tot, hw);
       rows += `
     <div class="sep"></div>
@@ -4393,6 +4454,7 @@ void main() {
     <dt>City at $${fmt(cityKg, 0)}/kg</dt><dd>${money(d.city * 1000 * cityKg)} <small>(houses, halls, paving)</small></dd>
     <dt>Soil and trees at $${fmt(soilKg, 1)}/kg</dt><dd>${money((d.soil + d.trees) * 1000 * soilKg)}</dd>
     <dt>Assembly tugs × ${nTugs}</dt><dd>${money(nTugs * pr.tug)}</dd>
+    <dt>Build propellant</dt><dd>${money(propUsd)} <small>(${buildPropText(bud, DR.launch_payload_t)})</small></dd>
     <dt><strong>Total (est.)</strong></dt><dd><strong>${money(tot)}</strong></dd>
     <dt>Per 100 m section</dt><dd>${money(tot / d.n)}</dd>`;
     } else {
@@ -4440,6 +4502,10 @@ void main() {
     lightEl = document.getElementById('light');
     lastState = '';
   }
+  // the build propellant line of the data panel: spin-up, tugs, trusses, and the free berths avoided
+  const buildPropText = (b, packT) => `spin-up ${fmt(b.spin / 1000, 0)} t and assembly tugs ${fmt(b.tug / 1000, 0)} t at Isp ${BP.spinup_isp_s} s, `
+    + `${fmt(b.launches, 0)} more launches of ${packT} t; berths on ${fmt(b.truss / 1000, 0)} t of trusses, where free-floating ones would burn about `
+    + `${fmt(b.freePerHour, 0)} kg an hour per parked ship against the tide`;
   // ---------- long-term cost: a year of operations and the total over 10 and 30 years (costs.json "operations") ----------
   function opsOf(key, sc, buildUsd, hardwareUsd) {
     const O = COSTS.operations, so = O.scenarios[sc], pr = prices(sc);
@@ -4959,10 +5025,41 @@ void main() {
     const rg = DESIGNS[key].rg;
     return { area: rg.outerD * 2 * H.outer_radius_m + 2 * rg.floorR * 2 * RING.spoke_radius_m, mass: rg.mass * 1000 };
   }
-  function makeAltitude(rate) {                // steady decay from the first launch; docked Starships reboost to 400 km
-    const boosts = [];
-    const at = c => { let c0 = 0; for (const b of boosts) { if (b.c > c) break; c0 = b.c; } return ALT - rate * Math.max(0, c - c0); };
-    return { boosts, at,
+  // ---------- build physics (station/launch.json build_physics) ----------
+  // Air density follows an 11-year solar cycle over the mission calendar (log-symmetric between the
+  // orbit's quiet and active values, maxima at 2025 and 2036), and drag acts on what is built so far.
+  const BP = LAUNCH.build_physics, YEAR_MS = 365.25 * 86400 * 1000;
+  const yearAt = c => 1970 + (missionStart + c * 1000) / YEAR_MS;
+  const solarPhase = c => 0.5 * (1 + Math.cos(2 * P * (yearAt(c) - BP.solar_max_year) / BP.solar_cycle_years));   // 1 at maximum, 0 at minimum
+  const rhoAt = c => { const q = ORB.density_kg_m3.quiet, a = ORB.density_kg_m3.active; return q * Math.pow(a / q, solarPhase(c)); };
+  // the time integral of density, tabulated every 6 hours from the first launch (rebuilt when the orbit changes)
+  const RHO_STEP = 6 * 3600;
+  let rhoTab = null;
+  function rhoInt(c) {
+    c = Math.max(0, c);
+    if (!rhoTab || rhoTab.orb !== ORB) rhoTab = { orb: ORB, v: [0] };
+    const v = rhoTab.v, k = Math.floor(c / RHO_STEP);
+    while (v.length <= k + 1) { const i = v.length - 1; v.push(v[i] + RHO_STEP * rhoAt((i + 0.5) * RHO_STEP)); }   // midpoint rule
+    return v[k] + (v[k + 1] - v[k]) * (c / RHO_STEP - k);
+  }
+  const dragK = (area, mass) => Math.sqrt(MU * A) * LAUNCH.drag.cd * area / Math.max(1, mass);   // sink rate per kg/m3 of air
+  // Altitude over the build: the body (area facing the flight, mass) changes as parts arrive; the sink
+  // rate is dragK(body) x density at that moment, integrated over the calendar. Docked Starships reboost.
+  function makeAltitude(area, mass) {
+    const segs = [{ c: 0, k: dragK(area, mass), D0: 0, area, mass }], boosts = [];
+    const segAt = c => { let lo = 0, hi = segs.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (segs[m].c <= c) lo = m; else hi = m - 1; } return segs[lo]; };
+    const D = c => { const s = segAt(c); return s.D0 + s.k * (rhoInt(c) - rhoInt(s.c)); };   // metres sunk since the first launch, no reboosts
+    const lastBoost = c => { let lo = 0, hi = boosts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (boosts[m].c <= c) lo = m + 1; else hi = m; } return lo ? boosts[lo - 1].c : 0; };
+    const at = c => ALT - (D(Math.max(0, c)) - D(lastBoost(Math.max(0, c))));
+    return { segs, boosts, at,
+      rate: c => segAt(c).k * rhoAt(c),        // m/s sinking at calendar time c
+      body: c => segAt(c),
+      setBody(c, a2, m2) {                     // from calendar time c on, the station is this big and this heavy
+        const last = segs[segs.length - 1];
+        c = Math.max(c, last.c);
+        if (c === last.c) { last.k = dragK(a2, m2); last.area = a2; last.mass = m2; return; }
+        segs.push({ c, k: dragK(a2, m2), D0: D(c), area: a2, mass: m2 });
+      },
       reboostIfLow(c, stackKg) {
         const h = at(c);
         if (h > ORB.reboost_below_km * 1000) return null;
@@ -4972,6 +5069,20 @@ void main() {
         return b;
       } };
   }
+  // Holding still against the tide next to an unspun station: about n^2 (1.9 |in-plane offset| + |cross-track
+  // offset|), the in-plane term averaged over the station's turn relative to the local vertical (3 n^2 x 2/pi).
+  const tideAcc = p => OMEGA * OMEGA * (1.9 * Math.hypot(p.x, p.y) + Math.abs(p.z));
+  // One tug leg of length d at speed v from p0 to p1 (station frame, axis along the orbit normal): start and
+  // stop, the Coriolis term of a straight line through the rotating frame, the tide for the leg's time, and
+  // `hold` seconds of holding at p1 (final approach and berthing with the part still free).
+  function legDv(p0, p1, v, hold = 0) {
+    const d = p0.distanceTo(p1), mid = _legMid.addVectors(p0, p1).multiplyScalar(0.5);
+    return 2 * v + 2 * OMEGA * d + tideAcc(mid) * d / v + tideAcc(p1) * hold;
+  }
+  const _legMid = new THREE.Vector3();
+  const rocket = (massKg, dv, isp) => massKg * (Math.exp(dv / (isp * G0)) - 1);   // propellant to give massKg a dv, carried along
+  // spin-up: give the finished station (air and water included) its angular momentum with thrusters at radius rT
+  const spinUpKg = (inertia, rT, w) => rocket(inertia / (rT * rT), w * rT, BP.spinup_isp_s);
   // what you see: the last 2 km. A Clohessy-Wiltshire arc up from behind and below,
   // a hold 250 m out, 10 cm/s to 30 m, a hold, 5 cm/s to contact. Leaving: back out
   // 30 m, a small retrograde burn, and orbital mechanics carry it down and away.
@@ -5033,8 +5144,15 @@ void main() {
     let clock = 0, launchNo = 0;
     const HOLD = 900, holds = [], bps = [{ t: 0, c: 0 }];
     const plan = makeLaunchPlan(build.sites, build.cadence);
-    const drag = dragOfDesign(key), alt = makeAltitude(dragRate(drag.area, drag.mass));
-    let delivered = 0;
+    // drag on what is there: each part adds its mean projected area (surface / 4), scaled so the finished
+    // station has the frontal area of dragOfDesign; a docked Starship adds its own area and mass while it stays
+    const drag = dragOfDesign(key), alt = makeAltitude(0, 0);
+    const cylS = (r, l) => (2 * P * r * l + 2 * P * r * r) / 4;
+    const SQ = { mod: cylS(ro, totalLength), single: cylS(ro, totalLength), seg: cylS(RING.spoke_radius_m, RING.spoke_segment_length_m),
+      node: P * RING.node_radius_m ** 2 };
+    const rgD = built.rg, sAll = rgD ? (rgD.N + RING.hub_modules) * SQ.mod + rgD.spokeSegs * SQ.seg + (rgD.tilted ? 0 : rgD.N) * SQ.node : SQ.single;
+    const aScale = drag.area / sAll, SHIP_S = cylS(4.5, 50), SHIP_KG = (SHIP.dry_t + SHIP.landing_reserve_t + SHIP.margin_t) * 1000;
+    let delivered = 0, deliveredS = 0, prevShip = null;
     function calOf(t) {                        // mission calendar time for a playback time
       let k = bps.length - 1;
       while (k > 0 && bps[k].t > t) k--;
@@ -5072,7 +5190,12 @@ void main() {
       contents.forEach(it => costEv.push({ t: clock, k: it.kind === 'single' ? 'mod' : it.kind, q: 1 }));
       L.tDocked = L.t0 + ARRIVE + DOCK;
       L.tOpen = L.tDocked + DOORS;
-      // drag: the docked Starship reboosts the station if it has sunk too far
+      // drag: the body changes as the last ship leaves and this one docks with its parts
+      if (prevShip && prevShip.tGone !== undefined) alt.setBody(calOf(prevShip.tGone), deliveredS * aScale, delivered);
+      deliveredS += contents.reduce((s, it) => s + SQ[it.kind], 0);
+      alt.setBody(calOf(L.tDocked), deliveredS * aScale + SHIP_S, delivered + payloadKg + SHIP_KG);
+      prevShip = L;
+      // the docked Starship reboosts the station if it has sunk too far
       L.reboost = alt.reboostIfLow(calOf(L.tDocked), delivered + payloadKg + SHIP.dry_t * 1000);
       if (L.reboost) costEv.push({ t: L.tDocked + 600, k: 'reboost', q: L.reboost.kg });
       delivered += payloadKg;
@@ -5232,6 +5355,7 @@ void main() {
 
     function finish(spin) {
       let total = clock + (spin ? spin.dur : 0);
+      if (prevShip && prevShip.tGone !== undefined) alt.setBody(calOf(prevShip.tGone), deliveredS * aScale, delivered);
       if (spin) costEv.push({ t: spin.t0, k: 'spinProp', q: COSTS.spinup_propellant_kg });
       costEv.sort((a, b) => a.t - b.t);
       const done = { mod: [], tip: [], seg: [], node: [], single: [] };
@@ -5486,7 +5610,7 @@ void main() {
     build.fuel = fuel;
     build.shipProp = shipProp;
     if (L && !hold && t < L.t0 + ARRIVE) phase += ` (${launchLine(L.f, L.n, tl.cal(L.t0))}${L.f.heldS > 600 ? `, held 2 km out for ${fmtH(L.f.heldS)}` : ''})`;
-    return `${head} · ${phase} · ${fmtUTC(tl.cal(t))} · ${fmt(tl.alt.at(tl.cal(t)) / 1000, 2)} km`;
+    return `${head} · ${phase} · ${fmtUTC(tl.cal(t))} · ${fmt(tl.alt.at(tl.cal(t)) / 1000, 2)} km${dragNote(tl.alt, tl.cal(t))}`;
   }
 
   // ---------- construction of the gravity drum ----------
@@ -5520,6 +5644,62 @@ void main() {
     S1.ship.matrixAutoUpdate = false;
     return S1;
   }
+  // berths: ten parking spots at the two open ends, spread round the drum, each on a short truss from the
+  // floor's end ring (build_physics: a parked ship beside an unspun drum would have to thrust against the
+  // tide the whole time; on a truss it costs nothing to hold). Nose toward the drum, doors toward the axis.
+  function drumBerths(d) {
+    const endZ = d.len / 2;
+    return [...Array(DSHIPS).keys()].map(b => {
+      const a = (b + 0.5) * 2 * P / DSHIPS, zs = b % 2 ? 1 : -1;
+      const rad = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+      const y = new THREE.Vector3(0, 0, -zs), zd = rad.clone().negate(), x = new THREE.Vector3().crossVectors(y, zd);
+      const pose = new THREE.Matrix4().makeBasis(x, y, zd).setPosition(rad.clone().multiplyScalar(d.R - 20).setZ(zs * (endZ + 62)));
+      const bay = new THREE.Vector3(0, BAY_Y, 0).applyMatrix4(pose);
+      const tugHome = [0, 1].map(k => bay.clone().addScaledVector(zd, 14).addScaledVector(x, k ? 9 : -9));
+      // where a free-floating berth used to be (0.62 R off the axis, 100 m past the end): for the comparison only
+      const freeAt = rad.clone().multiplyScalar(d.R * 0.62).setZ(zs * (endZ + 100 - 25));
+      return { a, zs, rad, pose, bay, tugHome, freeAt, q: new THREE.Quaternion().setFromRotationMatrix(pose) };
+    });
+  }
+  // the drum's build budget beyond its parts: spin-up, tug propellant per part (the mean over the berths it
+  // may come from), berth trusses, and what free-floating berths would have cost instead (build_physics)
+  function drumBudget(built) {
+    if (built.budget) return built.budget;
+    const d = built.drum, sp = drumSpecs(d.n), berths = drumBerths(d), R = d.R;
+    // moment of inertia of everything aboard when finished: parts at their radius, the vault's panes at their
+    // height, the air at the centroid of the vault's cross-section, trees on the floor
+    let I = 0;
+    for (const type of Object.keys(sp.T)) for (const it of sp.T[type].items) {
+      const r = type === 'vault' ? R - it.hm : type === 'spoke' ? it.r : type === 'hub' ? DR.hub_radius_m : R;
+      I += it.mass * 1000 * r * r;
+    }
+    const rAir = R - 4 * d.vault.r / (3 * P);
+    I += d.airT * 1000 * rAir * rAir;
+    const spin = spinUpKg(I, R, d.w);
+    // tugs: out loaded at 0.45 m/s (500 s of final approach and berthing on arrival), back empty at 0.9 m/s
+    const tugIsp = TUG.isp, perItem = new Map();
+    let tug = 0;
+    for (const type of built.order) {
+      const pt = built.parts[type];
+      pt.place.forEach((m4, i) => {
+        const tc = pt.center.clone().applyMatrix4(m4), app = tc.clone().addScaledVector(pt.approach(m4).normalize(), 16);
+        const mKg = sp.T[type].items[i].mass * 1000;
+        let kg = 0;
+        for (const B of berths) kg += rocket(TUG.dry + mKg, legDv(B.bay, app, 0.45, DFINAL + DBERTH), tugIsp) + rocket(TUG.dry, legDv(app, B.bay, 0.9), tugIsp);
+        kg /= berths.length;
+        perItem.set(type + ':' + i, kg);
+        tug += kg;
+      });
+    }
+    // trusses for the berths, against holding the ships free (per hour parked, a loaded ship)
+    const truss = DSHIPS * BP.berth_truss_t * 1000;
+    const shipKg = (SHIP.dry_t + DR.launch_payload_t + SHIP.landing_reserve_t + SHIP.margin_t) * 1000;
+    const freePerHour = berths.reduce((s, B) => s + rocket(shipKg, tideAcc(B.freeAt) * 3600, BP.starship_rcs_isp_s), 0) / berths.length;
+    const propKg = spin + tug, pack = DR.launch_payload_t * 1000;
+    built.budget = { I, spin, tug, perItem, truss, freePerHour, propKg,
+      launches: Math.ceil(propKg / pack) + Math.ceil(truss / pack) };
+    return built.budget;
+  }
   function makeDrumTimeline(built) {
     const d = built.drum, endZ = d.len / 2;
     const sp = drumSpecs(d.n), launches = [], items = [];
@@ -5536,16 +5716,15 @@ void main() {
     }
     // young trees in crates: unloaded into the hub airlock, planted after spin-up
     packLaunches(sp.T.tree.items, sp.T.tree.cap).forEach(L => launches.push({ mass: L.mass, items: [], crates: L.items.length }));
-    // berths: ten parking spots off the two open ends, spread round the drum
-    const berths = [...Array(DSHIPS).keys()].map(b => {
-      const a = (b + 0.5) * 2 * P / DSHIPS, zs = b % 2 ? 1 : -1;
-      const rad = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
-      const y = new THREE.Vector3(0, 0, -zs), zd = rad.clone().negate(), x = new THREE.Vector3().crossVectors(y, zd);
-      const pose = new THREE.Matrix4().makeBasis(x, y, zd).setPosition(rad.clone().multiplyScalar(d.R * 0.62).setZ(zs * (endZ + 100)));
-      const bay = new THREE.Vector3(0, BAY_Y, 0).applyMatrix4(pose);
-      const tugHome = [0, 1].map(k => bay.clone().addScaledVector(zd, 14).addScaledVector(x, k ? 9 : -9));
-      return { a, zs, rad, pose, bay, tugHome, q: new THREE.Quaternion().setFromRotationMatrix(pose) };
-    });
+    // build propellant and berth trusses (drumBudget): the trusses come first, tug propellant tankers are spread
+    // through the build, spin-up propellant comes last
+    const budget = drumBudget(built), packKg = DR.launch_payload_t * 1000;
+    const nTruss = Math.ceil(budget.truss / packKg), nSpin = Math.ceil(budget.spin / packKg), nTug = Math.max(0, budget.launches - nTruss - nSpin);
+    const tanker = kind => ({ mass: DR.launch_payload_t, items: [], tanker: kind });
+    for (let k = 0; k < nTug; k++) launches.splice(Math.round((k + 1) * launches.length / (nTug + 1)), 0, tanker('tug propellant'));
+    for (let k = 0; k < nSpin; k++) launches.push(tanker('spin-up propellant'));
+    for (let k = 0; k < nTruss; k++) launches.unshift(tanker('berth trusses'));
+    const berths = drumBerths(d);
     const tugs = [...Array(DSHIPS * DTUGS_PER).keys()].map(k => ({ berth: Math.floor(k / DTUGS_PER), jobs: [] }));
     // every launch takes the next window (one a day from Florida; ten more from
     // Louisiana in that scenario). Flights are planned first; the ship that
@@ -5553,7 +5732,12 @@ void main() {
     // can be parked at the berths at once; a ship with no free berth holds 2 km out.
     const plan = makeLaunchPlan(build.sites, build.cadence);
     const flights = launches.map((L, n) => flightOf(plan.take(0), n === 0)).sort((a, b) => a.tArr - b.tArr);
-    const drag = dragOfDesign(DKEY), alt = makeAltitude(dragRate(drag.area, drag.mass));
+    // drag on what is there: the floor hoop seen side on (2 R x len) as its panels go up, the hub along the axis
+    const alt = makeAltitude(0, 0);
+    const nFloor = sp.T.floor.items.length, hubLen = sp.T.hub ? sp.T.hub.items.reduce((s, it) => s + it.len, 0) : 0;
+    const nHub = sp.T.hub ? sp.T.hub.items.length : 0;
+    let floorDone = 0, hubDone = 0;
+    const areaNow = () => Math.max(2 * d.R * d.len * floorDone / nFloor, nHub ? 2 * DR.hub_radius_m * hubLen * hubDone / nHub : 0);
     const ships = [], holds = [], bps = [{ t: 0, c: flights[0].tArr }];
     const calOf = t => {
       let k = bps.length - 1;
@@ -5596,10 +5780,12 @@ void main() {
         lastLeave = Math.max(lastLeave, j.tLeave);
         endAll = Math.max(endAll, j.tFree);
       });
-      sh.crates = L.crates || 0;
-      sh.tClose = sh.crates ? sh.tOpen + 3600 : lastLeave + 120; sh.tGone = sh.tClose + DDOORS + LEAVE;
+      sh.crates = L.crates || 0; sh.tanker = L.tanker || null;
+      sh.tClose = sh.crates || sh.tanker ? sh.tOpen + 3600 : lastLeave + 120; sh.tGone = sh.tClose + DDOORS + LEAVE;   // an hour to unload crates, pump propellant or hand over a truss
       berthFree[b] = sh.tGone;
       endAll = Math.max(endAll, sh.tGone);
+      for (const it of L.items) { if (it.type === 'floor') floorDone++; else if (it.type === 'hub') hubDone++; }
+      alt.setBody(calOf(sh.tDocked), areaNow(), delivered + L.mass * 1000);
       sh.reboost = alt.reboostIfLow(calOf(sh.tDocked), delivered + L.mass * 1000 + SHIP.dry_t * 1000);
       delivered += L.mass * 1000;
       sh.prop = shipPropellant(f, L.mass * 1000, sh.reboost ? sh.reboost.kg : 0);
@@ -5613,7 +5799,11 @@ void main() {
     for (const type of built.order) placed[type] = items.filter(it => it.type === type).map(it => it.placedAt).sort((a, b) => a - b);
     const nTree = built.parts.tree.place.length;      // planted evenly through the planting days
     placed.tree = [...Array(nTree).keys()].map(k => tPlant + (k + 1) / nTree * PLANT * 0.9);
-    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tPlant, total, placed, costEv: [] };
+    // tug propellant as the parts are placed (playback time, sorted), for the label
+    const tugProp = items.filter(it => isFinite(it.placedAt)).map(it => [it.placedAt, budget.perItem.get(it.type + ':' + it.i) || 0]).sort((a, b) => a[0] - b[0]);
+    for (let k = 1; k < tugProp.length; k++) tugProp[k][1] += tugProp[k - 1][1];
+    const reboostKg = ships.reduce((s, sh) => s + (sh.reboost ? sh.reboost.kg : 0), 0);
+    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tPlant, total, placed, costEv: [], budget, tugProp, reboostKg };
   }
   function setupDrumBuild() {
     const built = builtCache[DKEY];
@@ -5751,11 +5941,24 @@ void main() {
       : t < tl.tPress ? `Launch ${launched} of ${tl.flights.length} · ${shipsActive} Starship${shipsActive === 1 ? '' : 's'} at the drum · ${busy} of ${tl.tugs.length} tugs working` : 'Gravity drum';
     if (shipLabel && !hold && t < tl.tPress) phase = `${shipLabel}; ${phase}`;
     else if (!hold && t < tl.tPress && tl.ships.some(sh => sh.crates && t >= sh.tOpen && t < sh.tClose)) phase = `unloading tree crates into the hub airlock; ${phase}`;
+    else if (!hold && t < tl.tPress) { const tk = tl.ships.find(sh => sh.tanker && t >= sh.tOpen && t < sh.tClose);
+      if (tk) phase = `${tk.tanker === 'berth trusses' ? 'mounting a berth truss on the end ring' : `pumping ${tk.tanker} into the tugs' and thrusters' tanks`}; ${phase}`; }
     else if (newest && !hold && t < newest.tDocked) phase += ` (${launchLine(newest.f, newest.n, tl.cal(newest.t0))})`;
     build.fuel = null;
     build.shipProp = shipProp;
-    return `${head} · ${phase} · ${fmtUTC(c)} · ${fmt(tl.alt.at(c) / 1000, 2)} km`;
+    return `${head} · ${phase} · ${fmtUTC(c)} · ${fmt(tl.alt.at(c) / 1000, 2)} km${dragNote(tl.alt, c)} · ${propNote(drumPropAt(tl, t))}`;
   }
+
+  // build propellant spent by playback time t: tugs as parts are placed, spin-up over the spin-up
+  function drumPropAt(tl, t) {
+    const tp = tl.tugProp;
+    let lo = 0, hi = tp.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (tp[m][0] <= t) lo = m + 1; else hi = m; }
+    return (lo ? tp[lo - 1][1] : 0) + tl.budget.spin * clamp01((t - tl.tSpin) / DSPINUP);
+  }
+  // the sink rate now and the Sun's part in it (solar maximum 1, minimum 0)
+  const dragNote = (alt, c) => { const r = alt.rate(c) * 86400; return r > 0 ? ` (sinking ${fmt(r, r < 10 ? 2 : 0)} m/day, Sun ${solarPhase(c) > 0.5 ? 'active' : 'quiet'})` : ''; };
+  const propNote = kg => `build propellant ${fmt(kg / 1000, kg < 1e5 ? 1 : 0)} t`;
 
   // construction UI -------------------------------------------------------
   const btnBuild = document.getElementById('btn-build');
@@ -5948,6 +6151,11 @@ void main() {
   perf.view = () => view;                                          // for checks: point the camera
   perf.sun = () => sun;
   perf.spin = () => spinAngle;
+  perf.buildPhysics = () => ({ drum: builtCache[DKEY] ? { ...(({ perItem, ...b }) => b)(drumBudget(builtCache[DKEY])), d: (({ R, len, w, mass, structure, vaultMass, city, soil, trees, airT, n }) =>
+      ({ R, len, w, mass, structure, vaultMass, city, soil, trees, airT, n, vaultR: builtCache[DKEY].drum.vault.r }))(builtCache[DKEY].drum) } : null, torus: torusBudget(),
+    omega: OMEGA, alt: ALT, a: A, mu: MU, cd: LAUNCH.drag.cd, orbit: ORB.label, missionStart });
+  perf.build = () => build;
+  perf.rhoAt = rhoAt; perf.dragK = dragK;
   perf.feat = feat;
   perf.sunUp = () => {                           // how high the Sun stands over the walker's floor (sine of its elevation; below 0: the floor is in its own shade)
     if (!walk.eye) return null;

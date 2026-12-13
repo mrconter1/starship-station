@@ -172,5 +172,18 @@
         "https://www.spacex.com/vehicles/starship/"
       ]
     }
+  },
+  "build_physics": {
+    "note": "Construction physics added 2026-12-13 (item D): drag from what is built so far under an 11-year solar cycle, and the propellant the drums and the torus need to be built: spin-up, the assembly tugs, and parked Starships.",
+    "solar_max_year": 2025.0,
+    "solar_cycle_years": 11.0,
+    "solar_basis": "Air density at the station's height swings between the orbit's quiet and active values (orbits.*.density_kg_m3) over an 11-year cycle, peaking at solar maximum: cycle 25 peaked about 2024-2025, so maxima are taken at 2025.0 and 2036.0. In between, density follows quiet x (active/quiet)^s with s = (1 + cos(2 pi (year - 2025) / 11)) / 2, so it is log-symmetric round the cycle. Drag integrates this over the mission calendar.",
+    "spinup_isp_s": 310,
+    "spinup_basis": "Rim thrusters burning storable bipropellant (Isp 310 s, the tugs' propellant class). Spinning a mass m at radius r to rim speed w r means giving it angular momentum m r^2 w; with thrusters at radius R this is the same as accelerating an equivalent mass I / R^2 by w R, so the propellant is I / R^2 x (exp(w R / ve) - 1). Everything the finished station carries is counted, air and water too: whatever goes in after spin-up must be brought to rim speed by the same thrusters.",
+    "tug_trip_t": 25,
+    "tug_basis": "Assembly tugs (station/app.js TUG: 6 t dry, Isp 310 s) carry each part from a Starship's bay to its place at 0.45 m/s and fly back empty at 0.9 m/s, as in the drum's schedule. Each leg costs a start and a stop (2 v), the Coriolis term of a straight line through the orbit's rotating frame (2 n d) and holding against the tide (about n^2 (1.9 |in-plane offset| + |cross-track offset|), averaged over the station's turn relative to the local vertical) for the leg's time and for the 500 s of final approach and berthing. For the torus, whose schedule is not item by item, each launch's payload is moved in 25 t trips over the mean distance from the nearest berth.",
+    "berth_truss_t": 30,
+    "starship_rcs_isp_s": 300,
+    "berth_basis": "A Starship parked beside an unspun station is in a slightly different orbit: off the station's centre it must thrust against the tide (about n^2 (1.9 |in-plane offset| + |cross-track offset|)) all the time it is parked, on its hot-gas thrusters (Isp about 300 s, assumed). Ten free berths 400 m off the drum's axis and 200 m past its end cost about 2 t of propellant per visit; a 30 t truss per berth (carbon, sized for a 300 t ship's berthing loads, an estimate) costs nothing to hold, so the berths are on trusses at the drum's end ring and on the torus's flank. A ship waiting 2 km behind the station (same orbit, other phase) needs no thrust."
   }
 }

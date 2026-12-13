@@ -43,3 +43,13 @@ valley floor) with the same shell model, materials and load cases as `cradle.py`
 the panes, catch berths, the tide, light, power and heat, and the failure cases of one
 open tube with no compartments. Writes `sim/design6_results.json`; results and reasoning
 in `docs/design6-2026-12-12.md`; the design's data in `station/drum6.json`.
+
+## Shield, dose, debris, power and heat (`shield_power.py`)
+
+    python sim/shield_power.py
+
+sizes designs 4 and 5 with the 5 m water-equivalent shield always on (the shell model above, with both
+weight levers), and puts designs 4, 5 and 6 through one dose model per orbit and thickness, one debris
+model for the glass and one power and heat model. Writes `sim/shield_power_results.json` and the `sized`
+blocks in `station/drum.json`, `drum5.json` and `drum6.json` that the page reads; results and sources in
+`docs/shield-power-2026-12-13.md`. Hand checks: `tools/check_shield_power.py`.

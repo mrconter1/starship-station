@@ -108,21 +108,284 @@
     ]
   },
   "shield": {
-    "note": "Radiation shield, decided 2026-12-12: 5 m of clear water between two glass skins over the vault and in tanks under the floor. Geometry and optics for the 3D view only; mass, hull, launches, cost, dose, power and heat are not counted yet.",
+    "note": "Radiation shield, decided 2026-12-12: 5 m water equivalent, clear water between two glass skins over the vault and in tanks under the floor, always on in mass, hull, launches and cost (see 'sized').",
     "water_m": 5,
     "skin_gap_m": 5,
     "tank_depth_m": 5,
     "layers": [
-      {"shape": "arch", "note": "the vault: water between the two skins, from the arch's inner radius out by water_m, above the floor"},
-      {"shape": "band", "note": "the tanks under the floor: from the floor radius out by tank_depth_m, between the drum's two ends"}
+      {
+        "shape": "arch",
+        "note": "the vault: water between the two skins, from the arch's inner radius out by water_m, above the floor"
+      },
+      {
+        "shape": "band",
+        "note": "the tanks under the floor: from the floor radius out by tank_depth_m, between the drum's two ends"
+      }
     ],
     "layers_basis": "The water as solids of revolution round the drum's axis, for the optics (src/app.js, waterPass): every view, the sunlight inside and the check in tools/test_page.py use these. A round habitat tube would be {\"shape\": \"tube\", \"tube_radius_m\": 50}: water all round a circle of that radius, its lowest line on the floor radius.",
     "refractive_index": 1.33,
     "glass_index": 1.5,
     "cross_joint_m": 0.06,
-    "absorption_per_m_rgb": [0.26, 0.05, 0.012],
+    "absorption_per_m_rgb": [
+      0.26,
+      0.05,
+      0.012
+    ],
     "absorption_basis": "Pure water (Pope and Fry 1997): 0.62 per m at 700 nm, 0.22 at 600 nm, 0.057 at 550 nm, 0.011 at 475 nm, averaged over each screen colour for a 5 m path. Through 5 m at right angles: red 27 %, green 78 %, blue 94 %.",
-    "solar_band_m": 30,
-    "solar_band_basis": "A band of panels 30 m wide on the rim at the end that faces the Sun, flaring 30 degrees toward the Sun from the plane across the axis: it takes about a seventh less light than a flat band and can be seen from the side. First estimate: about 130,000 m2 for about 30 MW (design 5); not yet sized."
+    "solar_band_m": 32.3,
+    "solar_band_basis": "A flat ring of panels square to the axis at the end that faces the Sun, outside the floor's radius, sized for the town's electricity in June (Sun 32 deg off its normal): 30 % cells, 90 % packing, 15 % margin for ageing and storage; per number of sections in 'sized'. No mirrors."
+  },
+  "sized": {
+    "note": "Sized 2026-12-13 by sim/shield_power.py with the shell model of sim/cradle.py and both weight levers (glass, hull and city counted toward the 5 m water equivalent; hoop carbon at 800 MPa). Per number of sections. Dose, debris, power and heat in docs/shield-power-2026-12-13.md.",
+    "by_sections": {
+      "1": {
+        "sections": 1,
+        "people": 1760,
+        "masses_t": {
+          "hull carbon (both skins, x1.5)": 134190.0,
+          "deck and floor webs": 13912.9,
+          "vault glass and frames": 162746.0,
+          "vault cell walls": 14035.2,
+          "vault cables (meridional and hoop)": 65944.5,
+          "berths": 2460,
+          "edge rings (beam model)": 0.0,
+          "solar collar (square, sunward end)": 1044.44,
+          "radiator fins": 0.0,
+          "batteries (eclipse season)": 36.0832,
+          "pumped heat loops in the floor water": 210.801
+        },
+        "structure_t": 394580.0,
+        "water_t": 4811970.0,
+        "water_floor_t": 1834770.0,
+        "water_vault_t": 2977200.0,
+        "water_floor_m": 4.3519,
+        "water_vault_m": 4.71975,
+        "r_vault_water_m": 639.543,
+        "city_t": 71672.3,
+        "air_t": 10944.2,
+        "total_t": 5289170.0,
+        "before_levers_t": 5794270.0,
+        "area_floor_m2": 421602.0,
+        "area_vault_m2": 630797.0,
+        "spin_up_t": 116782.0,
+        "spares_first_year_t": 325.491,
+        "launches": {
+          "starship_v3": 135157,
+          "starship_18m": 27032
+        },
+        "build_days": {
+          "v3_florida": 168946.0,
+          "v3_with_louisiana": 15358.7,
+          "starship_18m_10_a_day": 3379.0
+        },
+        "costs_usd": {
+          "goal": {
+            "hardware_usd": 126151000000.0,
+            "launch_usd_v3": 10000000,
+            "launch_usd_18m": 25000000,
+            "total_usd_v3": 1477720000000.0,
+            "total_usd_18m": 801951000000.0
+          },
+          "cheap": {
+            "hardware_usd": 338375000000.0,
+            "launch_usd_v3": 20000000,
+            "launch_usd_18m": 50000000,
+            "total_usd_v3": 3041520000000.0,
+            "total_usd_18m": 1689980000000.0
+          },
+          "realistic": {
+            "hardware_usd": 2083420000000.0,
+            "launch_usd_v3": 90000000,
+            "launch_usd_18m": 250000000,
+            "total_usd_v3": 14247500000000.0,
+            "total_usd_18m": 8841420000000.0
+          }
+        },
+        "power": {
+          "floor_W_m2": {
+            "equinox": 21.75,
+            "December": 40.2389,
+            "June": 79.9044
+          },
+          "floor_visible_share": 0.66,
+          "kW_per_person": {
+            "homes, life support, water, air": 4.0,
+            "industry and workshops": 1.0,
+            "the farm section's lamps (65 % of the diet, 45 m2 of crops a person)": 5.525
+          },
+          "electric_W": 18524000.0,
+          "collar_area_m2": 69629.5,
+          "collar_width_m": 16.3171,
+          "collar_t": 1044.44,
+          "heat_W": 60204200.0,
+          "sunlight_on_floor_W": 33687800.0,
+          "vault_water_absorbs_W": 138369000.0,
+          "vault_glass_radiates_W": 130376000.0,
+          "radiator_skin_m2": 424743.0,
+          "radiator_skin_capacity_W": 111865000.0,
+          "radiator_fins_m2": 0.0,
+          "radiator_fins_t": 0.0,
+          "battery_MWh": 7.21664,
+          "battery_t": 36.0832
+        },
+        "debris": {
+          "hits_per_year": {
+            "0.1 mm": 18923.9,
+            "1 mm": 630.797,
+            "3 mm": 63.0797,
+            "1 cm": 6.30797
+          },
+          "outer_panes_replaced_per_year": 63.0797,
+          "spares_t_per_year": 325.491,
+          "launches_per_year_v3": 8.13728,
+          "holed_cells_per_year": 6.30797
+        },
+        "compression_MN_m": {
+          "vault_meridional": 0.138545,
+          "vault_hoop": 0.10767,
+          "floor_hoop_MPa": 0.0,
+          "floor_merid_MPa": 0.0
+        },
+        "vault_hoop_cable_cm2_per_m": 165.065,
+        "dose_mSv_per_year": {
+          "value": 5.91388,
+          "range": [
+            2.95694,
+            11.8278
+          ]
+        }
+      },
+      "2": {
+        "sections": 2,
+        "people": 3520,
+        "masses_t": {
+          "hull carbon (both skins, x1.5)": 217553.0,
+          "deck and floor webs": 27825.7,
+          "vault glass and frames": 309296.0,
+          "vault cell walls": 26673.8,
+          "vault cables (meridional and hoop)": 90487.0,
+          "berths": 2460,
+          "edge rings (beam model)": 43779.1,
+          "solar collar (square, sunward end)": 2088.89,
+          "radiator fins": 0.0,
+          "batteries (eclipse season)": 72.1664,
+          "pumped heat loops in the floor water": 421.602
+        },
+        "structure_t": 720657.0,
+        "water_t": 9378140.0,
+        "water_floor_t": 3720000.0,
+        "water_vault_t": 5658140.0,
+        "water_floor_m": 4.41175,
+        "water_vault_m": 4.71975,
+        "r_vault_water_m": 608.899,
+        "city_t": 143345.0,
+        "air_t": 42478.1,
+        "total_t": 10284600.0,
+        "before_levers_t": 11190000.0,
+        "area_floor_m2": 843203.0,
+        "area_vault_m2": 1198820.0,
+        "spin_up_t": 215367.0,
+        "spares_first_year_t": 618.592,
+        "launches": {
+          "starship_v3": 262516,
+          "starship_18m": 52504
+        },
+        "build_days": {
+          "v3_florida": 328145.0,
+          "v3_with_louisiana": 29831.4,
+          "starship_18m_10_a_day": 6563.0
+        },
+        "costs_usd": {
+          "goal": {
+            "hardware_usd": 231150000000.0,
+            "launch_usd_v3": 10000000,
+            "launch_usd_18m": 25000000,
+            "total_usd_v3": 2856310000000.0,
+            "total_usd_18m": 1543750000000.0
+          },
+          "cheap": {
+            "hardware_usd": 620748000000.0,
+            "launch_usd_v3": 20000000,
+            "launch_usd_18m": 50000000,
+            "total_usd_v3": 5871070000000.0,
+            "total_usd_18m": 3245950000000.0
+          },
+          "realistic": {
+            "hardware_usd": 3821320000000.0,
+            "launch_usd_v3": 90000000,
+            "launch_usd_18m": 250000000,
+            "total_usd_v3": 27447800000000.0,
+            "total_usd_18m": 16947300000000.0
+          }
+        },
+        "power": {
+          "floor_W_m2": {
+            "equinox": 21.75,
+            "December": 40.2389,
+            "June": 79.9044
+          },
+          "floor_visible_share": 0.66,
+          "kW_per_person": {
+            "homes, life support, water, air": 4.0,
+            "industry and workshops": 1.0,
+            "the farm section's lamps (65 % of the diet, 45 m2 of crops a person)": 5.525
+          },
+          "electric_W": 37048000.0,
+          "collar_area_m2": 139259.0,
+          "collar_width_m": 32.2557,
+          "collar_t": 2088.89,
+          "heat_W": 128216000.0,
+          "sunlight_on_floor_W": 67375600.0,
+          "vault_water_absorbs_W": 271571000.0,
+          "vault_glass_radiates_W": 247779000.0,
+          "radiator_skin_m2": 849487.0,
+          "radiator_skin_capacity_W": 223730000.0,
+          "radiator_fins_m2": 0.0,
+          "radiator_fins_t": 0.0,
+          "battery_MWh": 14.4333,
+          "battery_t": 72.1664
+        },
+        "debris": {
+          "hits_per_year": {
+            "0.1 mm": 35964.6,
+            "1 mm": 1198.82,
+            "3 mm": 119.882,
+            "1 cm": 11.9882
+          },
+          "outer_panes_replaced_per_year": 119.882,
+          "spares_t_per_year": 618.592,
+          "launches_per_year_v3": 15.4648,
+          "holed_cells_per_year": 11.9882
+        },
+        "compression_MN_m": {
+          "vault_meridional": 0.168331,
+          "vault_hoop": 1.42381,
+          "floor_hoop_MPa": 0.0,
+          "floor_merid_MPa": 0.0
+        },
+        "vault_hoop_cable_cm2_per_m": 173.851,
+        "dose_mSv_per_year": {
+          "value": 5.91388,
+          "range": [
+            2.95694,
+            11.8278
+          ]
+        }
+      }
+    },
+    "dose": {
+      "label": "dawn-dusk sun-synchronous, 700 km, 98.2 deg (the drums' and the torus's orbit)",
+      "mSv_per_year": {
+        "0": 300.0,
+        "1": 87.2517,
+        "2": 43.7124,
+        "3": 22.4354,
+        "5": 5.91388
+      },
+      "uncertainty_factor": 2.0,
+      "basis": "No published figure for a resident behind a thin wall at 700 km SSO. Built from the ISS anchor: the ISS (400 km, 51.6 deg) gives 0.2-0.5 mSv/day effective inside, about 110 mSv/yr, roughly half trapped protons and half GCR. A polar orbit spends a third of each orbit at high latitude where the geomagnetic cut-off is low, so GCR is about 2.5-3 times the ISS's (150); trapped protons in the SAA rise steeply with height, about 2-3 times from 400 to 700 km (150). Factor 2 either way.",
+      "for_earth_background_m": 6.35275,
+      "for_worker_limit_m": 3.17236
+    }
   }
 }

@@ -213,5 +213,45 @@
     "structure": "sim/design6.py: a membrane shell of revolution (sim/shell.py) with the materials, load cases and sizing of sim/cradle.py; checked on a torus under pressure (0.03 %) and a spinning torus of mass (0.000 %). Everything stays in tension in every case that is not avoidable; the glass side needs no ribs. Results in docs/design6-2026-12-12.md.",
     "launch": "The 18 m Starship is not a published vehicle: 200 t packed to this orbit and $250 M a flight (realistic) are assumptions, station/launch.json vehicles.starship_18m.",
     "no_compartments": "One open tube (Rasmus). A leak empties the whole air volume, but it is 12 million m3: a 10 cm hole costs 1 % of the air in 22 hours; losing a whole pane pair (40 m2) brings the pressure to 35 kPa in about 13 minutes, so every building is a sealable refuge and robots patch from both sides. Fire cannot be closed off: rated materials, water mist and smoke extraction instead."
+  },
+  "sized": {
+    "note": "Dose, debris and battery added 2026-12-13 by sim/shield_power.py (the rest from sim/design6.py).",
+    "dose": {
+      "label": "dawn-dusk sun-synchronous, 700 km, 98.2 deg (the drums' and the torus's orbit)",
+      "mSv_per_year": {
+        "0": 300.0,
+        "1": 87.2517,
+        "2": 43.7124,
+        "3": 22.4354,
+        "5": 5.91388
+      },
+      "uncertainty_factor": 2.0,
+      "basis": "No published figure for a resident behind a thin wall at 700 km SSO. Built from the ISS anchor: the ISS (400 km, 51.6 deg) gives 0.2-0.5 mSv/day effective inside, about 110 mSv/yr, roughly half trapped protons and half GCR. A polar orbit spends a third of each orbit at high latitude where the geomagnetic cut-off is low, so GCR is about 2.5-3 times the ISS's (150); trapped protons in the SAA rise steeply with height, about 2-3 times from 400 to 700 km (150). Factor 2 either way.",
+      "for_earth_background_m": 6.35275,
+      "for_worker_limit_m": 3.17236
+    },
+    "debris": {
+      "hits_per_year": {
+        "0.1 mm": 5932.88,
+        "1 mm": 197.763,
+        "3 mm": 19.7763,
+        "1 cm": 1.97763
+      },
+      "outer_panes_replaced_per_year": 19.7763,
+      "spares_t_per_year": 102.046,
+      "launches_per_year_v3": 2.55114,
+      "holed_cells_per_year": 1.97763
+    },
+    "glass_m2": 197763,
+    "battery_MWh": 19.1,
+    "battery_t": 95.3,
+    "spares_first_year_t": 102.0,
+    "dose_mSv_per_year": {
+      "value": 5.91388,
+      "range": [
+        2.95694,
+        11.8278
+      ]
+    }
   }
 }

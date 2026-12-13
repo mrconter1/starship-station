@@ -1,0 +1,696 @@
+{
+ "drum": {
+  "1": {
+   "sections": 1,
+   "people": 580,
+   "masses_t": {
+    "hull carbon (both skins, x1.5)": 16992.916355149002,
+    "deck and floor webs": 4644.53057906715,
+    "vault glass and frames": 40588.2658877139,
+    "vault cell walls": 3500.344635665249,
+    "vault cables (meridional and hoop)": 6568.059409939984,
+    "berths": 0,
+    "edge rings (beam model)": 0.0,
+    "solar collar (square, sunward end)": 344.1915157878752,
+    "radiator fins": 0.0,
+    "batteries (eclipse season)": 11.891057291666668,
+    "pumped heat loops in the floor water": 70.37167544041138,
+    "hub and spokes": 1702.881305296759
+   },
+   "structure_t": 74423.45242135199,
+   "water_t": 1394213.7357070283,
+   "water_floor_t": 651708.0460809134,
+   "water_vault_t": 742505.6896261151,
+   "water_floor_m": 4.630471294041878,
+   "water_vault_m": 4.71975,
+   "r_vault_water_m": 204.81323641079203,
+   "city_t": 23926.36964973987,
+   "air_t": 1949.1265383032044,
+   "total_t": 1494512.6843164235,
+   "before_levers_t": 1595612.3381029074,
+   "area_floor_m2": 140743.35088082275,
+   "area_vault_m2": 157318.86002989885,
+   "spin_up_t": 21219.67978909423,
+   "spares_first_year_t": 81.1765317754278,
+   "launches": {
+    "starship_v3": 37896,
+    "starship_18m": 7580
+   },
+   "build_days": {
+    "v3_florida": 47370.0,
+    "v3_with_louisiana": 4306.363636363636,
+    "starship_18m_10_a_day": 947.5
+   },
+   "costs_usd": {
+    "goal": {
+     "hardware_usd": 25322461118.850994,
+     "launch_usd_v3": 10000000,
+     "launch_usd_18m": 25000000,
+     "total_usd_v3": 404282461118.851,
+     "total_usd_18m": 214822461118.85098
+    },
+    "cheap": {
+     "hardware_usd": 67919461259.47496,
+     "launch_usd_v3": 20000000,
+     "launch_usd_18m": 50000000,
+     "total_usd_v3": 825839461259.475,
+     "total_usd_18m": 446919461259.475
+    },
+    "realistic": {
+     "hardware_usd": 411009605008.8412,
+     "launch_usd_v3": 90000000,
+     "launch_usd_18m": 250000000,
+     "total_usd_v3": 3821649605008.8413,
+     "total_usd_18m": 2306009605008.8413
+    }
+   },
+   "power": {
+    "floor_W_m2": {
+     "equinox": 21.749964448792877,
+     "December": 40.23888636502949,
+     "June": 79.90436814208158
+    },
+    "floor_visible_share": 0.66,
+    "kW_per_person": {
+     "homes, life support, water, air": 4.0,
+     "industry and workshops": 1.0,
+     "the farm section's lamps (65 % of the diet, 45 m2 of crops a person)": 5.525
+    },
+    "electric_W": 6104500.0,
+    "collar_area_m2": 22946.10105252501,
+    "collar_width_m": 15.749808789060353,
+    "collar_t": 344.1915157878752,
+    "heat_W": 17350508.522331424,
+    "sunlight_on_floor_W": 11246008.522331422,
+    "vault_water_absorbs_W": 26298654.172169063,
+    "vault_glass_radiates_W": 32515469.398564827,
+    "radiator_skin_m2": 143884.9435344125,
+    "radiator_skin_capacity_W": 37895015.650614284,
+    "radiator_fins_m2": 0.0,
+    "radiator_fins_t": 0.0,
+    "battery_MWh": 2.3782114583333334,
+    "battery_t": 11.891057291666668
+   },
+   "debris": {
+    "hits_per_year": {
+     "0.1 mm": 4719.565800896965,
+     "1 mm": 157.31886002989884,
+     "3 mm": 15.731886002989885,
+     "1 cm": 1.5731886002989885
+    },
+    "outer_panes_replaced_per_year": 15.731886002989885,
+    "spares_t_per_year": 81.1765317754278,
+    "launches_per_year_v3": 2.0294132943856953,
+    "holed_cells_per_year": 1.5731886002989885
+   },
+   "compression_MN_m": {
+    "vault_meridional": 1.594092616526783,
+    "vault_hoop": 0.8709905472322185,
+    "floor_hoop_MPa": 0.0,
+    "floor_merid_MPa": 0.0
+   },
+   "vault_hoop_cable_cm2_per_m": 42.00126287818457,
+   "dose_mSv_per_year": {
+    "value": 5.9138790012612406,
+    "range": [
+     2.9569395006306203,
+     11.827758002522481
+    ]
+   }
+  },
+  "2": {
+   "sections": 2,
+   "people": 1160,
+   "masses_t": {
+    "hull carbon (both skins, x1.5)": 33985.832710298004,
+    "deck and floor webs": 9289.0611581343,
+    "vault glass and frames": 81176.5317754278,
+    "vault cell walls": 7000.689271330498,
+    "vault cables (meridional and hoop)": 13136.118819879968,
+    "berths": 0,
+    "edge rings (beam model)": 0.0,
+    "solar collar (square, sunward end)": 688.3830315757504,
+    "radiator fins": 0.0,
+    "batteries (eclipse season)": 23.782114583333335,
+    "pumped heat loops in the floor water": 140.74335088082276,
+    "hub and spokes": 3285.762610593518
+   },
+   "structure_t": 148726.90484270398,
+   "water_t": 2788427.4714140566,
+   "water_floor_t": 1303416.0921618268,
+   "water_vault_t": 1485011.3792522303,
+   "water_floor_m": 4.630471294041878,
+   "water_vault_m": 4.71975,
+   "r_vault_water_m": 204.81323641079203,
+   "city_t": 47852.73929947974,
+   "air_t": 3898.2530766064087,
+   "total_t": 2988905.368632847,
+   "before_levers_t": 3191224.676205815,
+   "area_floor_m2": 281486.7017616455,
+   "area_vault_m2": 314637.7200597977,
+   "spin_up_t": 42437.49336673678,
+   "spares_first_year_t": 162.3530635508556,
+   "launches": {
+    "starship_v3": 75788,
+    "starship_18m": 15158
+   },
+   "build_days": {
+    "v3_florida": 94735.0,
+    "v3_with_louisiana": 8612.272727272726,
+    "starship_18m_10_a_day": 1894.75
+   },
+   "costs_usd": {
+    "goal": {
+     "hardware_usd": 50008922237.70199,
+     "launch_usd_v3": 10000000,
+     "launch_usd_18m": 25000000,
+     "total_usd_v3": 807888922237.702,
+     "total_usd_18m": 428958922237.70197
+    },
+    "cheap": {
+     "hardware_usd": 134542922518.94992,
+     "launch_usd_v3": 20000000,
+     "launch_usd_18m": 50000000,
+     "total_usd_v3": 1650302922518.95,
+     "total_usd_18m": 892442922518.95
+    },
+    "realistic": {
+     "hardware_usd": 818419210017.6824,
+     "launch_usd_v3": 90000000,
+     "launch_usd_18m": 250000000,
+     "total_usd_v3": 7639339210017.683,
+     "total_usd_18m": 4607919210017.683
+    }
+   },
+   "power": {
+    "floor_W_m2": {
+     "equinox": 21.749964448792877,
+     "December": 40.23888636502949,
+     "June": 79.90436814208158
+    },
+    "floor_visible_share": 0.66,
+    "kW_per_person": {
+     "homes, life support, water, air": 4.0,
+     "industry and workshops": 1.0,
+     "the farm section's lamps (65 % of the diet, 45 m2 of crops a person)": 5.525
+    },
+    "electric_W": 12209000.0,
+    "collar_area_m2": 45892.20210505002,
+    "collar_width_m": 30.52689765284532,
+    "collar_t": 688.3830315757504,
+    "heat_W": 34701017.04466285,
+    "sunlight_on_floor_W": 22492017.044662844,
+    "vault_water_absorbs_W": 26298654.172169063,
+    "vault_glass_radiates_W": 65030938.79712965,
+    "radiator_skin_m2": 287769.887068825,
+    "radiator_skin_capacity_W": 75790031.30122857,
+    "radiator_fins_m2": 0.0,
+    "radiator_fins_t": 0.0,
+    "battery_MWh": 4.756422916666667,
+    "battery_t": 23.782114583333335
+   },
+   "debris": {
+    "hits_per_year": {
+     "0.1 mm": 9439.13160179393,
+     "1 mm": 314.6377200597977,
+     "3 mm": 31.46377200597977,
+     "1 cm": 3.146377200597977
+    },
+    "outer_panes_replaced_per_year": 31.46377200597977,
+    "spares_t_per_year": 162.3530635508556,
+    "launches_per_year_v3": 4.058826588771391,
+    "holed_cells_per_year": 3.146377200597977
+   },
+   "compression_MN_m": {
+    "vault_meridional": 1.594092616526783,
+    "vault_hoop": 0.8709905472322185,
+    "floor_hoop_MPa": 0.0,
+    "floor_merid_MPa": 0.0
+   },
+   "vault_hoop_cable_cm2_per_m": 42.00126287818457,
+   "dose_mSv_per_year": {
+    "value": 5.9138790012612406,
+    "range": [
+     2.9569395006306203,
+     11.827758002522481
+    ]
+   }
+  },
+  "4": {
+   "sections": 4,
+   "people": 2320,
+   "masses_t": {
+    "hull carbon (both skins, x1.5)": 67971.66542059601,
+    "deck and floor webs": 18578.1223162686,
+    "vault glass and frames": 162353.0635508556,
+    "vault cell walls": 14001.378542660996,
+    "vault cables (meridional and hoop)": 26272.237639759936,
+    "berths": 0,
+    "edge rings (beam model)": 0.0,
+    "solar collar (square, sunward end)": 1376.7660631515007,
+    "radiator fins": 0.0,
+    "batteries (eclipse season)": 47.56422916666667,
+    "pumped heat loops in the floor water": 281.4867017616455,
+    "hub and spokes": 6371.525221187036
+   },
+   "structure_t": 297253.80968540796,
+   "water_t": 5576854.942828113,
+   "water_floor_t": 2606832.1843236536,
+   "water_vault_t": 2970022.7585044606,
+   "water_floor_m": 4.630471294041878,
+   "water_vault_m": 4.71975,
+   "r_vault_water_m": 204.81323641079203,
+   "city_t": 95705.47859895948,
+   "air_t": 7796.5061532128175,
+   "total_t": 5977610.737265694,
+   "before_levers_t": 6382449.35241163,
+   "area_floor_m2": 562973.403523291,
+   "area_vault_m2": 629275.4401195954,
+   "spin_up_t": 84871.87638105408,
+   "spares_first_year_t": 324.7061271017112,
+   "launches": {
+    "starship_v3": 151571,
+    "starship_18m": 30315
+   },
+   "build_days": {
+    "v3_florida": 189463.75,
+    "v3_with_louisiana": 17223.977272727272,
+    "starship_18m_10_a_day": 3789.375
+   },
+   "costs_usd": {
+    "goal": {
+     "hardware_usd": 99357844475.40398,
+     "launch_usd_v3": 10000000,
+     "launch_usd_18m": 25000000,
+     "total_usd_v3": 1615067844475.404,
+     "total_usd_18m": 857232844475.4039
+    },
+    "cheap": {
+     "hardware_usd": 267725845037.89984,
+     "launch_usd_v3": 20000000,
+     "launch_usd_18m": 50000000,
+     "total_usd_v3": 3299145845037.9,
+     "total_usd_18m": 1783475845037.9
+    },
+    "realistic": {
+     "hardware_usd": 1632838420035.3647,
+     "launch_usd_v3": 90000000,
+     "launch_usd_18m": 250000000,
+     "total_usd_v3": 15274228420035.365,
+     "total_usd_18m": 9211588420035.365
+    }
+   },
+   "power": {
+    "floor_W_m2": {
+     "equinox": 21.749964448792877,
+     "December": 40.23888636502949,
+     "June": 79.90436814208158
+    },
+    "floor_visible_share": 0.66,
+    "kW_per_person": {
+     "homes, life support, water, air": 4.0,
+     "industry and workshops": 1.0,
+     "the farm section's lamps (65 % of the diet, 45 m2 of crops a person)": 5.525
+    },
+    "electric_W": 24418000.0,
+    "collar_area_m2": 91784.40421010004,
+    "collar_width_m": 57.76565308348705,
+    "collar_t": 1376.7660631515007,
+    "heat_W": 69402034.0893257,
+    "sunlight_on_floor_W": 44984034.08932569,
+    "vault_water_absorbs_W": 26298654.172169063,
+    "vault_glass_radiates_W": 130061877.5942593,
+    "radiator_skin_m2": 575539.77413765,
+    "radiator_skin_capacity_W": 151580062.60245714,
+    "radiator_fins_m2": 0.0,
+    "radiator_fins_t": 0.0,
+    "battery_MWh": 9.512845833333333,
+    "battery_t": 47.56422916666667
+   },
+   "debris": {
+    "hits_per_year": {
+     "0.1 mm": 18878.26320358786,
+     "1 mm": 629.2754401195954,
+     "3 mm": 62.92754401195954,
+     "1 cm": 6.292754401195954
+    },
+    "outer_panes_replaced_per_year": 62.92754401195954,
+    "spares_t_per_year": 324.7061271017112,
+    "launches_per_year_v3": 8.117653177542781,
+    "holed_cells_per_year": 6.292754401195954
+   },
+   "compression_MN_m": {
+    "vault_meridional": 1.594092616526783,
+    "vault_hoop": 0.8709905472322185,
+    "floor_hoop_MPa": 0.0,
+    "floor_merid_MPa": 0.0
+   },
+   "vault_hoop_cable_cm2_per_m": 42.00126287818457,
+   "dose_mSv_per_year": {
+    "value": 5.9138790012612406,
+    "range": [
+     2.9569395006306203,
+     11.827758002522481
+    ]
+   }
+  }
+ },
+ "drum5": {
+  "1": {
+   "sections": 1,
+   "people": 1760,
+   "masses_t": {
+    "hull carbon (both skins, x1.5)": 134190.1515553514,
+    "deck and floor webs": 13912.857225687756,
+    "vault glass and frames": 162745.6524352739,
+    "vault cell walls": 14035.235529786216,
+    "vault cables (meridional and hoop)": 65944.46885249861,
+    "berths": 2460,
+    "edge rings (beam model)": 0.0,
+    "solar collar (square, sunward end)": 1044.443220321828,
+    "radiator fins": 0.0,
+    "batteries (eclipse season)": 36.08320833333333,
+    "pumped heat loops in the floor water": 210.8008670558751
+   },
+   "structure_t": 394579.6928943089,
+   "water_t": 4811972.762076456,
+   "water_floor_t": 1834768.1377300064,
+   "water_vault_t": 2977204.6243464495,
+   "water_floor_m": 4.351898935130283,
+   "water_vault_m": 4.71975,
+   "r_vault_water_m": 639.543311132045,
+   "city_t": 71672.29479899754,
+   "air_t": 10944.150928670944,
+   "total_t": 5289168.900698433,
+   "before_levers_t": 5794271.737647733,
+   "area_floor_m2": 421601.7341117502,
+   "area_vault_m2": 630797.1024623018,
+   "spin_up_t": 116781.98727987397,
+   "spares_first_year_t": 325.49130487054776,
+   "launches": {
+    "starship_v3": 135157,
+    "starship_18m": 27032
+   },
+   "build_days": {
+    "v3_florida": 168946.25,
+    "v3_with_louisiana": 15358.749999999998,
+    "starship_18m_10_a_day": 3379.0
+   },
+   "costs_usd": {
+    "goal": {
+     "hardware_usd": 126150761293.71657,
+     "launch_usd_v3": 10000000,
+     "launch_usd_18m": 25000000,
+     "total_usd_v3": 1477720761293.7166,
+     "total_usd_18m": 801950761293.7166
+    },
+    "cheap": {
+     "hardware_usd": 338375066700.67053,
+     "launch_usd_v3": 20000000,
+     "launch_usd_18m": 50000000,
+     "total_usd_v3": 3041515066700.6704,
+     "total_usd_18m": 1689975066700.6704
+    },
+    "realistic": {
+     "hardware_usd": 2083416530615.565,
+     "launch_usd_v3": 90000000,
+     "launch_usd_18m": 250000000,
+     "total_usd_v3": 14247546530615.564,
+     "total_usd_18m": 8841416530615.564
+    }
+   },
+   "power": {
+    "floor_W_m2": {
+     "equinox": 21.749964448792877,
+     "December": 40.23888636502949,
+     "June": 79.90436814208158
+    },
+    "floor_visible_share": 0.66,
+    "kW_per_person": {
+     "homes, life support, water, air": 4.0,
+     "industry and workshops": 1.0,
+     "the farm section's lamps (65 % of the diet, 45 m2 of crops a person)": 5.525
+    },
+    "electric_W": 18524000.0,
+    "collar_area_m2": 69629.5480214552,
+    "collar_width_m": 16.317083670803413,
+    "collar_t": 1044.443220321828,
+    "heat_W": 60204194.681477465,
+    "sunlight_on_floor_W": 33687820.171805285,
+    "vault_water_absorbs_W": 138368757.0865497,
+    "vault_glass_radiates_W": 130376382.57687752,
+    "radiator_skin_m2": 424743.32676534005,
+    "radiator_skin_capacity_W": 111864762.3572719,
+    "radiator_fins_m2": 0.0,
+    "radiator_fins_t": 0.0,
+    "battery_MWh": 7.216641666666666,
+    "battery_t": 36.08320833333333
+   },
+   "debris": {
+    "hits_per_year": {
+     "0.1 mm": 18923.913073869055,
+     "1 mm": 630.7971024623018,
+     "3 mm": 63.079710246230185,
+     "1 cm": 6.307971024623019
+    },
+    "outer_panes_replaced_per_year": 63.079710246230185,
+    "spares_t_per_year": 325.49130487054776,
+    "launches_per_year_v3": 8.137282621763694,
+    "holed_cells_per_year": 6.307971024623019
+   },
+   "compression_MN_m": {
+    "vault_meridional": 0.13854484708564926,
+    "vault_hoop": 0.10766974238721311,
+    "floor_hoop_MPa": 0.0,
+    "floor_merid_MPa": 0.0
+   },
+   "vault_hoop_cable_cm2_per_m": 165.06480150462866,
+   "dose_mSv_per_year": {
+    "value": 5.9138790012612406,
+    "range": [
+     2.9569395006306203,
+     11.827758002522481
+    ]
+   }
+  },
+  "2": {
+   "sections": 2,
+   "people": 3520,
+   "masses_t": {
+    "hull carbon (both skins, x1.5)": 217552.94001935626,
+    "deck and floor webs": 27825.714451375512,
+    "vault glass and frames": 309295.97180717444,
+    "vault cell walls": 26673.780514378417,
+    "vault cables (meridional and hoop)": 90487.01839242797,
+    "berths": 2460,
+    "edge rings (beam model)": 43779.12606354956,
+    "solar collar (square, sunward end)": 2088.886440643656,
+    "radiator fins": 0.0,
+    "batteries (eclipse season)": 72.16641666666666,
+    "pumped heat loops in the floor water": 421.6017341117503
+   },
+   "structure_t": 720657.2058396842,
+   "water_t": 9378141.237979852,
+   "water_floor_t": 3720003.0095422096,
+   "water_vault_t": 5658138.228437642,
+   "water_floor_m": 4.411750128803052,
+   "water_vault_m": 4.71975,
+   "r_vault_water_m": 608.8992556683153,
+   "city_t": 143344.5895979951,
+   "air_t": 42478.14275906873,
+   "total_t": 10284621.176176598,
+   "before_levers_t": 11190002.71863578,
+   "area_floor_m2": 843203.4682235006,
+   "area_vault_m2": 1198821.5961518388,
+   "spin_up_t": 215367.4258601475,
+   "spares_first_year_t": 618.5919436143488,
+   "launches": {
+    "starship_v3": 262516,
+    "starship_18m": 52504
+   },
+   "build_days": {
+    "v3_florida": 328145.0,
+    "v3_with_louisiana": 29831.363636363632,
+    "starship_18m_10_a_day": 6563.0
+   },
+   "costs_usd": {
+    "goal": {
+     "hardware_usd": 231150376994.18073,
+     "launch_usd_v3": 10000000,
+     "launch_usd_18m": 25000000,
+     "total_usd_v3": 2856310376994.1807,
+     "total_usd_18m": 1543750376994.1807
+    },
+    "cheap": {
+     "hardware_usd": 620747897833.622,
+     "launch_usd_v3": 20000000,
+     "launch_usd_18m": 50000000,
+     "total_usd_v3": 5871067897833.622,
+     "total_usd_18m": 3245947897833.622
+    },
+    "realistic": {
+     "hardware_usd": 3821321669877.89,
+     "launch_usd_v3": 90000000,
+     "launch_usd_18m": 250000000,
+     "total_usd_v3": 27447761669877.89,
+     "total_usd_18m": 16947321669877.89
+    }
+   },
+   "power": {
+    "floor_W_m2": {
+     "equinox": 21.749964448792877,
+     "December": 40.23888636502949,
+     "June": 79.90436814208158
+    },
+    "floor_visible_share": 0.66,
+    "kW_per_person": {
+     "homes, life support, water, air": 4.0,
+     "industry and workshops": 1.0,
+     "the farm section's lamps (65 % of the diet, 45 m2 of crops a person)": 5.525
+    },
+    "electric_W": 37048000.0,
+    "collar_area_m2": 139259.0960429104,
+    "collar_width_m": 32.25567684269447,
+    "collar_t": 2088.886440643656,
+    "heat_W": 128215816.58706158,
+    "sunlight_on_floor_W": 67375640.34361058,
+    "vault_water_absorbs_W": 271570776.448191,
+    "vault_glass_radiates_W": 247778600.20474,
+    "radiator_skin_m2": 849486.6535306801,
+    "radiator_skin_capacity_W": 223729524.7145438,
+    "radiator_fins_m2": 0.0,
+    "radiator_fins_t": 0.0,
+    "battery_MWh": 14.433283333333332,
+    "battery_t": 72.16641666666666
+   },
+   "debris": {
+    "hits_per_year": {
+     "0.1 mm": 35964.64788455516,
+     "1 mm": 1198.8215961518388,
+     "3 mm": 119.88215961518388,
+     "1 cm": 11.988215961518389
+    },
+    "outer_panes_replaced_per_year": 119.88215961518388,
+    "spares_t_per_year": 618.5919436143488,
+    "launches_per_year_v3": 15.46479859035872,
+    "holed_cells_per_year": 11.988215961518389
+   },
+   "compression_MN_m": {
+    "vault_meridional": 0.1683310434597019,
+    "vault_hoop": 1.4238099100453547,
+    "floor_hoop_MPa": 0.0,
+    "floor_merid_MPa": 0.0
+   },
+   "vault_hoop_cable_cm2_per_m": 173.8506651630148,
+   "dose_mSv_per_year": {
+    "value": 5.9138790012612406,
+    "range": [
+     2.9569395006306203,
+     11.827758002522481
+    ]
+   }
+  }
+ },
+ "drum6": {
+  "glass_m2": 197762.7627037183,
+  "debris": {
+   "hits_per_year": {
+    "0.1 mm": 5932.882881111549,
+    "1 mm": 197.7627627037183,
+    "3 mm": 19.77627627037183,
+    "1 cm": 1.977627627037183
+   },
+   "outer_panes_replaced_per_year": 19.77627627037183,
+   "spares_t_per_year": 102.04558555511865,
+   "launches_per_year_v3": 2.551139638877966,
+   "holed_cells_per_year": 1.977627627037183
+  },
+  "battery_MWh": 19.050625,
+  "battery_t": 95.253125,
+  "dose_mSv_per_year": {
+   "value": 5.9138790012612406,
+   "range": [
+    2.9569395006306203,
+    11.827758002522481
+   ]
+  },
+  "spares_first_year_t": 102.04558555511865
+ },
+ "dose": {
+  "sso700": {
+   "label": "dawn-dusk sun-synchronous, 700 km, 98.2 deg (the drums' and the torus's orbit)",
+   "mSv_per_year": {
+    "0": 300.0,
+    "1": 87.25168540590046,
+    "2": 43.71240041782986,
+    "3": 22.435390022677893,
+    "5": 5.9138790012612406
+   },
+   "uncertainty_factor": 2.0,
+   "basis": "No published figure for a resident behind a thin wall at 700 km SSO. Built from the ISS anchor: the ISS (400 km, 51.6 deg) gives 0.2-0.5 mSv/day effective inside, about 110 mSv/yr, roughly half trapped protons and half GCR. A polar orbit spends a third of each orbit at high latitude where the geomagnetic cut-off is low, so GCR is about 2.5-3 times the ISS's (150); trapped protons in the SAA rise steeply with height, about 2-3 times from 400 to 700 km (150). Factor 2 either way.",
+   "for_earth_background_m": 6.352749835116717,
+   "for_worker_limit_m": 3.172357608233667
+  },
+  "eleo500": {
+   "label": "equatorial, 500 km, 0-5 deg",
+   "mSv_per_year": {
+    "0": 19.0,
+    "1": 8.568261967591054,
+    "2": 4.370182813610311,
+    "3": 2.243531878720396,
+    "5": 0.5913878998027156
+   },
+   "uncertainty_factor": 1.5,
+   "basis": "Globus and Strout (NSS Journal of Space Settlement 2017, OLTARIS runs) and Globus et al. (USU SmallSat, ELEO): about 19 mSv/yr behind the pressure vessel alone at 500 km and about 5 deg, rising to 40 at 10 deg and 148 at 15 deg as the orbit starts to cross the South Atlantic Anomaly. Mostly GCR, strongly cut by the equatorial geomagnetic cut-off (about 14 GV); split here 15 GCR, 4 trapped. Factor 1.5 either way.",
+   "for_earth_background_m": 2.898874879943399,
+   "for_worker_limit_m": 0.15000000000000002
+  },
+  "leo28": {
+   "label": "28.5 deg, 500 km (straight east from Florida)",
+   "mSv_per_year": {
+    "0": 200.0,
+    "1": 30.51031852620008,
+    "2": 14.580411304482759,
+    "3": 7.478528100414389,
+    "5": 1.9712930033604914
+   },
+   "uncertainty_factor": 2.0,
+   "basis": "Between the two: Globus's 15 deg figure (148 mSv/yr) shows the SAA dominating once it is crossed; at 28.5 deg every day crosses it (Hubble, 540 km, 28.5 deg, is known for SAA passes). Trapped 150, GCR 50 (cut-off about 10 GV, a third of the ISS's GCR). Factor 2 either way.",
+   "for_earth_background_m": 4.704831414169516,
+   "for_worker_limit_m": 1.5355065388925102
+  }
+ },
+ "dose_model": {
+  "X0_m": 0.15,
+  "LT_m": 0.2,
+  "LG_m": 1.5,
+  "earth_background_mSv": 2.4,
+  "worker_limit_mSv": 20.0
+ },
+ "debris_flux_per_m2_year": {
+  "sso700": {
+   "0.1 mm": 0.03,
+   "1 mm": 0.001,
+   "3 mm": 0.0001,
+   "1 cm": 1e-05
+  },
+  "eleo500": {
+   "0.1 mm": 0.005,
+   "1 mm": 0.0001,
+   "3 mm": 1e-05,
+   "1 cm": 1e-06
+  }
+ },
+ "debris_basis": "ORDEM 3.1 (NASA/TP-20220004345) and the ORDEM 3.1 / MASTER-8 comparison (8th European Conference on Space Debris): read as orders of magnitude for a circular orbit near 700-800 km SSO; ORDEM 3.2 (2022) is 4-5 times higher at 3 mm and 1 cm, MASTER-8 3 times higher at 1 cm, so take the numbers as low by up to 5x. Equatorial 500 km about ten times lower (few crossing orbits, lower altitude). Micrometeoroids (Grun) add about 1e-5 /m2/yr above 1 mm, included.",
+ "sources": [
+  "Globus, A. and Strout, J., Orbital Space Settlement Radiation Shielding, NSS Journal of Space Settlement (2017): https://nss.org/wp-content/uploads/NSS-JOURNAL-Orbital-Space-Settlement-Radiation-Shielding.pdf",
+  "Globus et al., Equatorial Low Earth Orbit (ELEO): An Orbital Incubator and Nursery, USU SmallSat: https://digitalcommons.usu.edu/cgi/viewcontent.cgi?article=5938&context=smallsat",
+  "NASA OCHMO, Radiation Protection technical brief (ISS dose rates): https://www.nasa.gov/wp-content/uploads/2023/03/radiation-protection-technical-brief-ochmo.pdf",
+  "ISS effective dose 0.2-0.5 mSv/day, half trapped protons and half GCR (review): https://pmc.ncbi.nlm.nih.gov/articles/PMC10919966",
+  "SiPM radiation study, SPENVIS AP8/AE8 for a 600 km SSO (proton dose dominates behind thin Al): https://arxiv.org/pdf/2003.08213",
+  "NASA ORDEM 3.1 process document, NASA/TP-20220004345: https://ntrs.nasa.gov/api/citations/20220004345/downloads/TP-20220004345_ORDEM31_Process_Doc_final_20220314.pdf",
+  "Flux comparison of MASTER-8 and ORDEM 3.1 (8th European Conference on Space Debris): https://conference.sdo.esoc.esa.int/proceedings/sdc8/paper/11/SDC8-paper11.pdf",
+  "NASA Orbital Debris Quarterly News 26-2 (ORDEM 3.2 against 3.1): https://ntrs.nasa.gov/api/citations/20220008828/downloads/ODQN%2026-2_final%20version.pdf"
+ ],
+ "checks_pass": true
+}

@@ -304,10 +304,39 @@ and played back with the same Speed control as the orbit (1x, 60x, 600x,
 - a **Starship propellant** bar (rocket equation, RVac Isp 380 s): about
   70 t at orbit insertion, 55 t kept for deorbit margin and landing.
   Assumed, as V3 figures are not published: ~150 t dry, 35 t landing reserve
-- **drag**: the station sinks by sqrt(mu a) x rho x Cd x A/m (Cd 2.2,
-  rho 2.5e-12 kg/m3 at 400 km; 1e-12 to 1e-11 as the Sun varies): about
-  30-50 m/day. The altitude is in the label; a docked Starship reboosts the
-  station when it is below 398 km, and its propellant is counted in the cost
+- **drag**: the station sinks by sqrt(mu a) x rho x Cd x A/m (Cd 2.2),
+  worked out for **what is built so far**, not the finished station: each
+  part adds its area facing the flight and its mass as it arrives (a ring
+  part its mean projected area, a drum's floor hoop side on as its panels go
+  up, the torus's hull round the ring), and a docked Starship adds its own
+  while it stays. A half-built station is light for its size, so it sinks
+  faster: the ring's hub alone with a ship docked about 120 m/day at 400 km,
+  design 5's first floor panels about 4 m/day at 700 km against 0.07-0.2
+  m/day finished. The air follows an **11-year solar cycle** over the mission
+  calendar (`station/launch.json`, `build_physics`): log-symmetric between
+  the orbit's quiet and active density (1e-12 to 1e-11 kg/m3 at 400 km, 1e-14
+  to 3e-13 at 700 km), maxima at 2025 and 2036, so a 4-year or 56-year build
+  sees the real swings. The altitude and today's sink rate are in the label;
+  a docked Starship reboosts the station when it is below 398 km (698 km),
+  and its propellant is counted in the cost
+- **build propellant for the drums and the torus** (`build_physics`, shown
+  under Cost and in the label as it is spent, its launches in the launch
+  count): spin-up of everything the finished station carries, air included
+  (I / R^2 x (exp(w R / ve) - 1), rim thrusters at Isp 310 s): about 960 t
+  (design 4), 12,700 t (design 5), 27,400 t (design 6); the assembly tugs,
+  per part from its berth and back (start and stop, the Coriolis term of a
+  straight line through the orbit's rotating frame, holding against the tide
+  on the way and while berthing): about 150 t, 2,500 t and 2,100 t. That is
+  36, 387 and 150 more launches (2 %, 2.4 %, 1.3 %); design 6 about $48 B
+  more, realistic
+- **berths on trusses**: a Starship parked beside an unspun station is in a
+  slightly different orbit and would have to thrust against the tide all the
+  time it is parked: 130-330 kg an hour for a loaded V3 off the drums, about
+  a tonne an hour for the 18 m ship off the torus, some 16,000 t over design
+  5's build (16,770 visits of about 3 hours). A 30 t truss per berth (300 t, an estimate) holds a ship for
+  nothing, so the drums' ten berths are on short trusses from the floor's end
+  ring and the torus's beside the tube's flank. A ship waiting 2 km behind
+  (same orbit, other phase) needs no thrust
 - each Starship docks at the hub's lower port; the first one parks and the
   hub flies itself out
 - a free-flying assembly tug (6 t dry, 600 kg propellant, Isp 310 s, 1.8 kN)

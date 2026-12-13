@@ -1075,6 +1075,8 @@ float getShadowFar( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensi
     }
     return out;
   }
+  // the drum sized with its shield (station/drum*.json "sized", from sim/shield_power.py), by number of sections
+  const drumSized = n => (DR.sized && DR.sized.by_sections[String(n)]) || null;
   function drumGeom(n) {
     const R = DR.radius_m, len = n * DR.section_length_m;
     const w = DR.spin_rpm * 2 * P / 60;
@@ -1083,8 +1085,18 @@ float getShadowFar( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensi
     const city = sum('paving') + sum('hall') + sum('house') + sum('wall') + sum('step') + sum('ramp') + sum('water'), soil = sum('soil') + sum('mound'), trees = sum('tree');
     const launchesOf = type => packLaunches(sp.T[type].items, sp.T[type].cap).length;
     const launchBy = Object.fromEntries([...sp.order, 'tree'].map(t => [t, launchesOf(t)]));
+    // with the 5 m water-equivalent shield always on (sim/shield_power.py): what the sized design carries beyond
+    // the parts drawn here (the water, the heavier hull and cables, cell walls, edge rings, collar, batteries,
+    // a year of spare panes) flies after the parts as bulk cargo
+    const sz = drumSized(n), partsT = structure + city + soil + trees;
+    const shield = sz ? (() => {
+      const cargo = Math.max(0, sz.total_t - sz.air_t + sz.spares_first_year_t - partsT);
+      const extraStruct = Math.max(0, cargo - sz.water_t - sz.spares_first_year_t);
+      return { sz, cargo, water: sz.water_t, waterFloor: sz.water_floor_t, waterVault: sz.water_vault_t, rVault: sz.r_vault_water_m,
+        tankR: R + sz.water_floor_m / 2, extraStruct, spares: sz.spares_first_year_t, launches: Math.ceil(cargo / DR.launch_payload_t) };
+    })() : null;
     return {
-      n, R, len, w, g: w * w * R / 9.80665, floorArea: 2 * P * R * len, sectionFloor: 2 * P * R * DR.section_length_m,
+      n, R, len, w, g: w * w * R / 9.80665, floorArea: 2 * P * R * len, sectionFloor: 2 * P * R * DR.section_length_m, shield,
       volume: vaultOf(n).volume, airT: vaultOf(n).airT, people: n * CT.population, vault: vaultOf(n),
       structure, city, soil, trees, vaultMass: sum('vault'), mass: structure + city + soil + trees,
       launches: Object.values(launchBy).reduce((a, b) => a + b, 0), launchBy,
@@ -2543,12 +2555,11 @@ void main() {
       sp.T.window.items.map(it => new THREE.Matrix4().makeRotationZ(it.a + P / 2).setPosition(0, 0, it.z)),
       { label: 'glass floor', approach: m4 => radialOut(m4), radius: 1, center: new THREE.Vector3(0, -R, 0),
         shadow: i => i === 0 });
-    // solar panels: a flat band hanging out from the rim at the end that faces the Sun, across the axis, so
-    // it faces the Sun (8 to 32 degrees off square) the whole year and turns with the drum. No mirrors.
+    // solar panels: a flat collar hanging out from the rim at the end that faces the Sun, square to the axis, so
+    // it faces the Sun (8 to 32 degrees off square) the whole year and turns with the drum. No mirrors. Its width
+    // is sized for the town's electricity (station/drum*.json sized, sim/shield_power.py); its back is pale, with ribs
     {
-      // (it flares 30 degrees toward the Sun instead of standing square to the axis: that costs about a
-      // seventh of the light and lets the band be seen from the side; its back is pale, with ribs)
-      const BW = SH.solar_band_m, zS = d.len / 2 + 0.6, pos = [], uv = [], seg = 2, FL = P / 6;
+      const szn = drumSized(n), BW = szn ? szn.power.collar_width_m : SH.solar_band_m, zS = d.len / 2 + 0.6, pos = [], uv = [], seg = 2, FL = 0;
       const pt = (r, th) => [r * Math.sin(th), -r * Math.cos(th), (r - RO) * Math.tan(FL)];
       const RB = RO + BW * Math.cos(FL);
       for (let i = 0; i < seg; i++) {
@@ -4372,8 +4383,9 @@ void main() {
     <dt>Tallest building</dt><dd>${Cg.tower_max_m} m <small>(at the middle line; never within ${Cg.glass_clearance_m} m of the glass)</small></dd>
     <dt>Food</dt><dd><small>all grown inside, grown meat included: ${fmt(CITY6.farms.grow_m2 / 1000, 0)} thousand m² of farm decks under lamps feed ${fmt(T.farms_feed, 0)} people</small></dd>
     <dt>Daylight</dt><dd><small>${fmt(T.daylight.town_W_m2.June, 0)}-${fmt(T.daylight.town_W_m2.equinox, 0)} W/m² on the town round the clock, aqua, from the sunward side (Earth: 180-200)</small></dd>
-    <dt>Power</dt><dd>${fmt(T.power.electric_MW, 1)} MW <small>(solar collar ${fmt(T.solar_collar.width_m, 0)} m wide at the sunward end; heat out ${fmt(T.heat.total_MW, 0)} MW)</small></dd>
+    <dt>Power</dt><dd>${fmt(T.power.electric_MW, 1)} MW <small>(solar collar ${fmt(T.solar_collar.width_m, 0)} m wide at the sunward end${T.sized ? `; ${fmt(T.sized.battery_MWh, 1)} MWh of batteries for the ${ORB.eclipse.max_min} min eclipses of May to August` : ''}; heat out ${fmt(T.heat.total_MW, 0)} MW)</small></dd>
     <dt>Shield</dt><dd><small>5 m of water equivalent all round: ${fmt(T.glass_side.water_m, 1)} m of clear water between two glass skins, ${fmt(T.shield.polyethylene_m, 1)} m of polyethylene under the town</small></dd>
+    ${T.sized ? doseRow(T.sized.dose) + debrisRow(T.sized.debris, T.sized.glass_m2) : ''}
     <dt>Air</dt><dd>${fmt(T.air_volume_m3 / 1e6, 1)} million m³ at ${T.atmosphere_kpa} kPa, 34 % O₂</dd>
     <dt>Mass (est.)</dt><dd>${fmt(T.total_t / 1e6, 2)} Mt <small>(water ${kt(M['water over the glass'])}, polyethylene ${kt(M['polyethylene under the town'])}, town and farms ${kt(M['town and farms: valley'] + M['town and farms: terraces'] + M['town and farms: farms'])}, structure about ${kt(T.total_t - M['water over the glass'] - M['polyethylene under the town'] - M['town and farms: valley'] - M['town and farms: terraces'] - M['town and farms: farms'] - M.air)})</small></dd>
     <dt>Launches</dt><dd>${fmt(T.launches.starship_18m + torusBudget().launches, 0)} <small>18 m Starships (an assumed vehicle, ${T.launch_payload_t} t a launch; ${torusBudget().launches} of them build propellant and berth trusses); ${fmt(T.launches.starship_v3, 0)} with Starship V3</small></dd>
@@ -4399,9 +4411,18 @@ void main() {
     <dt>Floor speed</dt><dd>${fmt(d.rimSpeed, 1)} m/s</dd>
     <dt>Hull panel</dt><dd>${DR.panel_width_m} × ${DR.panel_length_m} m</dd>
     <dt>Panels per section</dt><dd>${d.panelsAround} around × ${d.panelRings}; ${fmt(d.vaultPanels / d.n, 0)} vault panels</dd>
-    <dt>Mass (est.)</dt><dd>${fmt(d.mass, 0)} t <small>(structure ${fmt(d.structure, 0)} t, of it glass vault ${fmt(d.vaultMass, 0)} t; city ${fmt(d.city, 0)} t; soil ${fmt(d.soil, 0)} t; trees ${fmt(d.trees, 0)} t)</small></dd>
-    <dt>Launches</dt><dd>${fmt(d.launches + drumBudget(builtCache[DKEY]).launches, 0)} <small>(${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')} · ${drumBudget(builtCache[DKEY]).launches} build propellant and berth trusses)</small></dd>
-    <dt>Radiation shielding</dt><dd class="warn">${DR.shield.water_m} m of clear water between two glass skins over the vault and in tanks under the floor: shown in the picture (its colour and bending of light are worked out, not tuned); its mass, launches and cost are not counted yet. Solar panels: a ${DR.shield.solar_band_m} m band on the rim, facing the Sun (first estimate)</dd>`;
+    ${d.shield ? (() => { const S = d.shield, z = S.sz, bud = drumBudget(builtCache[DKEY]), kt = v => `${fmt(v / 1000, 0)} kt`, yr = v => fmt(v / 365.25, v < 3650 ? 1 : 0);
+      return `
+    <dt>Mass (est.)</dt><dd>${fmt(z.total_t / 1e6, 2)} Mt with the shield <small>(water ${fmt(z.water_t / 1e6, 2)} Mt; structure ${kt(z.structure_t)}: hull carbon ${kt(z.masses_t['hull carbon (both skins, x1.5)'])}, vault glass ${kt(z.masses_t['vault glass and frames'])}, cables ${kt(z.masses_t['vault cables (meridional and hoop)'])}, edge rings ${kt(z.masses_t['edge rings (beam model)'])}; town ${kt(z.city_t)}; air ${kt(z.air_t)}. The parts drawn here: ${fmt(d.mass, 0)} t)</small></dd>
+    <dt>Shield</dt><dd><small>5 m of water equivalent, always on: ${fmt(z.water_floor_m, 2)} m of water in tanks under the floor and ${fmt(z.water_vault_m, 2)} m between the vault's two glass skins; the glass, hull, deck and town make up the rest. Hoop carbon at 800 MPa; edge rings where the vault meets the floor</small></dd>
+    <dt>Launches</dt><dd>${fmt(d.launches + S.launches + bud.launches, 0)} <small>(parts ${fmt(d.launches, 0)}: ${Object.entries(d.launchBy).map(([k, v]) => `${v} ${k}`).join(' · ')}; shield and sizing ${fmt(S.launches, 0)}; build propellant and berth trusses ${fmt(bud.launches, 0)}); with the assumed 18 m Starship (200 t) about ${fmt(z.launches.starship_18m, 0)}</small></dd>
+    <dt>Build time</dt><dd>about ${yr(z.build_days.v3_with_louisiana)} years <small>with Louisiana (${yr(z.build_days.v3_florida)} from Florida alone); ${yr(z.build_days.starship_18m_10_a_day)} with 18 m ships at 10 a day</small></dd>
+    ${doseRow(DR.sized.dose)}
+    ${debrisRow(z.debris, z.area_vault_m2)}
+    <dt>Power</dt><dd>${fmt(z.power.electric_W / 1e6, 1)} MW <small>(${Object.values(z.power.kW_per_person).reduce((a, b) => a + b, 0).toFixed(1)} kW a person, the farm section's lamps included; solar collar ${fmt(z.power.collar_area_m2 / 1000, 0)} thousand m², ${fmt(z.power.collar_width_m, 0)} m wide, square to the axis at the sunward end; ${fmt(z.power.battery_MWh, 1)} MWh of batteries for the ${ORB.eclipse.max_min} min eclipses of May to August)</small></dd>
+    <dt>Heat</dt><dd>${fmt(z.power.heat_W / 1e6, 0)} MW out <small>(sunlight on the floor, the electricity, and what the vault water absorbs beyond what its glass radiates; pumped loops through the floor water to the tanks' outer skin, ${fmt(z.power.radiator_skin_m2 / 1000, 0)} thousand m² able to shed ${fmt(z.power.radiator_skin_capacity_W / 1e6, 0)} MW at 300 K${z.power.radiator_fins_m2 > 0 ? `, plus ${fmt(z.power.radiator_fins_m2, 0)} m² of fins` : '; no fins needed'})</small></dd>`; })() : `
+    <dt>Mass (est.)</dt><dd>${fmt(d.mass, 0)} t</dd>
+    <dt>Launches</dt><dd>${fmt(d.launches + drumBudget(builtCache[DKEY]).launches, 0)}</dd>`}`;
     } else {
       const rg = design.rg;
       const w = ringRpm * 2 * P / 60, gFloor = w * w * rg.floorR / 9.80665;
@@ -4440,8 +4461,10 @@ void main() {
       const d = builtCache[DKEY].drum, perKg = DR.structure_usd_per_kg[costScenario], cityKg = DR.city_usd_per_kg[costScenario], soilKg = DR.soil_usd_per_kg[costScenario];
       const nTugs = DSHIPS * DTUGS_PER, bud = drumBudget(builtCache[DKEY]);
       const propUsd = bud.launches * pr.launch + bud.propKg * COSTS.scenarios[costScenario].propellant_ground_usd_per_kg + bud.truss * perKg;
-      const hw = d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug + bud.truss * perKg;
-      const tot = d.launches * pr.launch + d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug + (d.soil + d.trees) * 1000 * soilKg + propUsd;
+      // the shield and the sizing beyond the drawn parts: their launches, the extra structure and spare panes at the structure's $/kg, water as a bulk good
+      const S = d.shield, shHw = S ? (S.extraStruct + S.spares) * 1000 * perKg + S.water * 1000 * 0.002 : 0, shUsd = S ? S.launches * pr.launch + shHw : 0;
+      const hw = d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug + bud.truss * perKg + shHw;
+      const tot = d.launches * pr.launch + d.structure * 1000 * perKg + d.city * 1000 * cityKg + nTugs * pr.tug + (d.soil + d.trees) * 1000 * soilKg + propUsd + shUsd;
       opsHtml = opsRows(DKEY, tot, hw);
       rows += `
     <div class="sep"></div>
@@ -4455,7 +4478,8 @@ void main() {
     <dt>Soil and trees at $${fmt(soilKg, 1)}/kg</dt><dd>${money((d.soil + d.trees) * 1000 * soilKg)}</dd>
     <dt>Assembly tugs × ${nTugs}</dt><dd>${money(nTugs * pr.tug)}</dd>
     <dt>Build propellant</dt><dd>${money(propUsd)} <small>(${buildPropText(bud, DR.launch_payload_t)})</small></dd>
-    <dt><strong>Total (est.)</strong></dt><dd><strong>${money(tot)}</strong></dd>
+    ${S ? `<dt>Shield and sizing</dt><dd>${money(shUsd)} <small>(${fmt(S.launches, 0)} launches: ${fmt(S.water / 1e6, 2)} Mt of water, ${fmt(S.extraStruct / 1000, 0)} kt of extra structure and ${fmt(S.spares, 0)} t of spare panes at $${fmt(perKg, 0)}/kg)</small></dd>` : ''}
+    <dt><strong>Total (est.)</strong></dt><dd><strong>${money(tot)}</strong>${S ? ` <small>(with the assumed 18 m Starship: about ${money(S.sz.costs_usd[costScenario].total_usd_18m)})</small>` : ''}</dd>
     <dt>Per 100 m section</dt><dd>${money(tot / d.n)}</dd>`;
     } else {
     const nLaunch = rg ? rg.launchTotal : 1, nMod = rg ? rg.N + RING.hub_modules : 1;
@@ -4492,7 +4516,7 @@ void main() {
     <dt>Launch sites</dt><dd><small>southward only (the orbit is retrograde), on the descending pass: Florida's polar corridor south along the coast with a dogleg past Cuba (not yet approved for Starship), about ${ORB.payload_t} t; Starbase Louisiana (2029+) south over the Gulf, about ${ORB.payload_louisiana_t} t; ${ORB.pack_t} t packed per launch</small></dd>
     <dt>Launch window</dt><dd><small>once a day per pad, ${fmt(WIN_PERIOD / 3600, 2)} h apart: the plane turns ${fmt(THREE.MathUtils.radToDeg(NODE_RATE) * 86400, 2)}°/day with the Sun, so the window comes at the same local time every day</small></dd>
     <dt>Sunlight</dt><dd><small>${floorSunRow()}Sun ${fmt(90 - THREE.MathUtils.radToDeg(Math.abs(BETA)), 0)}° from the orbit normal today (8° at the equinoxes to 32° in June); Earth's shadow only ${ORB.eclipse.season}, up to ${ORB.eclipse.max_min} min per ${fmt(PERIOD / 60, 1)} min orbit</small></dd>
-    <dt>Radiation, debris</dt><dd class="warn"><small>higher at 700 km (closer to the inner belt, high latitudes); the 700-850 km band holds the most debris in low orbit</small></dd>` : `
+    <dt>Radiation, debris</dt><dd class="warn"><small>higher at 700 km (closer to the inner belt, high latitudes); the 700-850 km band holds the most debris in low orbit${design && (design.torus || (design.drum && DR.sized)) ? '; the dose behind the shield and the panes replaced a year are above. An equatorial orbit near 500 km would need about 2.9 m for the same Earth-like dose, against 6.4 m here (docs/shield-power-2026-12-13.md)' : ''}</small></dd>` : `
     <dt>Launch sites</dt><dd><small>Florida (LC-39A, SLC-37), north-east; Starbase Texas cannot reach ${ORB.inclination_deg}° without flying over the US Gulf coast; Starbase Louisiana (2029+) south-east</small></dd>
     <dt>Launch window</dt><dd><small>once a day per pad, ${fmt(WIN_PERIOD / 3600, 2)} h apart (the plane drifts ${fmt(-THREE.MathUtils.radToDeg(NODE_RATE) * 86400, 1)}°/day)</small></dd>`}
     <dt>Mission time</dt><dd id="met">0:00:00</dd>
@@ -4556,12 +4580,21 @@ void main() {
   // Sun, at an angle a from the axis. Over a drum of length L the light that
   // lands on the floor is about 2 R L sin(a) of sunshine (all of the open end,
   // pi R^2 cos(a), once L tan(a) > 2 R), spread over the floor 2 pi R L.
+  // the resident's yearly dose behind the shield (sim/shield_power.py; anchors and sources in docs/shield-power-2026-12-13.md)
+  function doseRow(D) {
+    const v = D.mSv_per_year, u = D.uncertainty_factor, five = v['5'];
+    return `<dt>Radiation dose</dt><dd>about ${fmt(five, 0)} mSv a year <small>(${fmt(five / u, 0)}-${fmt(five * u, 0)}) behind 5 m of water equivalent in this orbit; Earth's natural background averages 2.4, a radiation worker may get 20; an Earth-like dose here would need about ${fmt(D.for_earth_background_m, 1)} m. Behind 0 / 1 / 2 / 3 m: ${['0', '1', '2', '3'].map(k => fmt(v[k], 0)).join(' / ')} mSv</small></dd>`;
+  }
+  function debrisRow(B, glassM2) {
+    return `<dt>Debris</dt><dd>${fmt(B.outer_panes_replaced_per_year, 0)} outer panes a year <small>(of ${fmt(glassM2 / 1000, 0)} thousand m² of glass: hits of 3 mm and more crack an outer pane, ${fmt(B.hits_per_year['1 mm'], 0)} a year of 1 mm leave craters, about ${fmt(B.holed_cells_per_year, 1)} a year of 1 cm hole one; the water behind it is a 5 m deep Whipple shield, so the inner pane and the air are untouched; ${fmt(B.spares_t_per_year, 0)} t of spares a year)</small></dd>`;
+  }
   function floorSunRow() {
     if (design && design.torus) return `about ${fmt(DRUM6.daylight.town_W_m2.June, 0)}-${fmt(DRUM6.daylight.town_W_m2.equinox, 0)} W/m² of sunlight on the town averaged round the clock, from one side, through the water; `;
     if (!design || !design.drum || !builtCache[DKEY]) return '';
     const d = builtCache[DKEY].drum, a = P / 2 - Math.abs(BETA);
-    const wm2 = 1361 * Math.min(Math.sin(a) / P, d.R * Math.cos(a) / (2 * d.len));
-    return `about ${fmt(wm2, 0)} W/m² of sunlight on the floor on average today (Earth's ground: about 180-200 W/m² averaged over day and night), low sun from the open end, each spot in sun half of every turn; `;
+    // through the vault's 5 m of water: 40 % of the energy, 75 % of the visible light, four surfaces 88 % (sim/shield_power.py)
+    const wm2 = 1361 * Math.min(Math.sin(a) / P, d.R * Math.cos(a) / (2 * d.len)) * (DR.sized ? 0.40 * 0.88 : 1);
+    return `about ${fmt(wm2, 0)} W/m² of sunlight on the floor on average today${DR.sized ? ', through the water (two thirds of the visible light gets through, aqua)' : ''} (Earth's ground: about 180-200 W/m² averaged over day and night), low sun from the open end, each spot in sun half of every turn; `;
   }
   function designDragRow() {                 // altitude lost to drag, for the design on show
     const key = Object.keys(DESIGNS).find(k => DESIGNS[k] === design);
@@ -5021,7 +5054,7 @@ void main() {
   function dragOfDesign(key) {                 // frontal area along the flight direction (+x) and mass of the finished design
     if (key === 'module') return { area: (totalLength * 2 * H.outer_radius_m + P * H.outer_radius_m ** 2) / 2, mass: dryMass * 1000 };
     if (DESIGNS[key].torus) return { area: 2 * (DRUM6.radius_m + DRUM6.shield.skin_gap_m) * 2 * T6OUT, mass: DRUM6.total_t * 1000 };   // side on: the ring's outer diameter by the tube's
-    if (DESIGNS[key].drum) { const d = builtCache[DKEY].drum; return { area: 2 * d.R * d.len, mass: d.mass * 1000 }; }
+    if (DESIGNS[key].drum) { const d = builtCache[DKEY].drum; return { area: 2 * d.R * d.len, mass: (d.shield ? d.shield.sz.total_t : d.mass) * 1000 }; }   // with its shield, as built
     const rg = DESIGNS[key].rg;
     return { area: rg.outerD * 2 * H.outer_radius_m + 2 * rg.floorR * 2 * RING.spoke_radius_m, mass: rg.mass * 1000 };
   }
@@ -5624,6 +5657,7 @@ void main() {
   const DSHIPS = 10, DTUGS_PER = 2;
   const DDOORS = 300, DGRAB = 240, DFINAL = 200, DBERTH = 300;
   const PRESSURISE = 6 * 3600, DSPINUP = 24 * 3600, PLANT = DC.planting_days * 86400;
+  const SHIELD_PLAY = 6 * 3600;                  // playback seconds for the whole shield delivery (decades of calendar)
   function buildSimpleTug() {
     const g = new THREE.Group();
     const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o; };
@@ -5675,6 +5709,10 @@ void main() {
     }
     const rAir = R - 4 * d.vault.r / (3 * P);
     I += d.airT * 1000 * rAir * rAir;
+    // the shield and the sizing beyond the drawn parts: floor water in its tanks, vault water at its own
+    // radius, the rest (heavier hull and cables, rings, collar, spares) at the floor
+    const S = d.shield;
+    if (S) I += (S.waterFloor * S.tankR * S.tankR + S.waterVault * S.rVault * S.rVault + (S.extraStruct + S.spares) * R * R) * 1000;
     const spin = spinUpKg(I, R, d.w);
     // tugs: out loaded at 0.45 m/s (500 s of final approach and berthing on arrival), back empty at 0.9 m/s
     const tugIsp = TUG.isp, perItem = new Map();
@@ -5793,7 +5831,27 @@ void main() {
     });
     tugs.forEach(tug => tug.jobs.sort((a, b) => a.tGrab - b.tGrab));
     ships.sort((a, b) => a.t0 - b.t0);
-    const clock = endAll;
+    // the shield: water for the vault cells and the floor tanks, the sized hull's extra carbon and cables, the
+    // collar, batteries and a year of spare panes, as bulk cargo at the pads' own rate after the parts. Played
+    // compressed (SHIELD_PLAY of playback for the whole span of the calendar), like the waits between launches
+    const S = d.shield, tShield0 = endAll;
+    let tShield1 = endAll, shieldPer = 0;
+    if (S && S.launches) {
+      const c0 = calOf(endAll);
+      let first = null, last = null;
+      for (let k = 0; k < 400; k++) { const sl = plan.take(0); if (first === null) first = sl.t; last = sl.t; }
+      shieldPer = Math.max(60, (last - first) / 399);              // seconds between launches at these pads and this cadence
+      tShield1 = endAll + SHIELD_PLAY;
+      bps.push({ t: endAll, c: c0, hold: true }, { t: tShield1, c: c0 + S.launches * shieldPer });
+      // the drum grows heavier as the cargo arrives (in 40 steps), and the cargo ships reboost it when it has sunk
+      for (let k = 1; k <= 40; k++) {
+        const c = c0 + S.launches * shieldPer * k / 40, m = delivered + S.cargo * 1000 * k / 40;
+        alt.setBody(c, areaNow(), m);
+        alt.reboostIfLow(c, m + SHIP.dry_t * 1000);
+      }
+      delivered += S.cargo * 1000;
+    }
+    const clock = tShield1;
     const tPress = clock, tSpin = clock + PRESSURISE, tPlant = tSpin + DSPINUP, total = tPlant + PLANT;
     const placed = {};
     for (const type of built.order) placed[type] = items.filter(it => it.type === type).map(it => it.placedAt).sort((a, b) => a - b);
@@ -5803,7 +5861,8 @@ void main() {
     const tugProp = items.filter(it => isFinite(it.placedAt)).map(it => [it.placedAt, budget.perItem.get(it.type + ':' + it.i) || 0]).sort((a, b) => a[0] - b[0]);
     for (let k = 1; k < tugProp.length; k++) tugProp[k][1] += tugProp[k - 1][1];
     const reboostKg = ships.reduce((s, sh) => s + (sh.reboost ? sh.reboost.kg : 0), 0);
-    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tPlant, total, placed, costEv: [], budget, tugProp, reboostKg };
+    return { items, launches, berths, tugs, ships, flights, holds, cal: calOf, alt, tPress, tSpin, tPlant, total, placed, costEv: [], budget, tugProp, reboostKg,
+      shield: S && S.launches ? { t0: tShield0, t1: tShield1, n: S.launches, per: shieldPer, cargo: S.cargo, water: S.water } : null };
   }
   function setupDrumBuild() {
     const built = builtCache[DKEY];
@@ -5922,7 +5981,9 @@ void main() {
     // label
     const N = type => tl.placed[type].length;
     let phase;
+    const SHd = tl.shield, inShield = SHd && t >= SHd.t0 && t < SHd.t1;
     if (t >= tl.total) phase = `complete: ${fmt(d.people, 0)} people, ${fmt(d.g, 2)} g at ${DR.spin_rpm} rpm`;
+    else if (inShield) phase = `the 5 m water-equivalent shield: ${fmt(SHd.water / 1e6, 2)} Mt of water for the vault cells and the floor tanks, the sized hull's extra carbon and cables, the solar collar, batteries and a year of spare panes, ${fmt(SHd.cargo / 1e6, 2)} Mt in all; about ${fmt(86400 / SHd.per, 1)} launches a day, ${fmt(SHd.n * SHd.per / 86400 / 365.25, 1)} years`;
     else if (t >= tl.tPlant) phase = `planting trees and sowing lawns ${counts.tree}/${N('tree')}`;
     else if (t >= tl.tSpin) phase = `spinning up to ${DR.spin_rpm} rpm`;
     else if (t >= tl.tPress) phase = `pressurising the vaults to ${DR.atmosphere_kpa} kPa, filling the water shield, hanging the solar panels`;
@@ -5937,9 +5998,11 @@ void main() {
     const c = tl.cal(t);
     let launched = 0;
     for (const f of tl.flights) if (f.tL <= c) launched++;
-    const head = hold ? `Waiting ${fmtH(hold.days * 86400 * (hold.t1 - t) / (hold.t1 - hold.t0))} · ${launchLine(hold.f, hold.n, c)}`
+    const head = inShield ? `Shield launch ${fmt(Math.min(SHd.n, Math.floor(SHd.n * (t - SHd.t0) / (SHd.t1 - SHd.t0)) + 1), 0)} of ${fmt(SHd.n, 0)} (after ${fmt(tl.flights.length, 0)} for the parts)`
+      : hold ? `Waiting ${fmtH(hold.days * 86400 * (hold.t1 - t) / (hold.t1 - hold.t0))} · ${launchLine(hold.f, hold.n, c)}`
       : t < tl.tPress ? `Launch ${launched} of ${tl.flights.length} · ${shipsActive} Starship${shipsActive === 1 ? '' : 's'} at the drum · ${busy} of ${tl.tugs.length} tugs working` : 'Gravity drum';
-    if (shipLabel && !hold && t < tl.tPress) phase = `${shipLabel}; ${phase}`;
+    if (inShield) { /* bulk cargo: no single ship to follow */ }
+    else if (shipLabel && !hold && t < tl.tPress) phase = `${shipLabel}; ${phase}`;
     else if (!hold && t < tl.tPress && tl.ships.some(sh => sh.crates && t >= sh.tOpen && t < sh.tClose)) phase = `unloading tree crates into the hub airlock; ${phase}`;
     else if (!hold && t < tl.tPress) { const tk = tl.ships.find(sh => sh.tanker && t >= sh.tOpen && t < sh.tClose);
       if (tk) phase = `${tk.tanker === 'berth trusses' ? 'mounting a berth truss on the end ring' : `pumping ${tk.tanker} into the tugs' and thrusters' tanks`}; ${phase}`; }
@@ -6152,7 +6215,7 @@ void main() {
   perf.sun = () => sun;
   perf.spin = () => spinAngle;
   perf.buildPhysics = () => ({ drum: builtCache[DKEY] ? { ...(({ perItem, ...b }) => b)(drumBudget(builtCache[DKEY])), d: (({ R, len, w, mass, structure, vaultMass, city, soil, trees, airT, n }) =>
-      ({ R, len, w, mass, structure, vaultMass, city, soil, trees, airT, n, vaultR: builtCache[DKEY].drum.vault.r }))(builtCache[DKEY].drum) } : null, torus: torusBudget(),
+      ({ R, len, w, mass, structure, vaultMass, city, soil, trees, airT, n, vaultR: builtCache[DKEY].drum.vault.r, shield: builtCache[DKEY].drum.shield && (({ sz, ...rest }) => rest)(builtCache[DKEY].drum.shield) }))(builtCache[DKEY].drum) } : null, torus: torusBudget(),
     omega: OMEGA, alt: ALT, a: A, mu: MU, cd: LAUNCH.drag.cd, orbit: ORB.label, missionStart });
   perf.build = () => build;
   perf.rhoAt = rhoAt; perf.dragK = dragK;

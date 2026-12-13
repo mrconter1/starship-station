@@ -66,6 +66,9 @@ with sync_playwright() as pw:
             rA = d["R"] - 4 * d["vaultR"] / (3 * math.pi)                      # air: centroid of a half disc
             rV = d["R"] - 2 * d["vaultR"] / math.pi                            # vault panes: centroid of a half circle's arc
             I = ((d["mass"] - d["vaultMass"]) * d["R"] ** 2 + d["vaultMass"] * rV ** 2 + d["airT"] * rA ** 2) * 1000
+            S = d.get("shield")
+            if S:   # the shield and the sizing beyond the drawn parts (item E): floor water in its tanks, vault water at its radius, the rest at the floor
+                I += (S["waterFloor"] * S["tankR"] ** 2 + S["waterVault"] * S["rVault"] ** 2 + (S["extraStruct"] + S["spares"]) * d["R"] ** 2) * 1000
             close("spin-up propellant", bp["drum"]["spin"], spin_hand(I, d["R"], d["w"]), 0.05)
         if design == "drum6":
             T = json.loads((ROOT / "station/drum6.json").read_text(encoding="utf-8"))

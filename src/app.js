@@ -4945,7 +4945,12 @@ vec3 crowdPose(vec3 v, float dir) {
       : DESIGNS[key].rg.N * O.people.ring_per_module;
     const per = O.resupply_kg_per_person_year, food = Object.entries(per).find(([k]) => k.startsWith('food'))[1];
     const perPerson = Object.values(per).reduce((a, b) => a + b, 0) - (kind === 'drum' ? food * O.drum_food_grown_share : 0);
-    const cargoKg = people * perPerson + dr.mass * O.spares_share_of_hardware_mass_per_year;
+    // spares are a share of the hardware, not of the shield water or the air; a shielded drum also replaces
+    // the outer panes debris cracks each year (sim/shield_power.py, sized.debris)
+    const sh = kind === 'drum' && builtCache[DKEY].drum.shield ? builtCache[DKEY].drum.shield.sz : null;
+    const hwMassKg = sh ? (sh.total_t - sh.water_t - sh.air_t) * 1000 : dr.mass;
+    const paneKg = sh && sh.debris ? sh.debris.spares_t_per_year * 1000 : 0;
+    const cargoKg = people * perPerson + hwMassKg * O.spares_share_of_hardware_mass_per_year + paneKg;
     const crewFlights = Math.max(O.min_crew_flights_per_year, Math.ceil(people * O.rotations_per_person_year[kind] / O.seats_per_flight));
     const flights = Math.max(Math.ceil(cargoKg / (ORB_KEY === 'leo' ? COSTS.payload_per_launch_kg : ORB.payload_t * 1000)), crewFlights);
     const reboostKg = rho => { const da = dragRate(dr.area, dr.mass, rho) * 365.25 * 86400, dv = SPEED * da / (2 * A);

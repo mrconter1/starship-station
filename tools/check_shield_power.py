@@ -42,7 +42,8 @@ close("design 5 vault area", z["area_vault_m2"], area_v, 0.01)
 close("design 5 floor area", z["area_floor_m2"], area_f, 0.01)
 close("design 5 water", z["water_t"], (area_v * z["water_vault_m"] + area_f * z["water_floor_m"]), 0.01)
 close("design 5 total against sim/cradle.py's 'both' levers", z["total_t"] - sum(v for k, v in z["masses_t"].items() if k in (
-    "solar collar (square, sunward end)", "radiator fins", "batteries (eclipse season)", "pumped heat loops in the floor water")),
+    "solar collar (square, sunward end)", "radiator fins", "batteries (eclipse season)", "pumped heat loops in the floor water",
+    "joints and seals")),   # added by sim/joints.py after the cradle levers were worked out
     json.loads((ROOT / "sim/cradle_results.json").read_text(encoding="utf-8"))["levers"]["both"]["total_t"]
     - json.loads((ROOT / "sim/cradle_results.json").read_text(encoding="utf-8"))["levers"]["both"]["masses_t"]["solar band"], 0.001)
 dm = R5["dose_model"]

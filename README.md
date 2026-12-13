@@ -50,15 +50,18 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
      oversize laminating lines go to about 3.2-3.6 x 18-20 m, so 2.5 x 16 m
      is ordinary jumbo stock; 7 panes stack flat in one Starship bay.
    - **Light is sunlight**, straight through the glass, no mirrors (see "The
-     drums' orbit" below). Glass stops almost no cosmic radiation; about
-     4.5 t per m2 of water is needed later, over the vault (between two glass
-     skins: water is clear) and under the floor.
+     drums' orbit" below). Glass stops almost no cosmic radiation, so the
+     drums carry a 5 m water-equivalent shield over the vault (between two
+     glass skins: water is clear) and under the floor (see "The water shield"
+     below).
    - **Glass floor viewpoint**: one 8 x 16.7 m hull panel in a park of the
      first section is glass on steel beams, the floor layers shown round its
      edge.
-   - **Mass, launches, cost** (one section): about 64,600 t, 1,901 launches
-     at 40 t, $363 B realistic (table under Long-term cost); built by day 2,404
-     from Florida alone, day 218 with Louisiana.
+   - **Mass, launches, cost** (one section, with the shield): about 1.49 Mt
+     (water 1.39 Mt), 37,896 launches at 40 t, $3.8 T realistic; 130 years from
+     Florida alone, 11.8 with Louisiana, 2.6 with the assumed 18 m Starship at
+     10 a day (`docs/shield-power-2026-12-13.md`). The parts drawn in 3D weigh
+     about 64,600 t (1,901 launches).
 5. **Gravity drum, 1 rpm** (`station/drum5.json`, city `station/city5.json`,
    plan `plan/city-plan5.html`, numbers from `plan/drum5_numbers.py`) - larger
    and slower: **0.75 g at one turn a minute** (below what almost anyone
@@ -106,16 +109,38 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`):
      six kinds of centre and plant room shift from section to section.
    - **Build**: with no hub, the drum is assembled before it spins, from
      Starships parked off the open ends as in design 4; once it turns, ships
-     come to the rim cradles. Two sections: about 532,800 t, 16,383 launches,
-     $3.32 T realistic; day 20,551 (56 years) from Florida alone, day 1,853
-     (5 years) with Louisiana; about 2.7 hours to watch at 30000x (Florida) or
-     34 minutes (Louisiana).
+     come to the rim cradles. Two sections, with the shield: about 10.28 Mt
+     (water 9.38 Mt), 262,516 launches at 40 t, $27.4 T realistic ($17.0 T
+     with the assumed 18 m Starship); 82 years with Louisiana, 898 from Florida
+     alone, 18 with 18 m ships at 10 a day. The parts drawn in 3D (about
+     532,800 t, 16,383 launches) fly first; the shield follows as bulk cargo,
+     played compressed in the construction view.
 
-**The water shield in the picture** (both drums, `shield` in `station/drum.json`
-and `drum5.json`; decided 2026-12-12): 5 m of clear water against radiation,
-between two glass skins over the vault and in tanks under the floor, and solar
-panels on the rim instead of reactors. So far only the 3D view has it; its
-mass, hull, launches, cost, dose, power and heat are not counted yet.
+**The water shield** (both drums, `shield` and `sized` in `station/drum.json`
+and `drum5.json`; decided 2026-12-12): 5 m of water equivalent against
+radiation, always on, clear water between two glass skins over the vault and in
+tanks under the floor, and a solar collar square to the axis at the sunward end
+instead of reactors. Mass, hull, launches, cost, build time, dose, debris,
+power and heat are counted (`sim/shield_power.py`, `docs/shield-power-2026-12-13.md`):
+
+- **Sizing**: the shell model of `sim/cradle.py` with the glass, hull and town
+  counted toward the 5 m (4.4-4.6 m of water under the floor, 4.7 m in the
+  vault) and hoop carbon at 800 MPa. Design 5 (two sections): 10.28 Mt, of it
+  9.38 Mt of water and 721 kt of structure.
+- **Dose**: about 6 mSv a year (3-12) behind 5 m in the dawn-dusk orbit, two to
+  three times Earth's natural 2.4; an Earth-like dose there would need about
+  6.4 m. An equatorial orbit near 500 km would need about 2.9 m for the same.
+- **Debris**: the outer panes take the hits; from about 3 mm a pane cracks and
+  is replaced (design 5: about 120 a year, 619 t of spares), and a 1 cm hit
+  holes one about 12 times a year, stopped by the water behind it.
+- **Power and heat** (design 5): 37 MW for the town and the farm section's
+  lamps, a 32 m wide collar, 14 MWh of batteries for the eclipse season; 128 MW
+  of heat out through pumped loops in the floor water to the tanks' outer skin,
+  which can shed 224 MW.
+- **Daylight**: the drums' floor gets about 22-80 W/m² through the water, so
+  they are dim; the torus gets 290-340.
+
+In the picture:
 
 - **One optical model for every view** (`waterPass` in `src/app.js`): the
   scene is drawn into a target with its depth, then one pass over the picture
@@ -399,6 +424,9 @@ power and avionics at year 15 (40 % of hardware value), and the totals over
 | Drum, 1 section (580) | $566 M | $1.67 B | $11.17 B |
 | Drum 1 rpm, 2 sections (3,520) | $4.05 B | $13.08 B | $95.60 B |
 
+(These yearly figures for the drums predate the shield; with it, maintenance and insurance scale with a much larger
+hardware value, and the page shows them live.)
+
 Over 30 years (realistic): module $10.6 B, rings $37-39 B, a design 4 section
 $775 B, design 5 (two sections) $6.93 T; per person-year $89 M, $13-14 M,
 $45 M and $66 M. A drum's build cost counts the structure at $/kg, the city
@@ -407,13 +435,16 @@ as bulk goods, and its 20 assembly tugs:
 
 | Build (realistic / cheap / stated goals) | Mass | Launches | Cost | Built by (Florida / with Louisiana) |
 |---|---|---|---|---|
-| Design 4, 1 section | 64,600 t | 1,901 | $363 B / $70 B / $31 B | day 2,404 / day 218 |
-| Design 5, 2 sections | 532,800 t | 16,383 | $3.32 T / $628 B / $276 B | day 20,551 (56 years) / day 1,853 (5 years) |
+| Design 4, 1 section, with the shield | 1.49 Mt | 37,896 | $3.82 T / $0.83 T / $0.40 T | 130 years / 11.8 years |
+| Design 5, 2 sections, with the shield | 10.28 Mt | 262,516 | $27.45 T / $5.87 T / $2.86 T | 898 years / 82 years |
 
-The garden city is heavy: growing medium for every garden and park (150
-kg/m2) plus the terrain fill is a fifth of design 5's mass, the glass vault
-almost a third, the hull floor most of the rest (3,371 of the launches per
-section are single 28 t floor panels).
+(Before the shield the drums were 64,600 t and 532,800 t; the table above is from
+`sim/shield_power.py` and counts spin-up and a year of spare panes, before the
+tug propellant and berth trusses the page adds.)
+
+With the shield the water is 91 % of design 5's mass; of the parts drawn in 3D
+the garden city (growing medium at 150 kg/m2 plus terrain fill) is a fifth, the
+glass vault almost a third and the hull floor most of the rest.
 
 In the page: drag to orbit, scroll or pinch to zoom, arrow keys also work.
 **Cutaway** opens the hull to show the empty interior, **Starship bay fit**

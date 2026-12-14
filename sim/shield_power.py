@@ -3,7 +3,7 @@
     python sim/shield_power.py      # prints the tables, writes sim/shield_power_results.json
                                     # and the "sized" blocks in station/drum.json, drum5.json, drum6.json
 
-Rasmus decided (2026-12-12): a 5 m water-equivalent radiation shield, always on, clear water
+The author decided (2026-12-12): a 5 m water-equivalent radiation shield, always on, clear water
 between two glass skins over the vault and in tanks under the floor; flat floor kept; solar
 collar square to the axis at the sunward end; no reactors, no mirrors. This script:
 

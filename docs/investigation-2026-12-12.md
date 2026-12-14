@@ -48,7 +48,7 @@ The day's starting notes, measured on `dist/station.html` as built 2026-12-10
 
 ## 2. Performance
 
-Headless Chromium, 1920 x 1080, pixel ratio 1, frame cap off, laptop integrated graphics (AMD Radeon 740M).
+Headless Chromium, 1920 x 1080, pixel ratio 1, frame cap off, an integrated GPU in the development laptop.
 
 | Scene | Frames per second | Draw calls | Triangles |
 |---|---|---|---|

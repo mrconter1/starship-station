@@ -1874,7 +1874,7 @@ void main() {
 }`,
   });
   // the same two steps for a face of the reflections' cube: linear light out, nothing mirrored (it is the
-  // mirror); clones, so the same two programs (the trace takes this laptop's driver many seconds to compile)
+  // mirror); clones, so the same two programs (the trace takes the development laptop's driver many seconds to compile)
   const envU = { ...waterU, tColor: { value: null }, tDepth: { value: null }, uEnvOn: { value: 0 }, uScreen: { value: 0 }, uPixAng: { value: 0.03 },
     uEnv: { value: null },                       // (never the cube it draws into: a texture read while drawn to draws nothing)
     uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uViewProj: { value: new THREE.Matrix4() } };
@@ -1902,7 +1902,7 @@ void main() {
   const _rtSize = new THREE.Vector2();
   function sceneTarget() {
     renderer.getDrawingBufferSize(_rtSize);
-    // (not multisampled: 4x on a half-float target cost this laptop's graphics 5 ms walking and halved the
+    // (not multisampled: 4x on a half-float target cost the development laptop's graphics 5 ms walking and halved the
     // frame rate at 2880 x 1800; the pass smooths the edges instead, see sceneAA)
     let k = sceneRTs.findIndex(t => t.width === _rtSize.x && t.height === _rtSize.y);
     if (k < 0) {
@@ -2806,7 +2806,7 @@ void main() {
 
   // ---------- design 6: a torus with a valley town (station/drum6.json, station/city6.json) ----------
   // The living space is one round tube, 100 m across, bent into a ring 500 m across its centre line
-  // (600 m outside): one open space all the way round, no bulkheads (Rasmus, 2026-12-12). Across the
+  // (600 m outside): one open space all the way round, no bulkheads (the author, 2026-12-12). Across the
   // tube, as an angle round its centre (0 at the valley floor, + toward the Sun's end, +z): glass from
   // 30 to 180 degrees (the sunward side and the crown, two skins with 4.7 m of clear water between),
   // the valley town on the floor (-30 to 30), terraced housing up the anti-sunward wall (-115 to -30)
@@ -6931,7 +6931,7 @@ vec3 crowdPose(vec3 v, float dir) {
   const earthCompiled = Promise.all([compileInto(sceneTarget(), bg, bgCamera), surfaceBake.compile(), cloudBake.compile()]);
   routeFromHash();
   statusLine.textContent = 'Preparing Earth...';
-  // The water's trace is a large program: this laptop's driver takes 4 to 30 s to compile it, and the first
+  // The water's trace is a large program: the development laptop's driver takes 4 to 30 s to compile it, and the first
   // frame used to wait for it. Now the picture starts at once without the water's optics (the glass is
   // clear, the town already in the water's light), the trace compiles in the background (the browser's
   // parallel compile), and when it is ready the water fades in over a second.

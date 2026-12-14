@@ -9,7 +9,7 @@ the shield: `python tools/check_build_physics.py`.
 are anchored on published numbers with stated uncertainty. They were not run through OLTARIS,
 SPENVIS or ORDEM.
 
-## What Rasmus decided (2026-12-12)
+## What the author decided (2026-12-12)
 
 - A 5 m water-equivalent radiation shield, always on. Clear water sits between two glass skins over
   the vault, and in tanks under the floor.
@@ -119,7 +119,7 @@ Effective dose in mSv per year:
    - Over 80 years that is about 470 mSv, against about 190 on Earth.
    - About 6.4 m would be needed for Earth-like.
    - The page now shows this dose for all three designs.
-2. **An equatorial orbit near 500 km would let most of the water go**, which was Rasmus's open
+2. **An equatorial orbit near 500 km would let most of the water go**, which was the author's open
    question.
    - About 2.9 m gives the Earth-like dose, against 6.4 m here.
    - About 0.2 m (the bare hull) meets the 20 mSv/yr limit Globus and Strout used.

@@ -5,7 +5,7 @@
 
 Design 5: radius 671 m, 1 rpm, 0.75 g, two 100 m sections, and one half-circle glass vault
 100 m high over the whole 200 m length. Air is 56.5 kPa. The hull is carbon composite.
-Rasmus's decision of today adds:
+The author's decision of today adds:
 
 - 5 m of clear water between two glass skins over the vault
 - 5 m of water in tanks under the floor, outside the hull

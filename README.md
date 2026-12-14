@@ -1,11 +1,64 @@
 # starship-station
 
-Six designs for living in orbit, built from Starship launches, in one
-self-contained 3D page: from a single module that launches whole inside one
-Starship V3 bay (no inflatables, no deployable arrays) up to spinning drums
-and a torus with a town inside, a 5 m water-equivalent radiation shield, true
-water optics, construction playback, walking and residents. Every number comes
-from the data files and the simulations below, with sources.
+Six orbital-habitat designs built from Starship launches, in one self-contained
+3D page you can orbit, walk through and watch being assembled, with every number
+backed by a data file or a simulation in this repo.
+
+## What it is
+
+The designs run from a single module that launches whole inside one Starship V3
+bay (no inflatables, no deployable arrays), through two spinning rings of 24
+modules, up to two spinning drums and a 600 m torus with a town inside. The
+question behind it is what such a station would actually take: how it is
+launched and joined, what it weighs, how many launches, what it costs to build
+and to run, and what it is like to stand inside.
+
+The larger designs carry a 5 m water-equivalent radiation shield, and the page
+draws the view through that water with real refraction and absorption, so the
+town inside looks as dim and aqua as it would be.
+
+## What you see when you open the page
+
+- A menu with one tile per design.
+- A 3D view of the chosen design in orbit over a procedural Earth, with the Sun
+  and eclipses following the date. Drag to orbit, scroll or pinch to zoom.
+- **Construction** plays the assembly launch by launch: launch windows, Starship
+  arrivals, a tug placing each part, propellant, drag, and money spent so far.
+- **Walk** (designs 4, 5 and 6) puts you on the ground in the town in first
+  person, with residents out of doors.
+- A data panel with mass, launches, build cost in three price scenarios and the
+  yearly running cost.
+- **Cutaway**, **Starship bay fit**, **Ride along** (the rings) and
+  **Ship visit** (design 5).
+
+## Status
+
+As of 2026-12-13: all six designs are in the page, with construction playback
+for each and walking in the drums and the torus. There is no hosted copy; you
+build the page locally (below). Design 6's yearly running cost is not modelled
+yet. The headline figures, as the page shows them (realistic price scenario):
+
+| Design | Mass | Launches | Build cost |
+|---|---|---|---|
+| 3, gravity ring with tilted ports | about 1,111 t | 28 | about $7.9 B |
+| 4, drum, 1 section, with the shield | 1.50 Mt | 38,218 | $3.82 T |
+| 5, drum at 1 rpm, 2 sections, with the shield | 10.32 Mt | 265,445 | $27.62 T |
+| 6, torus, with the assumed 18 m Starship | 2.39 Mt | 12,124 | $3.70 T |
+
+These are model outputs for a thought experiment, not engineering claims. The
+assumptions and sources are in `station/*.json` and `docs/`.
+
+## Build and open
+
+Needs only Python 3 (standard library); three.js and the textures are vendored.
+
+    python build.py
+
+checks the module and the ring parts against the V3 limits (fails if it does not fit) and
+writes `dist/station.html`, one self-contained file of about 4.4 MB that opens
+straight from disk in a browser, no server needed.
+
+## Repo layout
 
 - `station/*.json` - each design's data (single source of truth): `station.json`
   (module), `ring.json` (rings), `drum.json`, `drum5.json`, `drum6.json`,
@@ -14,6 +67,7 @@ from the data files and the simulations below, with sources.
 - `sim/` - structural, shield, power, debris and joint models (Python), see `sim/README.md`
 - `plan/` - city generators and plan pages
 - `src/` - viewer page and 3D code (three.js, procedural Earth, sun, eclipses, water pass)
+- `build.py` - inlines everything into `dist/station.html`
 - `tools/` - the hidden-window test and the check scripts (see "Testing")
 - `vendor/three/` - three.js r170 (MIT), `vendor/textures/` - CC0 photo textures, inlined at build time
 - `docs/` - the reasoning, newest first:
@@ -22,12 +76,10 @@ from the data files and the simulations below, with sources.
   of `structure-2026-12-12.md`), `structure-2026-12-12.md`, `investigation-2026-12-12.md`
   (the day's starting notes), `starship-v3-constraints.md`
 
-## Build and view
+The rest of this README is the detail: each design, then the shield, the
+picture, the city, walking, the orbit, construction and costs.
 
-    python build.py
-
-checks the station against the V3 limits (fails if it does not fit) and writes
-`dist/station.html`, one self-contained file that opens straight from disk.
+## The six designs
 
 The page opens on a menu with one tile per design (add `#module` or `#ring`
 to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`, `#drum6`):
@@ -150,6 +202,8 @@ to the address to skip it; `#ring2` for design 3, `#drum`, `#drum5`, `#drum6`):
    - **The open tube**: losing a pair of panes leaves about 13 minutes before the
      air thins to the hypoxia limit, so every building is a sealable refuge.
 
+## In detail
+
 **The water shield** (both drums, `shield` and `sized` in `station/drum.json`
 and `drum5.json`; decided 2026-12-12): 5 m of water equivalent against
 radiation, always on, clear water between two glass skins over the vault and in
@@ -171,7 +225,7 @@ power and heat are counted (`sim/shield_power.py`, `docs/shield-power-2026-12-13
   lamps, a 32 m wide collar, 14 MWh of batteries for the eclipse season; 128 MW
   of heat out through pumped loops in the floor water to the tanks' outer skin,
   which can shed 224 MW.
-- **Daylight**: the drums' floor gets about 22-80 W/m² through the water, so
+- **Daylight**: the drums' floor gets about 22-80 W/m2 through the water, so
   they are dim; the torus gets 290-340.
 
 In the picture:
@@ -216,7 +270,7 @@ In the picture:
   for seven rays: up through both vaults, out through one, the vault's foot, a
   grazing chord, edge-on from outside, skew through two layers, down through
   the tanks. They agree within 0.0002. The edges of the picture are smoothed
-  by the pass (FXAA): a multisampled half-float target cost this laptop 5 ms a
+  by the pass (FXAA): a multisampled half-float target cost the development laptop 5 ms a
   frame walking.
 - **Floor**: every hull panel carries a 5 m water tank, so the hull's outer
   face is 5 m further out; the glass floor viewpoint looks down through the
@@ -478,8 +532,8 @@ abundant* (design to cost for cheap, frequent launches: $20M flights, steel
 mass-produced modules, fix in orbit) and *Realistic
 near-term* ($90M per flight, the first confirmed commercial Starship price;
 analysts put current flights at $82-98M; traditional-vendor module costs).
-Starship fuel is counted as one third of each launch's transport cost (Rasmus's
-rule). Physically a V3 stack burns more than 5,000 t of methalox, about $1M
+Starship fuel is counted as one third of each launch's transport cost (a rule
+chosen for this project). Physically a V3 stack burns more than 5,000 t of methalox, about $1M
 at bulk prices, so the rule overstates fuel and understates the vehicle; it
 only splits the launch price and does not change any total. The data panel
 shows both. During
@@ -551,7 +605,7 @@ overlays the 8 m payload envelope.
     python tools/test_page.py --full     every design in all three set-ups
 
 `tools/test_page.py` drives `dist/station.html` in a hidden (headless)
-Chromium on the laptop's own graphics: for each design it orbits and zooms,
+Chromium on the machine's own graphics: for each design it orbits and zooms,
 plays construction at three points, and in the drums and the torus walks,
 jogs, looks round, looks up at the far side and views the vault edge-on from
 outside (design 5 also runs Ship visit). It fails when a phase averages under

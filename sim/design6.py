@@ -2,7 +2,7 @@
 
     python sim/design6.py          # prints the tables, writes sim/design6_results.json
 
-Rasmus's design 6 (2026-12-12): ring about 500 m across, living tube about 100 m
+The author's design 6 (2026-12-12): ring about 500 m across, living tube about 100 m
 across, a town in the bottom valley with terraces up the sides, a 5 m water-equivalent
 radiation shield all round, a solar collar at the sunward end, all food grown on board,
 0.75 g at the valley floor, the drums' dawn-dusk 700 km orbit, no mirrors, built with an
@@ -280,7 +280,7 @@ def light_and_power(a, people):
 
 
 def failures(a, total_t):
-    """Failure cases for one open tube: no bulkheads or doors divide it (Rasmus,
+    """Failure cases for one open tube: no bulkheads or doors divide it (the author,
     2026-12-12), so a leak drains the whole air volume. Choked flow through a hole of area
     a: mdot = 0.0404 p a / sqrt(T) (air, SI)."""
     V = a["A_cross_m2"] * 2 * math.pi * R_C

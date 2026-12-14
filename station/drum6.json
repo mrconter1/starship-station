@@ -12,7 +12,7 @@
   "rim_speed_m_s": 46.97,
   "atmosphere_kpa": 56.5,
   "air_volume_m3": 12336182,
-  "compartments": "none: one open tube all the way round, no bulkheads or doors (Rasmus, 2026-12-12); built from repeated segments joined into one tube",
+  "compartments": "none: one open tube all the way round, no bulkheads or doors (the author, 2026-12-12); built from repeated segments joined into one tube",
   "orbit": "sso",
   "launch_vehicle": "starship_18m",
   "launches_per_day": 10,
@@ -209,11 +209,11 @@
     "realistic": 2.5
   },
   "basis": {
-    "dimensions": "Read from Rasmus's request: ring about 500 m across, living tube about 100 m. Here the tube's centre line has radius 250 m and the tube radius is 50 m, so the valley floor (outermost) is at r = 300 m and the whole ring is 600 m across its outside.",
+    "dimensions": "Read from the author's request: ring about 500 m across, living tube about 100 m. Here the tube's centre line has radius 250 m and the tube radius is 50 m, so the valley floor (outermost) is at r = 300 m and the whole ring is 600 m across its outside.",
     "spin": "0.75 g at the valley floor: omega = sqrt(0.75 g / 300 m) = 1.50 rpm, below 2 rpm, comfortable for nearly everyone. Gravity falls with height: 0.66 g on a 36 m tower's top, 0.50 g at the crown farms.",
     "structure": "sim/design6.py: a membrane shell of revolution (sim/shell.py) with the materials, load cases and sizing of sim/cradle.py; checked on a torus under pressure (0.03 %) and a spinning torus of mass (0.000 %). Everything stays in tension in every case that is not avoidable; the glass side needs no ribs. Results in docs/design6-2026-12-12.md.",
     "launch": "The 18 m Starship is not a published vehicle: 200 t packed to this orbit and $250 M a flight (realistic) are assumptions, station/launch.json vehicles.starship_18m.",
-    "no_compartments": "One open tube (Rasmus). A leak empties the whole air volume, but it is 12 million m3: a 10 cm hole costs 1 % of the air in 22 hours; losing a whole pane pair (40 m2) brings the pressure to 35 kPa in about 13 minutes, so every building is a sealable refuge and robots patch from both sides. Fire cannot be closed off: rated materials, water mist and smoke extraction instead."
+    "no_compartments": "One open tube (the author's decision). A leak empties the whole air volume, but it is 12 million m3: a 10 cm hole costs 1 % of the air in 22 hours; losing a whole pane pair (40 m2) brings the pressure to 35 kPa in about 13 minutes, so every building is a sealable refuge and robots patch from both sides. Fire cannot be closed off: rated materials, water mist and smoke extraction instead."
   },
   "sized": {
     "note": "Dose, debris and battery added 2026-12-13 by sim/shield_power.py (the rest from sim/design6.py).",

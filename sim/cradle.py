@@ -2,7 +2,7 @@
 
     python sim/cradle.py            # prints the tables, writes sim/cradle_results.json
 
-Rasmus asked (2026-12-12): make the floor a cradle, curved across its width, so floor
+The author asked (2026-12-12): make the floor a cradle, curved across its width, so floor
 and vault together form one round tube (like the Stanford torus), simulate it, and
 switch if it looks ok. This script answers that and optimises the weight.
 
